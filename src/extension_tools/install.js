@@ -45,6 +45,15 @@ if (!uniqueName.match(/^[-_0-9a-z]+(\.[-_0-9a-z]+)+$/) || uniqueName.length > 64
 var extensionFolder = path.join(destdir, uniqueName);
 var extensionFolderBackup = path.join(destdir, uniqueName + "%%BACKUP");
 
+// Refuse entries such as "../file" or "/abs/file" that would be written outside the extension folder
+// ("Zip Slip"). Checked before the existing installation is moved away, so a rejected package changes nothing.
+zip.getEntries().forEach(function (entry) {
+    var target = path.resolve(extensionFolder, entry.entryName);
+    if (target !== path.resolve(extensionFolder) && target.indexOf(path.resolve(extensionFolder) + path.sep) !== 0) {
+        throw "Invalid path in package: " + entry.entryName;
+    }
+});
+
 // Create backup copy if folder already existing
 sh.rm('-rf', extensionFolderBackup);
 sh.mv(extensionFolder, extensionFolderBackup);
