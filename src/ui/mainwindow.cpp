@@ -13,6 +13,7 @@
 #include "include/frmpreferences.h"
 #include "include/notepadqq.h"
 #include "include/nqqrun.h"
+#include "include/printoutput.h"
 #include "include/windowuicontroller.h"
 #include "ui_mainwindow.h"
 
@@ -856,22 +857,25 @@ void MainWindow::on_actionPrint_triggered()
     QPageSetupDialog dlg;
     if (dlg.exec() == QDialog::Accepted) {
         currentEditor()->printToPdf(dlg.printer()->pageLayout()).then([this](QByteArray data) {
-            QFile file(QDir::tempPath() + "/notepadqq.print." +
-                       QString::number(QDateTime::currentMSecsSinceEpoch(), 16) + ".pdf");
+            // Private to the current user and removed when Notepadqq exits; the viewer opens it asynchronously.
+            const QString fileName = PrintOutput::forThisProcess().writePdf(data);
+            if (fileName.isEmpty()) {
+                QMessageBox::warning(this,
+                    QCoreApplication::applicationName(),
+                    tr("%1 wasn't able to write the pdf file for printing.").arg(QCoreApplication::applicationName()),
+                    QMessageBox::Ok,
+                    QMessageBox::Ok);
+                return;
+            }
 
-            if (file.open(QIODevice::WriteOnly)) { // FIXME: Delete the file when we're done
-                file.write(data);
-                file.close();
-
-                bool ok = QDesktopServices::openUrl(QUrl::fromLocalFile(file.fileName()));
-                if (!ok) {
-                    QMessageBox::warning(this,
-                        QCoreApplication::applicationName(),
-                        tr("%1 wasn't able to open the produced pdf file:\n%2")
-                            .arg(QCoreApplication::applicationName(), file.fileName()),
-                        QMessageBox::Ok,
-                        QMessageBox::Ok);
-                }
+            bool ok = QDesktopServices::openUrl(QUrl::fromLocalFile(fileName));
+            if (!ok) {
+                QMessageBox::warning(this,
+                    QCoreApplication::applicationName(),
+                    tr("%1 wasn't able to open the produced pdf file:\n%2")
+                        .arg(QCoreApplication::applicationName(), fileName),
+                    QMessageBox::Ok,
+                    QMessageBox::Ok);
             }
         });
     }
