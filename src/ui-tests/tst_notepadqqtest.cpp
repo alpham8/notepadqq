@@ -14,10 +14,14 @@
 #include <QApplication>
 #include <QBuffer>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QDir>
 #include <QDirIterator>
+#include <QDockWidget>
 #include <QFile>
 #include <QFileInfo>
+#include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
@@ -25,6 +29,7 @@
 #include <QString>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QToolButton>
 #include <QXmlStreamReader>
 #include <QtTest>
 
@@ -47,6 +52,8 @@ private Q_SLOTS:
     void acceptedCloseDisconnectsEditorUiController();
     void acceptedCloseKeepsTabWidgetDestroyedObservers();
     void directWindowDeletionDestroysEditorUiControllerFirst();
+    void advancedSearchDockOwnsAllItsWidgets();
+    void advancedSearchDockTogglesReplaceOptions();
     void openingFileReplacesUntouchedNewTab();
     void openingFileKeepsTabThatIsStillLoading();
     void readToStringDetectsEncoding_data();
@@ -1031,6 +1038,59 @@ void NotepadqqTest::installDialogAcceptsSuccessfulInstall()
     QCOMPARE(outcome.messageTitles, QStringList({"Extension installed"}));
     QCOMPARE(outcome.dialogResult, int(QDialog::Accepted));
 #endif
+}
+
+// Returns the replace text field of the advanced search, or nullptr if it is not inside the dock.
+static QComboBox* findReplaceTextField(QDockWidget* dock)
+{
+    for (QComboBox* comboBox : dock->findChildren<QComboBox*>()) {
+        if (comboBox->lineEdit() != nullptr && comboBox->lineEdit()->placeholderText() == "Replace Text")
+            return comboBox;
+    }
+    return nullptr;
+}
+
+// Ensures every part of the advanced search dock is owned by the dock and is deleted with it. Before the fix the
+// "more options" menu had no parent, and the replace options were only attached to the dock while shown, so a
+// window whose replace options were never opened leaked them; LeakSanitizer reported over 4,000 allocations.
+void NotepadqqTest::advancedSearchDockOwnsAllItsWidgets()
+{
+    auto* window = new MainWindow(QStringList());
+    auto* dock = window->findChild<QDockWidget*>("advancedSearchDockWidget");
+    QVERIFY(dock != nullptr);
+
+    QVERIFY2(findReplaceTextField(dock) != nullptr, "the hidden replace options must belong to the dock");
+    for (QToolButton* button : dock->findChildren<QToolButton*>()) {
+        if (button->menu() != nullptr)
+            QVERIFY2(button->menu()->parent() != nullptr, "QToolButton::setMenu() does not take ownership");
+    }
+
+    delete window;
+}
+
+// Ensures the "Replace Options" button still shows and hides the replace options.
+void NotepadqqTest::advancedSearchDockTogglesReplaceOptions()
+{
+    auto* window = new MainWindow(QStringList());
+    auto* dock = window->findChild<QDockWidget*>("advancedSearchDockWidget");
+    QVERIFY(dock != nullptr);
+    QComboBox* replaceText = findReplaceTextField(dock);
+    QVERIFY(replaceText != nullptr);
+
+    QToolButton* toggle = nullptr;
+    for (QToolButton* button : dock->findChildren<QToolButton*>()) {
+        if (button->text() == "Replace Options")
+            toggle = button;
+    }
+    QVERIFY(toggle != nullptr);
+
+    QVERIFY(!replaceText->isVisibleTo(dock));
+    toggle->setChecked(true);
+    QVERIFY(replaceText->isVisibleTo(dock));
+    toggle->setChecked(false);
+    QVERIFY(!replaceText->isVisibleTo(dock));
+
+    delete window;
 }
 
 QTEST_MAIN(NotepadqqTest)

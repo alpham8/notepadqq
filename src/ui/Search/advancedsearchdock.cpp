@@ -201,7 +201,7 @@ QLayout* AdvancedSearchDock::buildLeftTitlebar()
     m_btnNextResult->setToolTip(tr("Go To Next Result (F4)"));
     m_btnNextResult->setShortcut(QKeySequence(Qt::Key_F4));
 
-    QMenu* menu = new QMenu();
+    QMenu* menu = new QMenu(m_dockWidget.data());
     m_actExpandAll = menu->addAction(tr("Expand/Collapse All"));
     m_actExpandAll->setCheckable(true);
     m_actRedoSearch = menu->addAction(tr("Redo Search"));
@@ -260,11 +260,12 @@ QLayout* AdvancedSearchDock::buildUpperTitlebarLayout()
     return top;
 }
 
-QLayout* AdvancedSearchDock::buildReplaceOptionsLayout()
+QWidget* AdvancedSearchDock::buildReplaceOptionsWidget()
 {
     NqqSettings& settings = NqqSettings::getInstance();
 
-    m_replaceOptionsLayout = new QVBoxLayout;
+    QVBoxLayout* replaceOptionsLayout = new QVBoxLayout;
+    replaceOptionsLayout->setContentsMargins(0, 0, 0, 0);
 
     // Create the bar with replace options.
     QHBoxLayout* replaceOptions = new QHBoxLayout;
@@ -293,20 +294,25 @@ QLayout* AdvancedSearchDock::buildReplaceOptionsLayout()
     replaceOptions->addWidget(m_chkReplaceWithSpecialChars);
     replaceOptions->setSizeConstraint(QHBoxLayout::SetNoConstraint);
 
-    m_replaceOptionsLayout->addWidget(makeDivider(QFrame::HLine));
-    m_replaceOptionsLayout->addLayout(replaceOptions);
-    m_replaceOptionsLayout->setAlignment(replaceOptions, Qt::AlignLeft);
+    replaceOptionsLayout->addWidget(makeDivider(QFrame::HLine));
+    replaceOptionsLayout->addLayout(replaceOptions);
+    replaceOptionsLayout->setAlignment(replaceOptions, Qt::AlignLeft);
 
-    return m_replaceOptionsLayout;
+    m_replaceOptionsWidget = new QWidget;
+    m_replaceOptionsWidget->setLayout(replaceOptionsLayout);
+    m_replaceOptionsWidget->setVisible(false); // Shown by the "Replace Options" button.
+
+    return m_replaceOptionsWidget;
 }
 
 QWidget* AdvancedSearchDock::buildTitlebarWidget()
 {
     QLayout* upperBar = buildUpperTitlebarLayout();
-    /*QLayout* lowerBar =*/buildReplaceOptionsLayout(); // <- Hidden by default, aka not added yet
 
     m_titlebarLayout = new QVBoxLayout;
     m_titlebarLayout->addLayout(upperBar);
+    // Always part of the titlebar, so it is owned by the dock even while it is hidden.
+    m_titlebarLayout->addWidget(buildReplaceOptionsWidget());
 
     // Create the actual titlebar widget
     QWidget* titlebar = new QWidget();
@@ -724,11 +730,9 @@ AdvancedSearchDock::AdvancedSearchDock(MainWindow* mainWindow)
     connect(m_btnPrevResult, &QToolButton::clicked, this, &AdvancedSearchDock::selectPrevResult);
     connect(m_btnNextResult, &QToolButton::clicked, this, &AdvancedSearchDock::selectNextResult);
     connect(m_btnToggleReplaceOptions, &QToolButton::toggled, [this](bool checked) {
-        if (checked) {
-            m_titlebarLayout->addLayout(m_replaceOptionsLayout);
+        m_replaceOptionsWidget->setVisible(checked);
+        if (checked)
             m_cmbReplaceText->setCurrentText("");
-        } else
-            m_titlebarLayout->removeItem(m_replaceOptionsLayout);
     });
 
     // Connect right-hand side buttons
