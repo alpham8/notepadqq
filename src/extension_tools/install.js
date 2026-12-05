@@ -84,7 +84,10 @@ try {
     var node_modules = path.join(extensionFolder, "node_modules");
     sh.mkdir('-p', node_modules);
     failtest(sh.error());
-    exec(npm, ['install', '--production', '--no-registry', npmArchive], { cwd: extensionFolder }, function(code){
+    // The package bundles its dependencies, so npm must not contact the registry. Since npm 7, install also
+    // writes package.json and package-lock.json into the working directory unless told not to.
+    var npmArgs = ['install', '--omit=dev', '--offline', '--no-save', '--no-package-lock', '--no-audit', '--no-fund'];
+    exec(npm, npmArgs.concat([npmArchive]), { cwd: extensionFolder }, function(code){
         if (code !== 0) throw "npm install failed: exit code " + code;
 
         // Take out the module from the node_modules folder
@@ -92,7 +95,8 @@ try {
         var node_modules_tmp = path.join(extensionFolder, "___tmp_node_modules");
         sh.mv(node_modules, node_modules_tmp);
         failtest(sh.error());
-        var folders = fs.readdirSync(node_modules_tmp);
+        // Since npm 7, node_modules also holds hidden bookkeeping files such as .package-lock.json.
+        var folders = fs.readdirSync(node_modules_tmp).filter(function (name) { return name.charAt(0) !== '.'; });
         if (folders.length == 1) {
             sh.cp('-r', path.join(node_modules_tmp, folders[0], '*'), path.join(node_modules_tmp, folders[0], '.*'), extensionFolder);
             failtest(sh.error());

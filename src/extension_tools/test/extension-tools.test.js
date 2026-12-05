@@ -1,6 +1,6 @@
 // Tests for the extension tools (pack.js, readmanifest.js, install.js).
 // Run with: node --test src/extension_tools/test/extension-tools.test.js
-// Needs Node.js 18 or later.
+// Needs Node.js 18 or later; the end-to-end test also needs npm (set NPM to use a specific binary).
 'use strict';
 
 const assert = require('node:assert');
@@ -31,6 +31,11 @@ function temporaryDirectory(t) {
     return directory;
 }
 
+// Whether npm can be started; the end-to-end test is skipped otherwise.
+function hasNpm() {
+    return spawnSync(NPM, ['--version'], { encoding: 'utf8' }).status === 0;
+}
+
 // A package whose entries point outside the extension folder ("Zip Slip", CVE-2018-1002204 in adm-zip < 0.4.9)
 // must be rejected before anything is written, and an existing installation must stay as it is.
 test('install.js rejects archive entries that leave the extension folder', (t) => {
@@ -45,4 +50,42 @@ test('install.js rejects archive entries that leave the extension folder', (t) =
     assert.ok(!fs.existsSync(path.join(destination, 'zip-slip-outside.txt')), 'entry "../" was written outside');
     assert.ok(!fs.existsSync(path.join(destination, 'zip-slip-nested.txt')), 'entry "sub/../../" was written outside');
     assert.strictEqual(fs.readFileSync(path.join(existingInstallation, 'marker.txt'), 'utf8'), 'previous version');
+});
+
+// Packs a minimal extension, reads its manifest back and installs it, as an extension author and
+// Notepadqq's "Install extension" dialog do.
+test('pack.js, readmanifest.js and install.js work end to end', { skip: !hasNpm() && 'npm not found' }, (t) => {
+    const workspace = temporaryDirectory(t);
+    const project = path.join(workspace, 'project');
+    const destination = path.join(workspace, 'extensions');
+    fs.mkdirSync(project);
+    fs.mkdirSync(destination);
+
+    const manifest = {
+        name: 'End to end test',
+        unique_name: 'test.endtoend',
+        version: '1.0.0',
+        runtime: 'nodejs',
+        main: 'index.js',
+    };
+    fs.writeFileSync(path.join(project, 'nqq-manifest.json'), JSON.stringify(manifest));
+    fs.writeFileSync(path.join(project, 'index.js'), 'module.exports = 42;\n');
+    fs.writeFileSync(
+        path.join(project, 'package.json'),
+        JSON.stringify({ name: 'nqq-end-to-end-test', version: '1.0.0', main: 'index.js' }));
+
+    const packed = runTool('pack.js', [project, NPM], workspace);
+    assert.strictEqual(packed.status, 0, packed.output);
+    const packagePath = path.join(workspace, 'nqq-end-to-end-test-1.0.0.nqqext');
+    assert.ok(fs.existsSync(packagePath), packed.output);
+
+    const read = runTool('readmanifest.js', [packagePath]);
+    assert.strictEqual(read.status, 0, read.output);
+    assert.deepStrictEqual(JSON.parse(read.output), manifest);
+
+    const installed = runTool('install.js', [packagePath, destination, NPM]);
+    assert.strictEqual(installed.status, 0, installed.output);
+    const extensionFolder = path.join(destination, 'test.endtoend');
+    assert.strictEqual(fs.readFileSync(path.join(extensionFolder, 'index.js'), 'utf8'), 'module.exports = 42;\n');
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(extensionFolder, 'nqq-manifest.json'))), manifest);
 });
