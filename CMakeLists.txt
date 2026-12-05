@@ -450,6 +450,14 @@ if(NQQ_BUILD_TESTS)
     )
     target_compile_definitions(cpp-correctness-tests PRIVATE NQQ_CPP_CORRECTNESS_TESTS)
     add_test(NAME cpp-correctness-tests COMMAND cpp-correctness-tests)
+
+    # The extension tools run on the Node.js the user configures; test them when Node.js is available.
+    find_program(NQQ_NODE_EXECUTABLE NAMES node nodejs)
+    if(NQQ_NODE_EXECUTABLE)
+        add_test(NAME extension-tools-tests
+            COMMAND "${NQQ_NODE_EXECUTABLE}" --test "${NQQ_ROOT_DIR}/src/extension_tools/test/extension-tools.test.js"
+        )
+    endif()
 endif()
 
 if(APPLE)

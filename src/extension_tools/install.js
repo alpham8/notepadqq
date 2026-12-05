@@ -34,6 +34,15 @@ function failtest(error) {
         throw error;
 }
 
+// Copies everything inside a folder, hidden files included, without relying on glob patterns: a pattern
+// like ".*" stays literal when it matches nothing and then makes cp fail.
+function copyContents(source, destination) {
+    fs.readdirSync(source).forEach(function (name) {
+        sh.cp('-r', path.join(source, name), destination);
+        failtest(sh.error());
+    });
+}
+
 var zip = new AdmZip(package);
 var manifest = JSON.parse(zip.readAsText(MANIFEST_FILENAME));
 var uniqueName = manifest.unique_name;
@@ -44,6 +53,15 @@ if (!uniqueName.match(/^[-_0-9a-z]+(\.[-_0-9a-z]+)+$/) || uniqueName.length > 64
 
 var extensionFolder = path.join(destdir, uniqueName);
 var extensionFolderBackup = path.join(destdir, uniqueName + "%%BACKUP");
+
+// Refuse entries such as "../file" or "/abs/file" that would be written outside the extension folder
+// ("Zip Slip"). Checked before the existing installation is moved away, so a rejected package changes nothing.
+zip.getEntries().forEach(function (entry) {
+    var target = path.resolve(extensionFolder, entry.entryName);
+    if (target !== path.resolve(extensionFolder) && target.indexOf(path.resolve(extensionFolder) + path.sep) !== 0) {
+        throw "Invalid path in package: " + entry.entryName;
+    }
+});
 
 // Create backup copy if folder already existing
 sh.rm('-rf', extensionFolderBackup);
@@ -75,7 +93,10 @@ try {
     var node_modules = path.join(extensionFolder, "node_modules");
     sh.mkdir('-p', node_modules);
     failtest(sh.error());
-    exec(npm, ['install', '--production', '--no-registry', npmArchive], { cwd: extensionFolder }, function(code){
+    // The package bundles its dependencies, so npm must not contact the registry. Since npm 7, install also
+    // writes package.json and package-lock.json into the working directory unless told not to.
+    var npmArgs = ['install', '--omit=dev', '--offline', '--no-save', '--no-package-lock', '--no-audit', '--no-fund'];
+    exec(npm, npmArgs.concat([npmArchive]), { cwd: extensionFolder }, function(code){
         if (code !== 0) throw "npm install failed: exit code " + code;
 
         // Take out the module from the node_modules folder
@@ -83,10 +104,10 @@ try {
         var node_modules_tmp = path.join(extensionFolder, "___tmp_node_modules");
         sh.mv(node_modules, node_modules_tmp);
         failtest(sh.error());
-        var folders = fs.readdirSync(node_modules_tmp);
+        // Since npm 7, node_modules also holds hidden bookkeeping files such as .package-lock.json.
+        var folders = fs.readdirSync(node_modules_tmp).filter(function (name) { return name.charAt(0) !== '.'; });
         if (folders.length == 1) {
-            sh.cp('-r', path.join(node_modules_tmp, folders[0], '*'), path.join(node_modules_tmp, folders[0], '.*'), extensionFolder);
-            failtest(sh.error());
+            copyContents(path.join(node_modules_tmp, folders[0]), extensionFolder);
 
             // Clean all
             sh.rm('-rf', node_modules_tmp, npmArchive);

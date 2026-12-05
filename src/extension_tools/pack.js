@@ -3,7 +3,7 @@ var path = require('path');
 var crypto = require('crypto');
 var fs = require('fs');
 
-var archiver = require('archiver');
+var AdmZip = require('adm-zip');
 
 var sh = require('shelljs');
 
@@ -35,6 +35,15 @@ function failtest(error) {
         throw error;
 }
 
+// Copies everything inside a folder, hidden files included, without relying on glob patterns: a pattern
+// like ".*" stays literal when it matches nothing and then makes cp fail.
+function copyContents(source, destination) {
+    fs.readdirSync(source).forEach(function (name) {
+        sh.cp('-r', path.join(source, name), destination);
+        failtest(sh.error());
+    });
+}
+
 function clean() {
     sh.rm('-rf', tmpdir);
 }
@@ -64,38 +73,20 @@ failtest(sh.error());
 console.log(tmpdir);
 
 function buildArchive(callback) {
-    var temporaryArchive = path.join(tmpdir, "temp.zip");
-    var output = fs.createWriteStream(temporaryArchive);
-    var archive = archiver('zip');
-
-    var definitiveArchive = "_____.nqqext";
-    
-    output.on('close', function() {
-        console.log('Written ' + archive.pointer() + ' bytes');
-        sh.cp('-f', temporaryArchive, definitiveArchive);
-        failtest(sh.error());
-        callback(definitiveArchive);
-    });
-
-    archive.on('error', function(err) {
-        throw err;
-    });
-
-    archive.pipe(output);
-
-    // Add manifest
-    archive.append(fs.createReadStream(path.join(project, MANIFEST_FILENAME)), { name: MANIFEST_FILENAME });
-    
-    // Add package
+    // The package holds the manifest and the npm tarball of the extension.
     var files = fs.readdirSync(tmpdir_pkg);
-    if (files.length == 1) {
-        definitiveArchive = files[0].replace(/(\.tar\.gz|\.[^\.]+)$/gi, "") + ".nqqext";
-        archive.append(fs.createReadStream(path.join(tmpdir_pkg, files[0])), { name: files[0] });
-    } else {
+    if (files.length != 1) {
         throw "Unexpected files found in " + tmpdir_pkg;
     }
+    var definitiveArchive = files[0].replace(/(\.tar\.gz|\.[^\.]+)$/gi, "") + ".nqqext";
 
-    archive.finalize();    
+    var zip = new AdmZip();
+    zip.addLocalFile(path.join(project, MANIFEST_FILENAME));
+    zip.addLocalFile(path.join(tmpdir_pkg, files[0]));
+    zip.writeZip(definitiveArchive);
+
+    console.log('Written ' + fs.statSync(definitiveArchive).size + ' bytes');
+    callback(definitiveArchive);
 }
 
 
@@ -136,8 +127,7 @@ function create_npm_package(callback) {
 
 
 // Copy extension folder to a temporary dir
-sh.cp('-r', path.join(project, '*'), path.join(project, '.*'), tmpdir_ext);
-failtest(sh.error());
+copyContents(project, tmpdir_ext);
 
 prepare_npm_package(function() {
 
