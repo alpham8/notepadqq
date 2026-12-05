@@ -15,6 +15,8 @@
 #include <QToolButton>
 #include <QtTest>
 
+#include <memory>
+
 class NotepadqqTest : public QObject {
     Q_OBJECT
 
@@ -131,7 +133,8 @@ static QComboBox* findReplaceTextField(QDockWidget* dock)
 // window whose replace options were never opened leaked them; LeakSanitizer reported over 4,000 allocations.
 void NotepadqqTest::advancedSearchDockOwnsAllItsWidgets()
 {
-    auto* window = new MainWindow(QStringList());
+    // unique_ptr also deletes the window when a QVERIFY returns early; a leaked window crashes Qt at exit.
+    const auto window = std::make_unique<MainWindow>(QStringList());
     auto* dock = window->findChild<QDockWidget*>("advancedSearchDockWidget");
     QVERIFY(dock != nullptr);
 
@@ -140,14 +143,12 @@ void NotepadqqTest::advancedSearchDockOwnsAllItsWidgets()
         if (button->menu() != nullptr)
             QVERIFY2(button->menu()->parent() != nullptr, "QToolButton::setMenu() does not take ownership");
     }
-
-    delete window;
 }
 
 // Ensures the "Replace Options" button still shows and hides the replace options.
 void NotepadqqTest::advancedSearchDockTogglesReplaceOptions()
 {
-    auto* window = new MainWindow(QStringList());
+    const auto window = std::make_unique<MainWindow>(QStringList());
     auto* dock = window->findChild<QDockWidget*>("advancedSearchDockWidget");
     QVERIFY(dock != nullptr);
     QComboBox* replaceText = findReplaceTextField(dock);
@@ -165,8 +166,6 @@ void NotepadqqTest::advancedSearchDockTogglesReplaceOptions()
     QVERIFY(replaceText->isVisibleTo(dock));
     toggle->setChecked(false);
     QVERIFY(!replaceText->isVisibleTo(dock));
-
-    delete window;
 }
 
 QTEST_MAIN(NotepadqqTest)
