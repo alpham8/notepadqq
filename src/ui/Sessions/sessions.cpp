@@ -5,9 +5,12 @@
 #include "include/topeditorcontainer.h"
 
 #include <QDateTime>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QLatin1StringView>
+#include <QSaveFile>
+#include <QTemporaryDir>
 #include <QTextCodec>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
@@ -95,15 +98,18 @@ private:
 /**
  * @brief Provides a convenience class to write session .xml files.
  *
- * Note that a SessionWriter object must be successfully destroyed
- * in order to complete the writing process. (Aka the destructor must
- * be called)
+ * Call finish() after the last addViewData() to close the document; its result tells whether
+ * everything was written.
  */
 class SessionWriter {
 public:
-    SessionWriter(QFile& destination);
+    SessionWriter(QIODevice& destination);
 
-    ~SessionWriter();
+    /**
+     * @brief Closes the document.
+     * @return false if any part of the session could not be written to the device.
+     */
+    bool finish();
 
     /**
      * @brief Write ViewData to the session file. ViewData is the representation of a
@@ -190,7 +196,7 @@ std::vector<TabData> SessionReader::readTabData()
     return result;
 }
 
-SessionWriter::SessionWriter(QFile& destination)
+SessionWriter::SessionWriter(QIODevice& destination)
     : m_writer(&destination)
 {
     m_writer.setAutoFormatting(true);
@@ -199,10 +205,11 @@ SessionWriter::SessionWriter(QFile& destination)
     m_writer.writeStartElement("Notepadqq");
 }
 
-SessionWriter::~SessionWriter()
+bool SessionWriter::finish()
 {
     m_writer.writeEndElement();
     m_writer.writeEndDocument();
+    return !m_writer.hasError();
 }
 
 void SessionWriter::addViewData(const ViewData& vd)
@@ -252,6 +259,80 @@ void SessionWriter::addTabData(const TabData& td)
     m_writer.writeEndElement();
 }
 
+namespace {
+
+/**
+ * @brief Creates a new, uniquely named directory inside the cache directory for the files of one save.
+ *
+ * Writing into a fresh directory keeps the files of the previous session untouched until the new session
+ * file has been committed, so a failed or interrupted save never leaves a session that points to deleted
+ * cache files.
+ *
+ * @param cacheDirPath Cache directory; created if it does not exist.
+ * @return Absolute path of the new directory, or an empty string if it could not be created.
+ */
+QString createCacheGeneration(const QString& cacheDirPath)
+{
+    if (!QDir().mkpath(cacheDirPath))
+        return QString();
+
+    QTemporaryDir generation(QDir(cacheDirPath).absoluteFilePath(QStringLiteral("session-XXXXXX")));
+    if (!generation.isValid())
+        return QString();
+
+    generation.setAutoRemove(false);
+    return generation.path();
+}
+
+/**
+ * @brief Deletes everything inside the cache directory that the committed session no longer uses.
+ *
+ * @param cacheDirPath Cache directory to clean up.
+ * @param keptGeneration Directory holding the cache files of the committed session.
+ * @param sessionPath Session file; kept when it lives inside the cache directory, as backups do.
+ */
+void removeStaleCacheEntries(const QString& cacheDirPath, const QString& keptGeneration, const QString& sessionPath)
+{
+    const QString keptGenerationPath = QFileInfo(keptGeneration).absoluteFilePath();
+    const QString sessionFilePath = QFileInfo(sessionPath).absoluteFilePath();
+    const QFileInfoList entries =
+        QDir(cacheDirPath).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+
+    for (const QFileInfo& entry : entries) {
+        const QString entryPath = entry.absoluteFilePath();
+        if (entryPath == keptGenerationPath || entryPath == sessionFilePath)
+            continue;
+
+        if (entry.isDir() && !entry.isSymLink())
+            QDir(entryPath).removeRecursively();
+        else
+            QFile::remove(entryPath);
+    }
+}
+
+/**
+ * @brief Writes the session file atomically: the previous file stays in place until the new one is complete.
+ *
+ * @param sessionPath Session file to replace.
+ * @param viewData Views and tabs to store.
+ * @return false if the file could not be written completely; the previous file is then unchanged.
+ */
+bool writeSessionFile(const QString& sessionPath, const std::vector<ViewData>& viewData)
+{
+    QSaveFile file(sessionPath);
+    if (!file.open(QIODevice::WriteOnly))
+        return false;
+
+    SessionWriter sessionWriter(file);
+
+    for (const auto& view : viewData)
+        sessionWriter.addViewData(view);
+
+    return sessionWriter.finish() && file.commit();
+}
+
+} // namespace
+
 namespace Sessions {
 
 bool saveSession(DocEngine* docEngine, TopEditorContainer* editorContainer, QString sessionPath, QString cacheDirPath)
@@ -262,22 +343,22 @@ bool saveSession(DocEngine* docEngine, TopEditorContainer* editorContainer, QStr
 
     const bool cacheModifiedFiles = !cacheDirPath.isEmpty();
 
+    QString generationPath;
     QDir cacheDir;
 
-    // Clear the cache directory by deleting and recreating it.
     if (cacheModifiedFiles) {
-        cacheDir = QDir(cacheDirPath);
-
-        bool success = false;
-
-        if (cacheDir.exists())
-            success = cacheDir.removeRecursively();
-
-        success |= cacheDir.mkpath(cacheDirPath);
-
-        if (!success)
+        generationPath = createCacheGeneration(cacheDirPath);
+        if (generationPath.isEmpty())
             return false;
+
+        cacheDir = QDir(generationPath);
     }
+
+    // Removes the files of this save after a failure; the previous session stays usable.
+    const auto discardGeneration = [&generationPath] {
+        if (!generationPath.isEmpty())
+            QDir(generationPath).removeRecursively();
+    };
 
     std::vector<ViewData> viewData;
 
@@ -314,6 +395,7 @@ bool saveSession(DocEngine* docEngine, TopEditorContainer* editorContainer, QStr
                 td.cacheFilePath = cacheFilePath.toLocalFile();
 
                 if (!docEngine->write(cacheFilePath, editor)) {
+                    discardGeneration();
                     return false;
                 }
             } else if (isOrphan) {
@@ -358,14 +440,14 @@ bool saveSession(DocEngine* docEngine, TopEditorContainer* editorContainer, QStr
     } // end for
 
     // Write all information to a session file
-    QFile file(sessionPath);
-    if (!file.open(QIODevice::WriteOnly))
+    if (!writeSessionFile(sessionPath, viewData)) {
+        discardGeneration();
         return false;
+    }
 
-    SessionWriter sessionWriter(file);
-
-    for (const auto& view : viewData)
-        sessionWriter.addViewData(view);
+    // Only now that the new session is committed may the files of the previous one go.
+    if (cacheModifiedFiles)
+        removeStaleCacheEntries(cacheDirPath, generationPath, sessionPath);
 
     return true;
 }

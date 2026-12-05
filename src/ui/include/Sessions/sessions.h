@@ -14,9 +14,11 @@ namespace Sessions {
  * @param editorContainer The TopEditorContainer whose views and tabs will be saved.
  * @param sessionPath Path to where the XML file should be created.
  * @param cacheDirPath Path to the directory where modified files will be written to. If
- *        left empty, no files will be cached. All prior files inside the cache directory
- *        will be deleted.
- * @return Whether the save has been successful.
+ *        left empty, no files will be cached. Each save writes into a new subdirectory; all
+ *        other files inside the cache directory, except the session file itself, are deleted
+ *        only after the new session file has been written completely.
+ * @return Whether the save has been successful. On failure the previously saved session and
+ *         its cache files are left untouched.
  */
 bool saveSession(
     DocEngine* docEngine, TopEditorContainer* editorContainer, QString sessionPath, QString cacheDirPath = QString());
