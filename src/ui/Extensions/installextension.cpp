@@ -97,7 +97,11 @@ void InstallExtension::installNodejsExtension(const QString& packagePath)
 
     QProcess* process = new QProcess(this);
 
-    connect(process, &QProcess::error, this, [=, this]() {
+    connect(process, &QProcess::errorOccurred, this, [=, this](QProcess::ProcessError error) {
+        // Only a failed start ends without finished(); a crash is reported there.
+        if (error != QProcess::FailedToStart)
+            return;
+
         setUIClean(false);
 
         QMessageBox infoBox;
@@ -110,8 +114,8 @@ void InstallExtension::installNodejsExtension(const QString& packagePath)
     connect(process,
         static_cast<void (QProcess::*)(int, QProcess::ExitStatus)>(&QProcess::finished),
         this,
-        [=, this](int exitCode, QProcess::ExitStatus) {
-            if (exitCode == 0) {
+        [=, this](int exitCode, QProcess::ExitStatus exitStatus) {
+            if (exitStatus == QProcess::NormalExit && exitCode == 0) {
                 setUIClean(true);
 
                 QMessageBox infoBox;
@@ -127,8 +131,10 @@ void InstallExtension::installNodejsExtension(const QString& packagePath)
 
                 QMessageBox infoBox;
                 infoBox.setWindowTitle(tr("Error installing the extension"));
-                infoBox.setText(
-                    QString("Exit code: %1\n%2").arg(exitCode).arg(QString(process->readAllStandardError())));
+                const QString errorOutput = QString(process->readAllStandardError());
+                infoBox.setText(exitStatus == QProcess::CrashExit
+                                    ? tr("The installer crashed.\n%1").arg(errorOutput)
+                                    : tr("Exit code: %1\n%2").arg(exitCode).arg(errorOutput));
                 infoBox.setDetailedText(QString(process->readAllStandardOutput()));
                 infoBox.setIcon(QMessageBox::Critical);
                 infoBox.exec();
