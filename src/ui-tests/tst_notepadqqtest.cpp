@@ -2,6 +2,7 @@
 #include "include/editoruicontroller.h"
 #include "include/mainwindow.h"
 #include "include/notepadqq.h"
+#include "include/nqqrun.h"
 
 #include <QCloseEvent>
 #include <QPointer>
@@ -22,6 +23,8 @@ private Q_SLOTS:
     void editorPathIsHtml();
     void acceptedCloseDisconnectsEditorUiController();
     void directWindowDeletionDestroysEditorUiControllerFirst();
+    void runCommandKeepsEachPlaceholderValueInOneArgument_data();
+    void runCommandKeepsEachPlaceholderValueInOneArgument();
 
 private:
     QTemporaryDir m_settingsDirectory;
@@ -107,6 +110,49 @@ void NotepadqqTest::directWindowDeletionDestroysEditorUiControllerFirst()
     delete window;
 
     QCOMPARE(destructionOrder, QStringList({"controller", "window"}));
+}
+
+void NotepadqqTest::runCommandKeepsEachPlaceholderValueInOneArgument_data()
+{
+    QTest::addColumn<QString>("command");
+    QTest::addColumn<QString>("path");
+    QTest::addColumn<QStringList>("expected");
+
+    QTest::newRow("path with spaces") << "gedit %path%" << "/tmp/my file.txt"
+                                      << QStringList({"gedit", "/tmp/my file.txt"});
+    QTest::newRow("quoted placeholder") << R"(gedit "%path%")" << "/tmp/my file.txt"
+                                        << QStringList({"gedit", "/tmp/my file.txt"});
+    // Before the fix the quotes in the file name closed the template's quotes and added "--new-window.txt" as
+    // an option of its own.
+    QTest::newRow("quotes in file name") << R"(gedit "%path%")" << R"(/tmp/a" "--new-window.txt)"
+                                         << QStringList({"gedit", R"(/tmp/a" "--new-window.txt)"});
+    QTest::newRow("placeholder inside argument")
+        << "tool --file=%path%" << "/tmp/my file.txt" << QStringList({"tool", "--file=/tmp/my file.txt"});
+    QTest::newRow("several placeholders") << "cp %path% %directory%/backup" << "/tmp/my file.txt"
+                                          << QStringList({"cp", "/tmp/my file.txt", "/tmp/backup"});
+    // A value that looks like a placeholder is inserted as it is, not expanded a second time.
+    QTest::newRow("value containing a placeholder")
+        << "echo %path%" << "/tmp/%filename%.txt" << QStringList({"echo", "/tmp/%filename%.txt"});
+    QTest::newRow("placeholder without value")
+        << "grep %selection% %path%" << "/tmp/a.txt" << QStringList({"grep", "%selection%", "/tmp/a.txt"});
+    QTest::newRow("empty command") << "" << "/tmp/a.txt" << QStringList();
+}
+
+// Ensures that a file name or selection inserted into a "Run" command stays exactly one argument, whatever
+// characters it contains.
+void NotepadqqTest::runCommandKeepsEachPlaceholderValueInOneArgument()
+{
+    QFETCH(QString, command);
+    QFETCH(QString, path);
+    QFETCH(QStringList, expected);
+
+    const QHash<QString, QString> placeholders = {
+        {"%path%", path},
+        {"%filename%", "my file.txt"},
+        {"%directory%", "/tmp"},
+    };
+
+    QCOMPARE(NqqRun::RunDialog::expandCommand(command, placeholders), expected);
 }
 
 QTEST_MAIN(NotepadqqTest)

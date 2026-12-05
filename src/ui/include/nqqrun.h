@@ -4,6 +4,7 @@
 #include "include/nqqsettings.h"
 
 #include <QDialog>
+#include <QHash>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
@@ -61,6 +62,20 @@ public:
     QString getCommandInput();
     bool saved();
     static QStringList parseCommandString(QString cmd);
+
+    /**
+     * @brief Splits a run command into program and arguments, then fills in the placeholders.
+     *
+     * Placeholders are replaced inside each argument after splitting, in a single pass. A value with spaces
+     * or quotes, such as a file name, therefore always stays one argument and can neither add arguments nor
+     * introduce further placeholders.
+     *
+     * @param command Command as configured by the user, e.g. "gedit %path%".
+     * @param placeholders Placeholder including the percent signs (e.g. "%path%") mapped to its value.
+     *                     Placeholders without an entry stay in the argument as typed.
+     * @return Program followed by its arguments; empty if the command is empty.
+     */
+    static QStringList expandCommand(const QString& command, const QHash<QString, QString>& placeholders);
 
 private slots:
     void slotSave();

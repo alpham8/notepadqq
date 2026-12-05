@@ -11,6 +11,7 @@
 #include <QPainter>
 #include <QPropertyAnimation>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QShortcut>
 #include <QSortFilterProxyModel>
 #include <QVBoxLayout>
@@ -429,4 +430,28 @@ QStringList RunDialog::parseCommandString(QString cmd)
     }
 
     return parts;
+}
+
+QStringList RunDialog::expandCommand(const QString& command, const QHash<QString, QString>& placeholders)
+{
+    static const QRegularExpression placeholderPattern(QStringLiteral("%[a-z]+%"));
+
+    QStringList arguments = parseCommandString(command);
+    for (QString& argument : arguments) {
+        QString expanded;
+        qsizetype copiedUpTo = 0;
+
+        QRegularExpressionMatchIterator matches = placeholderPattern.globalMatch(argument);
+        while (matches.hasNext()) {
+            const QRegularExpressionMatch match = matches.next();
+            expanded += QStringView(argument).mid(copiedUpTo, match.capturedStart() - copiedUpTo);
+            expanded += placeholders.value(match.captured(), match.captured());
+            copiedUpTo = match.capturedEnd();
+        }
+        expanded += QStringView(argument).mid(copiedUpTo);
+
+        argument = expanded;
+    }
+
+    return arguments;
 }

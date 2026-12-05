@@ -827,20 +827,24 @@ void MainWindow::runCommand()
 
     QUrl url = currentEditor()->filePath();
     editor->selectedTexts().then([=, this](QStringList selection) {
-        QString cmd = command;
+        QHash<QString, QString> placeholders;
         if (!url.isEmpty()) {
-            cmd.replace("\%url\%", url.toString(QUrl::None));
-            cmd.replace("\%path\%", url.path(QUrl::FullyDecoded));
-            cmd.replace("\%filename\%", url.fileName(QUrl::FullyDecoded));
-            cmd.replace("\%directory\%", QFileInfo(url.toLocalFile()).absolutePath());
+            placeholders.insert(QStringLiteral("%url%"), url.toString(QUrl::None));
+            placeholders.insert(QStringLiteral("%path%"), url.path(QUrl::FullyDecoded));
+            placeholders.insert(QStringLiteral("%filename%"), url.fileName(QUrl::FullyDecoded));
+            placeholders.insert(QStringLiteral("%directory%"), QFileInfo(url.toLocalFile()).absolutePath());
         }
         if (!selection.first().isEmpty()) {
-            cmd.replace("\%selection\%", selection.first());
+            placeholders.insert(QStringLiteral("%selection%"), selection.first());
         }
-        QStringList args = NqqRun::RunDialog::parseCommandString(cmd);
-        if (!args.isEmpty()) {
-            cmd = args.takeFirst();
-            if (!QProcess::startDetached(cmd, args)) {}
+
+        QStringList args = NqqRun::RunDialog::expandCommand(command, placeholders);
+        if (args.isEmpty())
+            return;
+
+        const QString program = args.takeFirst();
+        if (!QProcess::startDetached(program, args)) {
+            QMessageBox::warning(this, QCoreApplication::applicationName(), tr("Could not run \"%1\".").arg(program));
         }
     });
 }
