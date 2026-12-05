@@ -105,6 +105,12 @@ void FileReplacer::run()
             continue;
         }
 
+        // The match positions belong to the text at search time; in a changed file they hit the wrong text.
+        if (!docResult.isUpToDateWith(decodedText.text)) {
+            m_failedFiles.push_back(tr("%1 (changed since the search)").arg(docResult.fileName));
+            continue;
+        }
+
         replaceAll(docResult, decodedText.text, m_replacement);
 
         if (!DocEngine::writeFromString(&f, decodedText)) {

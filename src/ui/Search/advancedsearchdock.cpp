@@ -604,6 +604,7 @@ void AdvancedSearchDock::startReplace()
     if (scope == SearchConfig::ScopeCurrentDocument || scope == SearchConfig::ScopeAllOpenDocuments) {
         // Since doc management is a mess we've got to go through all DocResults manually here.
         TopEditorContainer* tec = config.targetWindow->topEditorContainer();
+        QStringList changedDocuments;
 
         for (const DocResult& res : filteredResults.results) {
             Editor* ed = res.editor;
@@ -613,8 +614,23 @@ void AdvancedSearchDock::startReplace()
                 continue;
 
             QString content = ed->value();
+
+            // Match positions of an edited document point to the wrong text.
+            if (!res.isUpToDateWith(content)) {
+                changedDocuments.append(res.fileName);
+                continue;
+            }
+
             FileReplacer::replaceAll(res, content, replaceText);
             ed->setValue(content);
+        }
+
+        if (!changedDocuments.isEmpty()) {
+            QMessageBox::warning(QApplication::activeWindow(),
+                tr("Replacement Results"),
+                tr("These documents were changed after the search and have not been modified. "
+                   "Please search again:\n%1")
+                    .arg(changedDocuments.join('\n')));
         }
         return;
     } else if (scope == SearchConfig::ScopeFileSystem) {
