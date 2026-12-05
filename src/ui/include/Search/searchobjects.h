@@ -74,6 +74,16 @@ class Editor;
 }
 
 struct DocResult {
+    /**
+     * @brief Whether the matches still describe the given text, i.e. the text has not changed since the search.
+     *
+     * The match positions are offsets into the searched text; applied to a changed text they point to the
+     * wrong characters. Replacing must therefore be skipped when this returns false.
+     *
+     * @param content Current text of the file or document, decoded the same way as for the search.
+     */
+    bool isUpToDateWith(const QString& content) const;
+
     enum DocType {
         TypeNone,    // No source; don't try to open it and don't allow replacement
         TypeFile,    // It's a file on the user's file system
@@ -86,6 +96,7 @@ struct DocResult {
     QString fileName;                  // Is a file path when docType==TypeFile and a file name when TypeDocument
     QVector<MatchResult> results;
     int regexCaptureGroupCount = 0; // Only used when DocResult was created by a regex search
+    size_t contentHash = 0;         // qHash() of the searched text, set by FileSearcher::search*()
 };
 
 enum class SearchUserInteraction { OpenDocument, OpenContainingFolder };

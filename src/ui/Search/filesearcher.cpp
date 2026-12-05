@@ -5,6 +5,7 @@
 #include "include/docengine.h"
 
 #include <QDirIterator>
+#include <QHash>
 
 #include <algorithm>
 
@@ -110,6 +111,7 @@ DocResult FileSearcher::searchPlainText(const SearchConfig& config, const QStrin
         offset += matchLength;
     }
 
+    results.contentHash = qHash(content);
     return results;
 }
 
@@ -148,6 +150,7 @@ DocResult FileSearcher::searchRegExp(const QRegularExpression& regex, const QStr
     }
 
     results.regexCaptureGroupCount = regex.captureCount();
+    results.contentHash = qHash(content);
 
     return results;
 }

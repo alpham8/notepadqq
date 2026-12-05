@@ -1,5 +1,7 @@
 #include "include/Search/searchobjects.h"
 
+#include <QHash>
+
 void SearchConfig::setScopeFromInt(int scopeAsInt)
 {
     if (scopeAsInt > 0 && scopeAsInt < 3)
@@ -44,6 +46,9 @@ QString MatchResult::getPostMatchString(bool fullText) const
     else
         return matchLineString.right(end - pos);
 }
+
+bool DocResult::isUpToDateWith(const QString& content) const
+{ return qHash(content) == contentHash; }
 
 int SearchResult::countResults() const
 {

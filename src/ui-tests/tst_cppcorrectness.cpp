@@ -211,6 +211,7 @@ private Q_SLOTS:
     void deferredCallbackIsDiscardedWhenContextIsDestroyed();
     void cancellationRequestsInterruptionAndStopsFilesystemSearch();
     void searchPlainText_handlesContentEndingInLf();
+    void searchResultDetectsChangedContent();
     void statsTransmissionDueUsesSeconds();
     void statsPostDeletesFinishedReplies();
     void statsPostAbortsStalledReplies();
@@ -593,6 +594,25 @@ void CppCorrectnessTest::searchPlainText_handlesContentEndingInLf()
 
     QCOMPARE(result.results.size(), 1);
     QCOMPARE(result.results.constFirst().lineNumber, 1);
+}
+
+// Ensures a search result notices when the searched text changed, so replace does not use stale positions.
+void CppCorrectnessTest::searchResultDetectsChangedContent()
+{
+    SearchConfig config;
+    config.searchString = QStringLiteral("foo");
+    config.searchMode = SearchConfig::ModePlainText;
+    const QString searched = QStringLiteral("foo bar foo");
+
+    const DocResult plain = FileSearcher::searchPlainText(config, searched);
+    QVERIFY(plain.isUpToDateWith(searched));
+    // Same length and the same matches, but a different character in between still counts as a change.
+    QVERIFY(!plain.isUpToDateWith(QStringLiteral("foo baz foo")));
+    QVERIFY(!plain.isUpToDateWith(QStringLiteral("x foo bar foo")));
+
+    const DocResult regex = FileSearcher::searchRegExp(QRegularExpression(QStringLiteral("f(o+)")), searched);
+    QVERIFY(regex.isUpToDateWith(searched));
+    QVERIFY(!regex.isUpToDateWith(QStringLiteral("foo bar fo")));
 }
 
 // Guards the weekly statistics interval against the old milliseconds-vs-seconds mismatch.

@@ -1,9 +1,12 @@
 #include "include/EditorNS/editor.h"
+#include "include/Search/filereplacer.h"
+#include "include/Search/filesearcher.h"
 #include "include/editoruicontroller.h"
 #include "include/mainwindow.h"
 #include "include/notepadqq.h"
 
 #include <QCloseEvent>
+#include <QFile>
 #include <QPointer>
 #include <QSettings>
 #include <QString>
@@ -22,6 +25,7 @@ private Q_SLOTS:
     void editorPathIsHtml();
     void acceptedCloseDisconnectsEditorUiController();
     void directWindowDeletionDestroysEditorUiControllerFirst();
+    void replaceInFilesSkipsFileChangedSinceSearch();
 
 private:
     QTemporaryDir m_settingsDirectory;
@@ -107,6 +111,43 @@ void NotepadqqTest::directWindowDeletionDestroysEditorUiControllerFirst()
     delete window;
 
     QCOMPARE(destructionOrder, QStringList({"controller", "window"}));
+}
+
+// Ensures "Replace in files" leaves a file alone that changed between search and replace: the stored match
+// positions would hit the wrong text. Before the fix the replacement was written at the old offsets.
+void NotepadqqTest::replaceInFilesSkipsFileChangedSinceSearch()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString filePath = directory.filePath("changed.txt");
+    const auto writeFile = [&filePath](const QByteArray& bytes) {
+        QFile file(filePath);
+        return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+    };
+    QVERIFY(writeFile("foo bar\n"));
+
+    SearchConfig config;
+    config.searchString = "foo";
+    config.searchMode = SearchConfig::ModePlainText;
+    DocResult matches = FileSearcher::searchPlainText(config, QStringLiteral("foo bar\n"));
+    matches.docType = DocResult::TypeFile;
+    matches.fileName = filePath;
+    SearchResult searchResult;
+    searchResult.results.append(matches);
+
+    // Another program edits the file after the search; "foo" moves 8 characters to the right.
+    const QByteArray changed("changed foo bar\n");
+    QVERIFY(writeFile(changed));
+
+    FileReplacer replacer(searchResult, "x");
+    replacer.start();
+    QVERIFY(replacer.wait(10000));
+
+    QVERIFY(replacer.hasErrors());
+    QVERIFY(replacer.getErrors().first().contains(filePath));
+    QFile file(filePath);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), changed);
 }
 
 QTEST_MAIN(NotepadqqTest)
