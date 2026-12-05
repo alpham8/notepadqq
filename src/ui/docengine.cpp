@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QTextCodec>
 #include <QTextStream>
 
@@ -758,6 +759,42 @@ QByteArray DocEngine::getBomForCodec(QTextCodec* /*codec*/)
     return bom;
 }
 
+namespace {
+
+/**
+ * @brief Writes all bytes to the device.
+ * @return false if the device took fewer bytes than given or reported an error.
+ */
+bool writeAll(QIODevice* io, const QByteArray& bytes)
+{ return bytes.isEmpty() || io->write(bytes) == bytes.size(); }
+
+/**
+ * @brief Completes writing to a device and reports whether all data reached it.
+ *
+ * A QSaveFile is committed, which atomically replaces the target, or discarded when writing already failed.
+ * Other file devices are flushed before closing: QFile buffers small writes, so a full disk only shows up
+ * when the buffer is flushed, and close() does not report that error.
+ *
+ * @param io Device opened for writing; closed or committed afterwards.
+ * @param isWritten Whether all write() calls succeeded.
+ * @return true only if all data was written and committed or flushed.
+ */
+bool finishWriting(QIODevice* io, bool isWritten)
+{
+    if (auto* saveFile = qobject_cast<QSaveFile*>(io)) {
+        if (!isWritten)
+            saveFile->cancelWriting();
+        return saveFile->commit() && isWritten;
+    }
+
+    auto* fileDevice = qobject_cast<QFileDevice*>(io);
+    const bool isFlushed = fileDevice == nullptr || fileDevice->flush();
+    io->close();
+    return isWritten && isFlushed;
+}
+
+} // namespace
+
 bool DocEngine::writeFromString(QIODevice* io, const DecodedText& write)
 {
     if (!io->open(QIODevice::WriteOnly))
@@ -783,19 +820,8 @@ bool DocEngine::writeFromString(QIODevice* io, const DecodedText& write)
         }
     }
 
-    if (!manualBom.isEmpty() && io->write(manualBom) == -1) {
-        io->close();
-        return false;
-    }
-
-    if (io->write(data) == -1) {
-        io->close();
-        return false;
-    }
-
-    io->close();
-
-    return true;
+    const bool isWritten = writeAll(io, manualBom) && writeAll(io, data);
+    return finishWriting(io, isWritten);
 }
 
 bool DocEngine::write(QIODevice* io, Editor* editor)
@@ -811,11 +837,9 @@ bool DocEngine::write(QIODevice* io, Editor* editor)
 
 bool DocEngine::write(QUrl outFileName, Editor* editor)
 {
-    QFile file(outFileName.toLocalFile());
-    bool result = write(&file, editor);
-    file.close();
-
-    return result;
+    QSaveFile file(outFileName.toLocalFile());
+    file.setDirectWriteFallback(true);
+    return write(&file, editor);
 }
 
 void DocEngine::reinterpretEncoding(Editor* editor, QTextCodec* codec, bool bom)
@@ -916,7 +940,10 @@ int DocEngine::saveDocument(EditorTabWidget* tabWidget, int tab, QUrl outFileNam
         outFileName = editor->filePath();
 
     if (outFileName.isLocalFile()) {
-        QFile file(outFileName.toLocalFile());
+        // QSaveFile replaces the file only once all data is written, so a failed save keeps the old content.
+        // The fallback writes directly when the directory does not allow creating the temporary file.
+        QSaveFile file(outFileName.toLocalFile());
+        file.setDirectWriteFallback(true);
 
         do {
             if (write(&file, editor)) {
@@ -962,8 +989,6 @@ int DocEngine::saveDocument(EditorTabWidget* tabWidget, int tab, QUrl outFileNam
             editor->markClean();
             editor->setFileOnDiskChanged(false);
         }
-
-        file.close();
 
 #ifdef Q_OS_MACOS
         // On macOS we need to give it a little bit of time, otherwise we get the
