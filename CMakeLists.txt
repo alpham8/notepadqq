@@ -282,12 +282,20 @@ if(NQQ_ENABLE_ASAN)
     list(APPEND NQQ_SANITIZER_FLAGS -fsanitize=address -fno-omit-frame-pointer)
 endif()
 if(NQQ_ENABLE_UBSAN)
-    list(APPEND NQQ_SANITIZER_FLAGS -fsanitize=undefined -fno-omit-frame-pointer)
+    # Without -fno-sanitize-recover, UBSan only prints a report and the test still passes.
+    list(APPEND NQQ_SANITIZER_FLAGS -fsanitize=undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
 endif()
-if(NQQ_SANITIZER_FLAGS)
-    target_compile_options(${NQQ_TARGET_NAME} PRIVATE ${NQQ_SANITIZER_FLAGS})
-    target_link_options(${NQQ_TARGET_NAME} PRIVATE ${NQQ_SANITIZER_FLAGS})
-endif()
+
+# The test executables compile the application sources themselves, so they need the flags as well;
+# otherwise the sanitizer presets run uninstrumented tests.
+function(nqq_enable_sanitizers target)
+    if(NQQ_SANITIZER_FLAGS)
+        target_compile_options(${target} PRIVATE ${NQQ_SANITIZER_FLAGS})
+        target_link_options(${target} PRIVATE ${NQQ_SANITIZER_FLAGS})
+    endif()
+endfunction()
+
+nqq_enable_sanitizers(${NQQ_TARGET_NAME})
 
 find_program(NQQ_MAKE_EXECUTABLE NAMES gmake make)
 if(NQQ_MAKE_EXECUTABLE)
@@ -396,6 +404,7 @@ if(NQQ_BUILD_TESTS)
             )
         endif()
     endif()
+    nqq_enable_sanitizers(ui-tests)
     add_test(NAME ui-tests COMMAND ui-tests)
     set_tests_properties(ui-tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QTWEBENGINE_DISABLE_SANDBOX=1"
@@ -443,6 +452,7 @@ if(NQQ_BUILD_TESTS)
         -include qtpromise/qpromiseexceptions.h
     )
     target_compile_definitions(cpp-correctness-tests PRIVATE NQQ_CPP_CORRECTNESS_TESTS)
+    nqq_enable_sanitizers(cpp-correctness-tests)
     add_test(NAME cpp-correctness-tests COMMAND cpp-correctness-tests)
 endif()
 

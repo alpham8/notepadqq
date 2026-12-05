@@ -1,0 +1,17 @@
+# LeakSanitizer suppressions for leaks inside third-party libraries that Notepadqq cannot fix.
+# Only add libraries here, never Notepadqq's own code: a leak in src/ must be fixed, not hidden.
+#
+# Used by the sanitizer job in .github/workflows/quality.yml. To run it locally:
+#   cmake --preset asan && cmake --build --preset asan
+#   ASAN_OPTIONS=detect_leaks=1:new_delete_type_mismatch=0 \
+#   LSAN_OPTIONS=suppressions=$PWD/tools/sanitizers/lsan.supp ctest --preset asan
+
+# Chromium inside QtWebEngine keeps objects such as WebContentsAdapter alive until process exit.
+leak:libQt6WebEngineCore.so
+
+# Fontconfig caches its configuration (parsed with expat) for the lifetime of the process.
+leak:libfontconfig.so
+leak:libexpat.so
+
+# udev device enumeration used by Qt's input and device discovery.
+leak:libudev.so

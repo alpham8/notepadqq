@@ -119,8 +119,11 @@ jobs:
 
       - name: Test
         env:
-          ASAN_OPTIONS: detect_leaks=1
-          UBSAN_OPTIONS: print_stacktrace=1
+          # QtWebEngine 6.4 on Ubuntu 24.04 frees some objects with a mismatching sized delete inside Chromium.
+          ASAN_OPTIONS: detect_leaks=1:new_delete_type_mismatch=0
+          # Suppresses leaks inside third-party libraries only, see the file for details.
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tools/sanitizers/lsan.supp
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: ctest --preset ${{ matrix.preset }} --output-on-failure
 
   clang-tidy:
