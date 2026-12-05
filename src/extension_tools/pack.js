@@ -3,7 +3,7 @@ var path = require('path');
 var crypto = require('crypto');
 var fs = require('fs');
 
-var archiver = require('archiver');
+var AdmZip = require('adm-zip');
 
 var sh = require('shelljs');
 
@@ -73,38 +73,20 @@ failtest(sh.error());
 console.log(tmpdir);
 
 function buildArchive(callback) {
-    var temporaryArchive = path.join(tmpdir, "temp.zip");
-    var output = fs.createWriteStream(temporaryArchive);
-    var archive = archiver('zip');
-
-    var definitiveArchive = "_____.nqqext";
-    
-    output.on('close', function() {
-        console.log('Written ' + archive.pointer() + ' bytes');
-        sh.cp('-f', temporaryArchive, definitiveArchive);
-        failtest(sh.error());
-        callback(definitiveArchive);
-    });
-
-    archive.on('error', function(err) {
-        throw err;
-    });
-
-    archive.pipe(output);
-
-    // Add manifest
-    archive.append(fs.createReadStream(path.join(project, MANIFEST_FILENAME)), { name: MANIFEST_FILENAME });
-    
-    // Add package
+    // The package holds the manifest and the npm tarball of the extension.
     var files = fs.readdirSync(tmpdir_pkg);
-    if (files.length == 1) {
-        definitiveArchive = files[0].replace(/(\.tar\.gz|\.[^\.]+)$/gi, "") + ".nqqext";
-        archive.append(fs.createReadStream(path.join(tmpdir_pkg, files[0])), { name: files[0] });
-    } else {
+    if (files.length != 1) {
         throw "Unexpected files found in " + tmpdir_pkg;
     }
+    var definitiveArchive = files[0].replace(/(\.tar\.gz|\.[^\.]+)$/gi, "") + ".nqqext";
 
-    archive.finalize();    
+    var zip = new AdmZip();
+    zip.addLocalFile(path.join(project, MANIFEST_FILENAME));
+    zip.addLocalFile(path.join(tmpdir_pkg, files[0]));
+    zip.writeZip(definitiveArchive);
+
+    console.log('Written ' + fs.statSync(definitiveArchive).size + ' bytes');
+    callback(definitiveArchive);
 }
 
 
