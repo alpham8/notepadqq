@@ -70,6 +70,8 @@ test('pack.js, readmanifest.js and install.js work end to end', { skip: !hasNpm(
     };
     fs.writeFileSync(path.join(project, 'nqq-manifest.json'), JSON.stringify(manifest));
     fs.writeFileSync(path.join(project, 'index.js'), 'module.exports = 42;\n');
+    // Hidden files must survive packing and installing, too.
+    fs.writeFileSync(path.join(project, '.extension-settings'), 'hidden');
     fs.writeFileSync(
         path.join(project, 'package.json'),
         JSON.stringify({ name: 'nqq-end-to-end-test', version: '1.0.0', main: 'index.js' }));
@@ -88,4 +90,5 @@ test('pack.js, readmanifest.js and install.js work end to end', { skip: !hasNpm(
     const extensionFolder = path.join(destination, 'test.endtoend');
     assert.strictEqual(fs.readFileSync(path.join(extensionFolder, 'index.js'), 'utf8'), 'module.exports = 42;\n');
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(extensionFolder, 'nqq-manifest.json'))), manifest);
+    assert.strictEqual(fs.readFileSync(path.join(extensionFolder, '.extension-settings'), 'utf8'), 'hidden');
 });

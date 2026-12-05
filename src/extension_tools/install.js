@@ -34,6 +34,15 @@ function failtest(error) {
         throw error;
 }
 
+// Copies everything inside a folder, hidden files included, without relying on glob patterns: a pattern
+// like ".*" stays literal when it matches nothing and then makes cp fail.
+function copyContents(source, destination) {
+    fs.readdirSync(source).forEach(function (name) {
+        sh.cp('-r', path.join(source, name), destination);
+        failtest(sh.error());
+    });
+}
+
 var zip = new AdmZip(package);
 var manifest = JSON.parse(zip.readAsText(MANIFEST_FILENAME));
 var uniqueName = manifest.unique_name;
@@ -98,8 +107,7 @@ try {
         // Since npm 7, node_modules also holds hidden bookkeeping files such as .package-lock.json.
         var folders = fs.readdirSync(node_modules_tmp).filter(function (name) { return name.charAt(0) !== '.'; });
         if (folders.length == 1) {
-            sh.cp('-r', path.join(node_modules_tmp, folders[0], '*'), path.join(node_modules_tmp, folders[0], '.*'), extensionFolder);
-            failtest(sh.error());
+            copyContents(path.join(node_modules_tmp, folders[0]), extensionFolder);
 
             // Clean all
             sh.rm('-rf', node_modules_tmp, npmArchive);

@@ -35,6 +35,15 @@ function failtest(error) {
         throw error;
 }
 
+// Copies everything inside a folder, hidden files included, without relying on glob patterns: a pattern
+// like ".*" stays literal when it matches nothing and then makes cp fail.
+function copyContents(source, destination) {
+    fs.readdirSync(source).forEach(function (name) {
+        sh.cp('-r', path.join(source, name), destination);
+        failtest(sh.error());
+    });
+}
+
 function clean() {
     sh.rm('-rf', tmpdir);
 }
@@ -136,8 +145,7 @@ function create_npm_package(callback) {
 
 
 // Copy extension folder to a temporary dir
-sh.cp('-r', path.join(project, '*'), path.join(project, '.*'), tmpdir_ext);
-failtest(sh.error());
+copyContents(project, tmpdir_ext);
 
 prepare_npm_package(function() {
 
