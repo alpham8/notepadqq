@@ -1,67 +1,63 @@
 #include "include/localcommunication.h"
 
+#include <QDeadlineTimer>
+
 bool LocalCommunication::sendRaw(QByteArray data, QLocalSocket* socket)
 {
     if (data.length() > MAX_PKT_SIZE)
         return false;
 
-    QByteArray header = QString::number(data.length()).rightJustified(numOfDigits(MAX_PKT_SIZE), '0').toUtf8();
+    const QByteArray header = QString::number(data.length()).rightJustified(numOfDigits(MAX_PKT_SIZE), '0').toUtf8();
+    const QByteArray packet = header + data;
 
-    int written = 0;
-    while (written < header.length()) {
-        int bytes = socket->write(header);
-
-        if (bytes > -1)
-            written += bytes;
-        else
-            return false;
-    }
-
-    written = 0;
-    while (written < data.length()) {
-        int bytes = socket->write(data);
-
-        if (bytes > -1)
-            written += bytes;
-        else
-            return false;
-    }
-
-    return true;
+    return socket->write(packet) == packet.length();
 }
 
 bool LocalCommunication::send(QString message, QLocalSocket* socket)
 { return sendRaw(message.toUtf8(), socket); }
 
-QByteArray LocalCommunication::receiveRaw(QLocalSocket* socket)
+QByteArray LocalCommunication::receiveRaw(QLocalSocket* socket, int timeoutMs)
 {
-    QByteArray header;
-    int bytes = QString(numOfDigits(MAX_PKT_SIZE), '0').toUtf8().length();
+    const QDeadlineTimer deadline(timeoutMs);
+    QByteArray message;
 
-    while (header.length() < bytes) {
-        header.append(socket->read(bytes - header.length()));
-        socket->waitForReadyRead(100);
-    }
-
-    QString sizeStr = QString::fromUtf8(header);
-    bool ok;
-    int size = sizeStr.toInt(&ok);
-
-    if (ok) {
-        QByteArray msgData;
-
-        while (msgData.length() < size) {
-            msgData.append(socket->read(size - msgData.length()));
+    for (;;) {
+        switch (readAvailableMessage(socket, &message)) {
+        case ReceiveStatus::Complete:
+            return message;
+        case ReceiveStatus::Invalid:
+            return QByteArray();
+        case ReceiveStatus::Incomplete:
+            break;
         }
 
-        return msgData;
-    } else {
-        return QByteArray();
+        // Returns false at once when the peer has disconnected, so a truncated message cannot block us.
+        if (!socket->waitForReadyRead(static_cast<int>(deadline.remainingTime())))
+            return QByteArray();
     }
 }
 
-QString LocalCommunication::receive(QLocalSocket* socket)
-{ return QString::fromUtf8(receiveRaw(socket)); }
+QString LocalCommunication::receive(QLocalSocket* socket, int timeoutMs)
+{ return QString::fromUtf8(receiveRaw(socket, timeoutMs)); }
+
+LocalCommunication::ReceiveStatus LocalCommunication::readAvailableMessage(QLocalSocket* socket, QByteArray* message)
+{
+    const int headerSize = numOfDigits(MAX_PKT_SIZE);
+    if (socket->bytesAvailable() < headerSize)
+        return ReceiveStatus::Incomplete;
+
+    bool isNumber = false;
+    const int size = QString::fromLatin1(socket->peek(headerSize)).toInt(&isNumber);
+    if (!isNumber || size < 0 || size > MAX_PKT_SIZE)
+        return ReceiveStatus::Invalid;
+
+    if (socket->bytesAvailable() < headerSize + size)
+        return ReceiveStatus::Incomplete;
+
+    socket->skip(headerSize);
+    *message = socket->read(size);
+    return ReceiveStatus::Complete;
+}
 
 int LocalCommunication::numOfDigits(int n)
 {

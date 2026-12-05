@@ -36,6 +36,18 @@ private:
     bool sendCommandLineArguments(QLocalSocket* socket);
     QLocalSocket* alreadyRunningInstance();
     void newConnection();
+
+    /**
+     * @brief Handles every message from a client that has fully arrived, without waiting for more data.
+     *
+     * Runs in the GUI thread on each readyRead, so it must never block: a slow, crashed or misbehaving
+     * client would otherwise freeze the running instance. An invalid message aborts the connection.
+     *
+     * @param connection Accepted client socket.
+     * @param expectingArguments Per-connection state: true after "ARGS", when the next message carries
+     *                           the serialized working directory and arguments.
+     */
+    void processClientMessages(QLocalSocket* connection, bool& expectingArguments);
     QString socketNameForUser();
 #endif
 };
