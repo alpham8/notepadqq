@@ -1,4 +1,5 @@
 #include "include/EditorNS/editor.h"
+#include "include/Extensions/Stubs/editorstub.h"
 #include "include/Search/filereplacer.h"
 #include "include/Search/filesearcher.h"
 #include "include/Sessions/sessions.h"
@@ -62,6 +63,8 @@ private Q_SLOTS:
     void saveKeepsWatchingTheReplacedFile();
     void runCommandKeepsEachPlaceholderValueInOneArgument_data();
     void runCommandKeepsEachPlaceholderValueInOneArgument();
+    void editorStubNoticesClosedEditor();
+    void closeDocumentSilencesEditorButKeepsDestroyed();
 
 private:
     QTemporaryDir m_settingsDirectory;
@@ -855,6 +858,52 @@ void NotepadqqTest::runCommandKeepsEachPlaceholderValueInOneArgument()
     };
 
     QCOMPARE(NqqRun::RunDialog::expandCommand(command, placeholders), expected);
+}
+
+// Ensures an extension stub stops pointing at an editor once its tab is closed and the editor deleted, so
+// RuntimeSupport answers OBJECT_DEALLOCATED instead of calling into freed memory. Before the fix the stub
+// tracked the editor through a destroyed() connection that closeDocument() cut with editor->disconnect().
+void NotepadqqTest::editorStubNoticesClosedEditor()
+{
+    auto* window = new MainWindow(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    window->getDocEngine()->addNewDocument("closed by test", true, tabWidget);
+
+    Extensions::Stubs::EditorStub stub(window->currentEditor(), nullptr);
+    QVERIFY(stub.isAlive());
+
+    window->getDocEngine()->closeDocument(tabWidget, tabWidget->currentIndex());
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    const bool isAliveAfterClose = stub.isAlive();
+    delete window;
+
+    QVERIFY(!isAliveAfterClose);
+}
+
+// Ensures closing a tab stops the editor from calling any connected slot, while destroyed() still reaches its
+// observers when the editor is deleted.
+void NotepadqqTest::closeDocumentSilencesEditorButKeepsDestroyed()
+{
+    auto* window = new MainWindow(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    window->getDocEngine()->addNewDocument("closed by test", true, tabWidget);
+    EditorNS::Editor* editor = window->currentEditor();
+
+    int cleanChangedCalls = 0;
+    bool destroyedReceived = false;
+    connect(editor, &EditorNS::Editor::cleanChanged, this, [&cleanChangedCalls] { ++cleanChangedCalls; });
+    connect(editor, &QObject::destroyed, this, [&destroyedReceived] { destroyedReceived = true; });
+
+    window->getDocEngine()->closeDocument(tabWidget, tabWidget->currentIndex());
+    // The editor still exists until the deferred delete runs; anything it emits now must not arrive.
+    emit editor->cleanChanged(true);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    delete window;
+
+    QCOMPARE(cleanChangedCalls, 0);
+    QVERIFY(destroyedReceived);
 }
 
 QTEST_MAIN(NotepadqqTest)
