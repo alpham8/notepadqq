@@ -28,6 +28,7 @@
 #include <QJsonValue>
 #include <QMetaMethod>
 #include <QObject>
+#include <QPointer>
 #include <QVariant>
 #include <QWeakPointer>
 
@@ -133,7 +134,8 @@ private:
     PointerType m_pointerType;
     QWeakPointer<QObject> m_weakPointer;
     QSharedPointer<QObject> m_sharedPointer;
-    QObject* m_unmanagedPointer = nullptr;
+    // QPointer clears itself when the object is deleted, independent of any signal connection.
+    QPointer<QObject> m_unmanagedPointer;
     QHash<QString, std::function<StubReturnValue(const QJsonArray&)>> m_methods;
     QVariant genericCall(QObject* object, QMetaMethod metaMethod, QVariantList args, ErrorCode& error);
     bool invokeOnRealObject(const QString& method, Stub::StubReturnValue& ret, const QJsonArray& args);

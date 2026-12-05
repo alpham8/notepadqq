@@ -32,7 +32,6 @@ Stub::Stub(QObject* object, RuntimeSupport* rts)
     , m_pointerType(PointerType::UNMANAGED_POINTER)
     , m_unmanagedPointer(object)
 {
-    connect(object, &QObject::destroyed, this, [&] { m_unmanagedPointer = nullptr; });
 }
 
 bool Stub::isAlive()
@@ -40,7 +39,7 @@ bool Stub::isAlive()
     if (m_pointerType == PointerType::DETACHED) {
         return true;
     } else {
-        return m_unmanagedPointer != nullptr || !m_weakPointer.isNull() || !m_sharedPointer.isNull();
+        return !m_unmanagedPointer.isNull() || !m_weakPointer.isNull() || !m_sharedPointer.isNull();
     }
 }
 

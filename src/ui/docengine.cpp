@@ -1015,8 +1015,9 @@ void DocEngine::closeDocument(EditorTabWidget* tabWidget, int tab)
     auto editor = tabWidget->editor(tab);
     unmonitorDocument(editor);
 
-    // Disconnect ALL slots ever connected to this editor's signals, also outside of this class
-    editor->disconnect();
+    // Silence ALL slots ever connected to this editor's signals, also outside of this class. Unlike a wildcard
+    // disconnect(), this keeps destroyed() working: Qt emits it even for blocked objects, and others rely on it.
+    editor->blockSignals(true);
 
     tabWidget->closeEditorTab(tab);
 }
