@@ -2,6 +2,7 @@
 #include "include/Search/filereplacer.h"
 #include "include/Search/filesearcher.h"
 #include "include/Sessions/sessions.h"
+#include "include/docengine.h"
 #include "include/editoruicontroller.h"
 #include "include/mainwindow.h"
 #include "include/notepadqq.h"
@@ -17,6 +18,12 @@
 #include <QTemporaryDir>
 #include <QXmlStreamReader>
 #include <QtTest>
+
+#ifdef Q_OS_UNIX
+#include <sys/resource.h>
+
+#include <csignal>
+#endif
 
 class NotepadqqTest : public QObject {
     Q_OBJECT
@@ -46,6 +53,11 @@ private Q_SLOTS:
     void sessionSaveKeepsOnlyCurrentCacheFiles();
     void sessionSaveKeepsSessionFileInsideCacheDirectory();
     void sessionRestoresUnsavedTextFromCache();
+    void writeFromStringReportsFullDisk();
+    void writeKeepsOriginalWhenWritingFails();
+    void writeKeepsSymlinkAndPermissions();
+    void writeFallsBackToDirectWriteInReadOnlyDirectory();
+    void saveKeepsWatchingTheReplacedFile();
 
 private:
     QTemporaryDir m_settingsDirectory;
@@ -606,6 +618,159 @@ void NotepadqqTest::sessionRestoresUnsavedTextFromCache()
     // Session tabs load in the background, so wait until the cached text shows up.
     QTRY_VERIFY_WITH_TIMEOUT(windowShowsText(restored, "restored unsaved text"), 10000);
     delete restored;
+}
+
+// Creates a file with the given bytes; false if it cannot be written.
+static bool createFileWithBytes(const QString& path, const QByteArray& bytes)
+{
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+}
+
+// Returns the bytes of a file, or an empty array if it cannot be read.
+static QByteArray readBytes(const QString& path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// Ensures a write that fails when the buffered data is flushed is reported. QFile buffers small writes, so
+// on a full disk only the final flush fails; before the fix that error was ignored and the save counted as
+// successful.
+void NotepadqqTest::writeFromStringReportsFullDisk()
+{
+    if (!QFile::exists("/dev/full"))
+        QSKIP("/dev/full is not available on this system");
+
+    QFile file("/dev/full");
+    DocEngine::DecodedText text;
+    text.text = "hello";
+    text.codec = QTextCodec::codecForName("UTF-8");
+
+    QVERIFY(!DocEngine::writeFromString(&file, text));
+}
+
+// Ensures that a save which fails half way leaves the previous file content intact. A file size limit makes
+// every write beyond 4 KiB fail, like a disk that fills up during the save. Before the fix the file was
+// truncated first and then written in place, so it ended up holding only the first 4 KiB of the new text.
+void NotepadqqTest::writeKeepsOriginalWhenWritingFails()
+{
+#ifndef Q_OS_UNIX
+    QSKIP("Needs RLIMIT_FSIZE");
+#else
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath("document.txt");
+    const QByteArray original("original content\n");
+    QVERIFY(createFileWithBytes(path, original));
+
+    auto* window = new MainWindow(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    window->currentEditor()->setValue(QString(64 * 1024, QLatin1Char('x')));
+
+    // Exceeding the limit raises SIGXFSZ, which would end the test process; ignored, write() fails with EFBIG.
+    rlimit previousLimit{};
+    QCOMPARE(getrlimit(RLIMIT_FSIZE, &previousLimit), 0);
+    const auto previousHandler = std::signal(SIGXFSZ, SIG_IGN);
+    rlimit smallLimit = previousLimit;
+    smallLimit.rlim_cur = 4096;
+    QCOMPARE(setrlimit(RLIMIT_FSIZE, &smallLimit), 0);
+
+    const bool written = window->getDocEngine()->write(QUrl::fromLocalFile(path), window->currentEditor());
+
+    setrlimit(RLIMIT_FSIZE, &previousLimit);
+    std::signal(SIGXFSZ, previousHandler);
+    delete window;
+
+    QVERIFY(!written);
+    QCOMPARE(readBytes(path), original);
+#endif
+}
+
+// Ensures saving through a symbolic link updates the link target and keeps both the link and the target's
+// permissions, as QSaveFile replaces the file with a new one.
+void NotepadqqTest::writeKeepsSymlinkAndPermissions()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString target = directory.filePath("target.txt");
+    const QString link = directory.filePath("link.txt");
+    QVERIFY(createFileWithBytes(target, "old\n"));
+    const QFile::Permissions permissions = QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup;
+    QVERIFY(QFile::setPermissions(target, permissions));
+    if (!QFile::link(target, link))
+        QSKIP("Symbolic links are not supported here");
+
+    auto* window = new MainWindow(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    window->currentEditor()->setValue("new content");
+    const bool written = window->getDocEngine()->write(QUrl::fromLocalFile(link), window->currentEditor());
+    delete window;
+
+    QVERIFY(written);
+    QVERIFY(QFileInfo(link).isSymLink());
+    QCOMPARE(readBytes(target), QByteArray("new content"));
+    // Compare owner, group and other bits only; the "User" bits describe the current user's access.
+    const QFile::Permissions fileModeBits(0x7077);
+    QCOMPARE(QFile::permissions(target) & fileModeBits, permissions & fileModeBits);
+}
+
+// Ensures a writable file in a directory without write permission can still be saved: QSaveFile cannot create
+// its temporary file there and falls back to writing in place.
+void NotepadqqTest::writeFallsBackToDirectWriteInReadOnlyDirectory()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString subdirectory = directory.filePath("readonly");
+    QVERIFY(QDir().mkpath(subdirectory));
+    const QString path = subdirectory + "/document.txt";
+    QVERIFY(createFileWithBytes(path, "old\n"));
+    QVERIFY(QFile::setPermissions(subdirectory, QFile::ReadOwner | QFile::ExeOwner));
+    if (createFileWithBytes(subdirectory + "/probe.txt", "probe")) {
+        QFile::setPermissions(subdirectory, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        QSKIP("Directory permissions are not enforced for this user (root?)");
+    }
+
+    auto* window = new MainWindow(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    window->currentEditor()->setValue("new content");
+    const bool written = window->getDocEngine()->write(QUrl::fromLocalFile(path), window->currentEditor());
+    delete window;
+    QFile::setPermissions(subdirectory, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+
+    QVERIFY(written);
+    QCOMPARE(readBytes(path), QByteArray("new content"));
+}
+
+// Ensures that saving, which now replaces the file with a new one, neither reports the own save as an external
+// change nor stops noticing real external changes afterwards.
+void NotepadqqTest::saveKeepsWatchingTheReplacedFile()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath("watched.txt");
+
+    auto* window = new MainWindow(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    DocEngine* docEngine = window->getDocEngine();
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    EditorNS::Editor* editor = window->currentEditor();
+    const int tab = tabWidget->currentIndex();
+
+    // The first save creates the file and starts watching it; the second one replaces the watched file.
+    editor->setValue("first");
+    QCOMPARE(docEngine->saveDocument(tabWidget, tab, QUrl::fromLocalFile(path)), DocEngine::saveFileResult_Saved);
+    editor->setValue("second");
+    QCOMPARE(docEngine->saveDocument(tabWidget, tab), DocEngine::saveFileResult_Saved);
+    QCOMPARE(readBytes(path), QByteArray("second"));
+
+    QTest::qWait(500);
+    QVERIFY2(!editor->fileOnDiskChanged(), "the own save must not count as an external change");
+
+    QVERIFY(createFileWithBytes(path, "changed by another program"));
+    QTRY_VERIFY_WITH_TIMEOUT(editor->fileOnDiskChanged(), 5000);
+
+    delete window;
 }
 
 QTEST_MAIN(NotepadqqTest)

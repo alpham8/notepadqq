@@ -204,17 +204,34 @@ public:
     void reinterpretEncoding(Editor* editor, QTextCodec* codec, bool bom);
     static DocEngine::DecodedText readToString(QFile* file);
     static DocEngine::DecodedText readToString(QFile* file, QTextCodec* codec, bool bom);
+    /**
+     * @brief Encodes the text and writes it to the device, which is opened and then closed (or committed).
+     * @param io Device to write to; a QSaveFile is committed, so its target is replaced only after all data
+     *           has been written.
+     * @param write Text, codec and BOM setting to write.
+     * @return true only if every byte reached the device, including the final flush; a full disk or a short
+     *         write returns false.
+     */
     static bool writeFromString(QIODevice* io, const DecodedText& write);
     static bool isUtf16Codec(const QTextCodec* codec);
 
     /**
      * @brief Write the provided Editor content to the specified IO device, using
      *        the encoding and the BOM settings specified in the Editor.
-     * @param io
-     * @param editor
+     * @param io Device to write to; see writeFromString().
+     * @param editor Editor whose content is written.
      * @return true if successful, false otherwise
      */
     bool write(QIODevice* io, Editor* editor);
+
+    /**
+     * @brief Writes the Editor content to a local file through QSaveFile: the file is replaced only once all
+     *        data has been written, so a failed write leaves the previous content intact. Falls back to writing
+     *        in place when the directory does not allow creating the temporary file.
+     * @param outFileName Local file to write.
+     * @param editor Editor whose content is written.
+     * @return true if the content was written completely.
+     */
     bool write(QUrl outFileName, Editor* editor);
 
     /**
