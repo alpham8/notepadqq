@@ -413,6 +413,8 @@ if(NQQ_BUILD_TESTS)
         src/ui/statsruntime.cpp
         src/ui/localsockethelpers.cpp
         src/ui/include/localsockethelpers.h
+        src/ui/localcommunication.cpp
+        src/ui/include/localcommunication.h
         src/ui/commandlineopenruntime.cpp
         src/ui/include/commandlineopenruntime.h
         src/ui/Extensions/extension.cpp

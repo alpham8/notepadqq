@@ -8,6 +8,8 @@
 #include <QDir>
 #include <QLocalSocket>
 #include <QRegularExpression>
+
+#include <memory>
 #endif
 
 #if defined(Q_OS_WIN)
@@ -118,26 +120,40 @@ void SingleApplication::newConnection()
     while (m_localServer->hasPendingConnections()) {
         QLocalSocket* conn = m_localServer->nextPendingConnection();
         LocalSocketHelpers::deleteOnDisconnect(conn);
-        connect(conn, &QLocalSocket::readyRead, this, [=, this]() {
-            QString message = LocalCommunication::receive(conn);
-
-            if (message == "NEW_CLIENT") {
-                LocalCommunication::send("HELLO", conn);
-            } else if (message == "ARGS") {
-                LocalCommunication::send("OK", conn);
-                QByteArray ar = LocalCommunication::receiveRaw(conn);
-
-                QDataStream args(&ar, QIODevice::ReadOnly);
-                QStringList argList;
-                args >> argList;
-
-                if (!argList.isEmpty()) {
-                    QString workingDir = argList.takeFirst();
-                    emit receivedArguments(workingDir, argList);
-                }
-            }
-        });
+        auto expectingArguments = std::make_shared<bool>(false);
+        connect(
+            conn, &QLocalSocket::readyRead, this, [=, this]() { processClientMessages(conn, *expectingArguments); });
     }
+}
+
+void SingleApplication::processClientMessages(QLocalSocket* connection, bool& expectingArguments)
+{
+    QByteArray message;
+    LocalCommunication::ReceiveStatus status;
+
+    while ((status = LocalCommunication::readAvailableMessage(connection, &message)) ==
+           LocalCommunication::ReceiveStatus::Complete) {
+        if (expectingArguments) {
+            expectingArguments = false;
+
+            QDataStream args(&message, QIODevice::ReadOnly);
+            QStringList argList;
+            args >> argList;
+
+            if (!argList.isEmpty()) {
+                QString workingDir = argList.takeFirst();
+                emit receivedArguments(workingDir, argList);
+            }
+        } else if (message == "NEW_CLIENT") {
+            LocalCommunication::send("HELLO", connection);
+        } else if (message == "ARGS") {
+            LocalCommunication::send("OK", connection);
+            expectingArguments = true;
+        }
+    }
+
+    if (status == LocalCommunication::ReceiveStatus::Invalid)
+        connection->abort();
 }
 
 QString SingleApplication::socketNameForUser()

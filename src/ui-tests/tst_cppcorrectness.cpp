@@ -8,6 +8,7 @@
 #include "include/docengine.h"
 #include "include/documentcontroller.h"
 #include "include/editoruicontroller.h"
+#include "include/localcommunication.h"
 #include "include/localsockethelpers.h"
 #include "include/notepadqq.h"
 #include "include/statsruntime.h"
@@ -30,6 +31,7 @@
 #include <future>
 #include <memory>
 #include <stdexcept>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -216,6 +218,12 @@ private Q_SLOTS:
     void statsPostAbortsStalledReplies();
     void localSocketProbeDoesNotLeakFailedConnection();
     void localSocketDeletesAcceptedPeerAfterDisconnect();
+    void localCommunicationRoundTripsMessage();
+    void localCommunicationGivesUpWhenPeerDisconnectsMidHeader();
+    void localCommunicationGivesUpWhenMessageStaysIncomplete();
+    void localCommunicationWaitsForBodyArrivingLater();
+    void localCommunicationLeavesIncompleteMessageUnread();
+    void localCommunicationRejectsInvalidHeader();
     void extensionOwnsRuntimeProcessForImmediateDestruction();
     void commandLineOpenContinuesOnlyAfterLoadingCompletes();
     void commandLineOpenDiscardsContinuationWhenOwnerIsDestroyed();
@@ -277,6 +285,149 @@ void CppCorrectnessTest::localSocketDeletesAcceptedPeerAfterDisconnect()
     LocalSocketHelpers::deleteOnDisconnect(accepted);
     QVERIFY(QMetaObject::invokeMethod(accepted, "disconnected", Qt::DirectConnection));
     QTRY_VERIFY(observed.isNull());
+}
+
+// Connects a client to a fresh local server in the calling thread and keeps both ends for one test.
+class LocalSocketPair {
+public:
+    // Listens on a unique name and accepts the client; false if any step fails.
+    bool open()
+    {
+        static int counter = 0;
+        const QString name = QStringLiteral("nqq-test-%1-%2").arg(QCoreApplication::applicationPid()).arg(++counter);
+        QLocalServer::removeServer(name);
+        if (!m_server.listen(name))
+            return false;
+        m_client.connectToServer(name);
+        if (!m_client.waitForConnected(1000) || !m_server.waitForNewConnection(1000))
+            return false;
+        m_accepted = m_server.nextPendingConnection();
+        return m_accepted != nullptr;
+    }
+
+    // Writes raw bytes from the client side and waits until they have left the client.
+    bool clientWrites(const QByteArray& bytes)
+    {
+        m_client.write(bytes);
+        return m_client.waitForBytesWritten(1000);
+    }
+
+    QLocalSocket& client() { return m_client; }
+    QLocalSocket& accepted() { return *m_accepted; }
+
+private:
+    QLocalServer m_server;
+    QLocalSocket m_client;
+    QLocalSocket* m_accepted = nullptr; // Owned by m_server.
+};
+
+// Ensures a message sent with LocalCommunication arrives unchanged on the other end.
+void CppCorrectnessTest::localCommunicationRoundTripsMessage()
+{
+    LocalSocketPair sockets;
+    QVERIFY(sockets.open());
+
+    QVERIFY(LocalCommunication::send(QStringLiteral("NEW_CLIENT"), &sockets.client()));
+    QVERIFY(sockets.client().waitForBytesWritten(1000));
+
+    QCOMPARE(LocalCommunication::receive(&sockets.accepted(), 1000), QStringLiteral("NEW_CLIENT"));
+}
+
+// Ensures a peer that disconnects in the middle of the size header cannot make the receiver spin forever.
+// Before the fix the header loop never ended, because read() and waitForReadyRead() both return at once
+// on a closed socket.
+void CppCorrectnessTest::localCommunicationGivesUpWhenPeerDisconnectsMidHeader()
+{
+    LocalSocketPair sockets;
+    QVERIFY(sockets.open());
+    QVERIFY(sockets.clientWrites("00"));
+    sockets.client().disconnectFromServer();
+
+    QElapsedTimer timer;
+    timer.start();
+    // The generous timeout proves that the disconnect, not the timeout, ends the wait.
+    QCOMPARE(LocalCommunication::receiveRaw(&sockets.accepted(), 5000), QByteArray());
+    QVERIFY2(timer.elapsed() < 2000, "receiveRaw() should return as soon as the peer is gone");
+}
+
+// Ensures a connected peer that never completes its message only blocks the receiver until the timeout.
+void CppCorrectnessTest::localCommunicationGivesUpWhenMessageStaysIncomplete()
+{
+    LocalSocketPair sockets;
+    QVERIFY(sockets.open());
+    // Announces 5 bytes but sends only 2 and keeps the connection open.
+    QVERIFY(sockets.clientWrites("000005he"));
+
+    QElapsedTimer timer;
+    timer.start();
+    QCOMPARE(LocalCommunication::receiveRaw(&sockets.accepted(), 300), QByteArray());
+    QVERIFY(timer.elapsed() >= 250);
+    QVERIFY(timer.elapsed() < 2000);
+}
+
+// Ensures the receiver waits for a body that arrives in two parts instead of busy-looping on an empty buffer.
+// Before the fix the body loop called read() without waiting, so the second part was never fetched.
+void CppCorrectnessTest::localCommunicationWaitsForBodyArrivingLater()
+{
+    static int counter = 0;
+    const QString name = QStringLiteral("nqq-test-split-%1-%2").arg(QCoreApplication::applicationPid()).arg(++counter);
+    QLocalServer::removeServer(name);
+    QLocalServer server;
+    QVERIFY(server.listen(name));
+
+    // The writer needs its own thread: the receiver blocks in waitForReadyRead() while the second part is sent.
+    std::thread writer([name] {
+        QLocalSocket client;
+        client.connectToServer(name);
+        if (!client.waitForConnected(1000))
+            return;
+        client.write("000005he");
+        client.waitForBytesWritten(1000);
+        std::this_thread::sleep_for(300ms);
+        client.write("llo");
+        client.waitForBytesWritten(1000);
+        // Stay connected until the receiver had time to read everything.
+        std::this_thread::sleep_for(500ms);
+    });
+
+    QByteArray received;
+    if (server.waitForNewConnection(2000))
+        received = LocalCommunication::receiveRaw(server.nextPendingConnection(), 3000);
+    writer.join();
+
+    QCOMPARE(received, QByteArray("hello"));
+}
+
+// Ensures the non-blocking reader consumes nothing until the whole message is there, then returns it.
+void CppCorrectnessTest::localCommunicationLeavesIncompleteMessageUnread()
+{
+    LocalSocketPair sockets;
+    QVERIFY(sockets.open());
+    QVERIFY(sockets.clientWrites("000005he"));
+    // QTRY_COMPARE runs the event loop, which lets the accepted socket fetch the bytes.
+    QTRY_COMPARE(sockets.accepted().bytesAvailable(), 8);
+
+    QByteArray message("unchanged");
+    QCOMPARE(LocalCommunication::readAvailableMessage(&sockets.accepted(), &message),
+        LocalCommunication::ReceiveStatus::Incomplete);
+    QCOMPARE(message, QByteArray("unchanged"));
+    QCOMPARE(sockets.accepted().bytesAvailable(), 8);
+
+    QVERIFY(sockets.clientWrites("llo"));
+    QCOMPARE(LocalCommunication::receiveRaw(&sockets.accepted(), 1000), QByteArray("hello"));
+}
+
+// Ensures a header that is not a message size is reported, so the server can drop the connection.
+void CppCorrectnessTest::localCommunicationRejectsInvalidHeader()
+{
+    LocalSocketPair sockets;
+    QVERIFY(sockets.open());
+    QVERIFY(sockets.clientWrites("abcdef"));
+    QTRY_COMPARE(sockets.accepted().bytesAvailable(), 6);
+
+    QByteArray message;
+    QCOMPARE(LocalCommunication::readAvailableMessage(&sockets.accepted(), &message),
+        LocalCommunication::ReceiveStatus::Invalid);
 }
 
 // Ensures an extension owns its runtime process even when shutdown stops the event loop.
