@@ -11,11 +11,14 @@
 #include "include/localcommunication.h"
 #include "include/localsockethelpers.h"
 #include "include/notepadqq.h"
+#include "include/printoutput.h"
 #include "include/statsruntime.h"
 #include "include/uithemepalette.h"
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QIODevice>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -226,6 +229,8 @@ private Q_SLOTS:
     void localCommunicationWaitsForBodyArrivingLater();
     void localCommunicationLeavesIncompleteMessageUnread();
     void localCommunicationRejectsInvalidHeader();
+    void printOutputWritesPrivateFiles();
+    void printOutputRemovesItsFiles();
     void extensionOwnsRuntimeProcessForImmediateDestruction();
     void commandLineOpenContinuesOnlyAfterLoadingCompletes();
     void commandLineOpenDiscardsContinuationWhenOwnerIsDestroyed();
@@ -438,6 +443,50 @@ void CppCorrectnessTest::localCommunicationRejectsInvalidHeader()
     QByteArray message;
     QCOMPARE(LocalCommunication::readAvailableMessage(&sockets.accepted(), &message),
         LocalCommunication::ReceiveStatus::Invalid);
+}
+
+// Permission bits that give anyone but the owner access.
+static const QFile::Permissions kNonOwnerPermissions =
+    QFile::ReadGroup | QFile::WriteGroup | QFile::ExeGroup | QFile::ReadOther | QFile::WriteOther | QFile::ExeOther;
+
+// Ensures the PDF handed to the viewer when printing is private to the user. Before the fix it was written
+// directly to /tmp with the default umask (usually 0644), readable by every local user, and never deleted.
+void CppCorrectnessTest::printOutputWritesPrivateFiles()
+{
+    PrintOutput output;
+    const QByteArray pdf("%PDF-1.4 printed document");
+
+    const QString first = output.writePdf(pdf);
+    const QString second = output.writePdf(pdf);
+
+    QVERIFY(!first.isEmpty());
+    QVERIFY(first != second);
+    QVERIFY2(QFileInfo(first).absolutePath() != QFileInfo(QDir::tempPath()).absoluteFilePath(),
+        "the file must not lie directly in the shared temp directory");
+    QCOMPARE(QFile::permissions(first) & kNonOwnerPermissions, QFile::Permissions());
+    QCOMPARE(QFile::permissions(output.directoryPath()) & kNonOwnerPermissions, QFile::Permissions());
+
+    // The viewer opens files asynchronously, so earlier files stay until the PrintOutput is gone.
+    QFile file(first);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), pdf);
+    QVERIFY(QFile::exists(second));
+}
+
+// Ensures the printed files are deleted together with their PrintOutput, which the application keeps until exit.
+void CppCorrectnessTest::printOutputRemovesItsFiles()
+{
+    QString file;
+    QString directory;
+    {
+        PrintOutput output;
+        file = output.writePdf("%PDF-1.4");
+        directory = output.directoryPath();
+        QVERIFY(QFile::exists(file));
+    }
+
+    QVERIFY(!QFile::exists(file));
+    QVERIFY(!QDir(directory).exists());
 }
 
 // Ensures an extension owns its runtime process even when shutdown stops the event loop.
