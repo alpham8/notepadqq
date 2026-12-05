@@ -74,7 +74,7 @@ private:
     // Functions used to construct parts of the dock's user interface. Called in the constructor.
     QLayout* buildLeftTitlebar();
     QLayout* buildUpperTitlebarLayout();
-    QLayout* buildReplaceOptionsLayout();
+    QWidget* buildReplaceOptionsWidget();
     QWidget* buildTitlebarWidget();
     QWidget* buildSearchPanelWidget();
 
@@ -168,7 +168,7 @@ private:
     QAction* m_actRemoveSearch;
 
     QVBoxLayout* m_titlebarLayout;
-    QVBoxLayout* m_replaceOptionsLayout;
+    QWidget* m_replaceOptionsWidget;
 
     QWidget* m_searchPanelWidget;
 
