@@ -44,10 +44,11 @@ public:
 
     /**
      * @brief Hands a command line to the running instance. Waits for its answer without running an event loop.
+     *        The command line is only sent to a name owner that runs as the same user.
      * @param workingDirectory Directory that relative paths in @p arguments refer to.
      * @param arguments Command line, starting with the program name.
-     * @return true if a running instance accepted the command line; false if there is none, no bus is connected, or the
-     *         instance did not answer within five seconds.
+     * @return true if a running instance accepted the command line; false if there is none, no bus is connected, the
+     *         owner of the name runs as another user, or the instance did not answer within five seconds.
      */
     bool sendToRunningInstance(const QString& workingDirectory, const QStringList& arguments);
 
@@ -64,6 +65,13 @@ signals:
     void receivedArguments(const QString& workingDirectory, const QStringList& arguments);
 
 private:
+    /**
+     * @brief Checks with the bus that the owner of the name runs as the user of this process. The command line holds
+     *        file paths, and a session bus that admits other users must not hand them to one.
+     * @return true if the name has an owner with the same user id; always true where there are no Unix user ids.
+     */
+    bool isOwnedBySameUser() const;
+
     QDBusConnection m_connection;
     QString m_serviceName;
 };

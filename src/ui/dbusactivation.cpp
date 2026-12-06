@@ -1,7 +1,13 @@
 #include "include/dbusactivation.h"
 
+#include <QDBusConnectionInterface>
 #include <QDBusMessage>
+#include <QDBusReply>
 #include <QDebug>
+
+#if defined(Q_OS_UNIX)
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -35,7 +41,7 @@ bool DBusActivation::registerInstance()
 
 bool DBusActivation::sendToRunningInstance(const QString& workingDirectory, const QStringList& arguments)
 {
-    if (!m_connection.isConnected())
+    if (!m_connection.isConnected() || !isOwnedBySameUser())
         return false;
 
     QDBusMessage call =
@@ -44,6 +50,16 @@ bool DBusActivation::sendToRunningInstance(const QString& workingDirectory, cons
 
     const QDBusMessage reply = m_connection.call(call, QDBus::Block, kCallTimeoutMs);
     return reply.type() == QDBusMessage::ReplyMessage;
+}
+
+bool DBusActivation::isOwnedBySameUser() const
+{
+#if defined(Q_OS_UNIX)
+    const QDBusReply<uint> ownerUid = m_connection.interface()->serviceUid(m_serviceName);
+    return ownerUid.isValid() && ownerUid.value() == ::getuid();
+#else
+    return true;
+#endif
 }
 
 void DBusActivation::receive(const QString& workingDirectory, const QStringList& arguments)
