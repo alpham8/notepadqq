@@ -87,7 +87,7 @@ void FileReplacer::run()
     int count = 0;
 
     for (const DocResult& docResult : m_searchResult.results) {
-        if (m_wantToStop)
+        if (isInterruptionRequested())
             return;
 
         if (++count % 10 == 0)
