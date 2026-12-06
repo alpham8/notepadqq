@@ -9,6 +9,7 @@ option(NQQ_ENABLE_ASAN "Enable AddressSanitizer" OFF)
 option(NQQ_ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer" OFF)
 option(NQQ_BUILD_SNAP "Build Notepadqq for Snap packaging" OFF)
 option(NQQ_USE_MONACO "Use Monaco Editor instead of CodeMirror" OFF)
+option(NQQ_WARNINGS_AS_ERRORS "Treat compiler warnings in Notepadqq's own code as errors" OFF)
 
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
@@ -209,6 +210,28 @@ foreach(NQQ_QM_FILE IN LISTS NQQ_QM_FILES)
 endforeach()
 file(APPEND "${NQQ_TRANSLATIONS_QRC}" "    </qresource>\n</RCC>\n")
 
+# Compiler warnings for Notepadqq's own code. The third-party headers in src/ui/libs are SYSTEM includes and
+# stay quiet. GCC and Clang each find problems the other one misses, so both get some extra warnings.
+# GCC's plain -Wshadow also flags every local named "data" in a widget, because QWidget has a member of that
+# name; -Wshadow=local keeps the cases that can actually be confused.
+set(NQQ_WARNINGS_COMMON
+    -Wall -Wextra -Wnon-virtual-dtor -Woverloaded-virtual -Wimplicit-fallthrough -Wold-style-cast)
+set(NQQ_WARNINGS_GCC
+    -Wshadow=local -Wduplicated-cond -Wduplicated-branches -Wlogical-op -Wnull-dereference)
+set(NQQ_WARNINGS_CLANG
+    -Wshadow -Wshorten-64-to-32 -Winconsistent-missing-override -Wunused-lambda-capture)
+
+function(nqq_enable_warnings target)
+    target_compile_options(${target} PRIVATE
+        "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:${NQQ_WARNINGS_COMMON}>"
+        "$<$<CXX_COMPILER_ID:GNU>:${NQQ_WARNINGS_GCC}>"
+        "$<$<CXX_COMPILER_ID:Clang,AppleClang>:${NQQ_WARNINGS_CLANG}>"
+    )
+    if(NQQ_WARNINGS_AS_ERRORS)
+        target_compile_options(${target} PRIVATE "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Werror>")
+    endif()
+endfunction()
+
 set(NQQ_TARGET_NAME notepadqq)
 
 qt_add_executable(${NQQ_TARGET_NAME} MACOSX_BUNDLE
@@ -225,6 +248,8 @@ add_dependencies(${NQQ_TARGET_NAME} notepadqq_translations)
 target_include_directories(${NQQ_TARGET_NAME} PRIVATE
     src/ui
     src/ui/include
+)
+target_include_directories(${NQQ_TARGET_NAME} SYSTEM PRIVATE
     src/ui/libs/qtpromise/include
     src/ui/libs/qtpromise/src
 )
@@ -248,8 +273,8 @@ set_target_properties(${NQQ_TARGET_NAME} PROPERTIES
 
 target_compile_definitions(${NQQ_TARGET_NAME} PRIVATE QT_NO_URL_CAST_FROM_STRING)
 
+nqq_enable_warnings(${NQQ_TARGET_NAME})
 target_compile_options(${NQQ_TARGET_NAME} PRIVATE
-    $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wold-style-cast>
     # Workaround for upstream qtpromise bug (v0.7.0): qpromise_p.h forward-declares
     # QPromiseConversionException but never includes qpromiseexceptions.h where it's
     # defined. This causes "invalid use of incomplete type" when thrown at line 593.
@@ -348,6 +373,8 @@ if(NQQ_BUILD_TESTS)
     target_include_directories(ui-tests PRIVATE
         src/ui
         src/ui/include
+    )
+    target_include_directories(ui-tests SYSTEM PRIVATE
         src/ui/libs/qtpromise/include
         src/ui/libs/qtpromise/src
     )
@@ -367,6 +394,7 @@ if(NQQ_BUILD_TESTS)
         PkgConfig::UCHARDET
     )
 
+    nqq_enable_warnings(ui-tests)
     # Workaround for upstream qtpromise bug (v0.7.0): qpromise_p.h forward-declares
     # QPromiseConversionException but never includes qpromiseexceptions.h where it's
     # defined. This causes "invalid use of incomplete type" when thrown at line 593.
@@ -421,6 +449,8 @@ if(NQQ_BUILD_TESTS)
     target_include_directories(cpp-correctness-tests PRIVATE
         src/ui
         src/ui/include
+    )
+    target_include_directories(cpp-correctness-tests SYSTEM PRIVATE
         src/ui/libs/qtpromise/include
         src/ui/libs/qtpromise/src
     )
@@ -439,6 +469,7 @@ if(NQQ_BUILD_TESTS)
         Qt6::Widgets
         PkgConfig::UCHARDET
     )
+    nqq_enable_warnings(cpp-correctness-tests)
     target_compile_options(cpp-correctness-tests PRIVATE
         -include qtpromise/qpromiseexceptions.h
     )
