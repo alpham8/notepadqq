@@ -200,6 +200,7 @@ private Q_SLOTS:
     void asyncRequestTrackerResolvesMatchingReplyOnce();
     void asyncRequestTrackerRejectsMissingReplyAfterTimeout();
     void asyncRequestTrackerRejectsPendingPromisesOnDestruction();
+    void asyncRequestTrackerRejectsAllInRequestOrder();
     void asyncRequestTrackerSetsLegacyExceptionOnTimeout();
     void asyncRequestTrackerCallsLegacyCallbackOnlyOnSuccess();
     void editorRegistersAsyncRequestBeforeEmission();
@@ -514,6 +515,37 @@ void CppCorrectnessTest::asyncRequestTrackerRejectsPendingPromisesOnDestruction(
     QCOMPARE(tracker->pendingCount(), 1);
     delete tracker;
     QTRY_VERIFY_WITH_TIMEOUT(rejected, 250);
+}
+
+// Ensures rejectAll() settles pending requests in the order of their IDs, i.e. in the order they were sent.
+// QHash iterates in an order that depends on a hash seed chosen at random for every process, so before the
+// fix the order changed from run to run.
+void CppCorrectnessTest::asyncRequestTrackerRejectsAllInRequestOrder()
+{
+    constexpr unsigned int requestCount = 20;
+    EditorNS::AsyncRequestTracker tracker(this, 10s);
+    QList<unsigned int> rejectedIds;
+    QList<QtPromise::QPromise<QVariant>> promises;
+
+    for (unsigned int id = 1; id <= requestCount; ++id) {
+        auto promise = QtPromise::QPromise<QVariant>([&tracker, id](const QtPromise::QPromiseResolve<QVariant>& resolve,
+                                                         const QtPromise::QPromiseReject<QVariant>& reject) {
+            tracker.trackPromise(id, QStringLiteral("C_FUN_ORDER"), resolve, reject);
+        });
+        // Rejection handlers run from the event loop, in the order the promises were rejected.
+        promises.append(promise.fail([&rejectedIds, id](const std::runtime_error&) {
+            rejectedIds.append(id);
+            return QVariant();
+        }));
+    }
+
+    tracker.rejectAll();
+
+    QList<unsigned int> expectedIds;
+    for (unsigned int id = 1; id <= requestCount; ++id)
+        expectedIds.append(id);
+    QTRY_COMPARE_WITH_TIMEOUT(rejectedIds.size(), expectedIds.size(), 250);
+    QCOMPARE(rejectedIds, expectedIds);
 }
 
 // Guards timeout propagation through the compatibility std::future API.
