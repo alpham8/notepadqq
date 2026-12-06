@@ -845,7 +845,8 @@ bool DocEngine::writeFromString(QIODevice* io, const DecodedText& write)
     QByteArray data;
     if (!write.bom && isUtf16Codec(write.codec)) {
         QTextCodec::ConverterState state(QTextCodec::IgnoreHeader);
-        data = write.codec->fromUnicode(write.text.constData(), write.text.size(), &state);
+        // QTextCodec only takes an int length.
+        data = write.codec->fromUnicode(write.text.constData(), static_cast<int>(write.text.size()), &state);
     } else {
         data = write.codec->fromUnicode(write.text);
     }

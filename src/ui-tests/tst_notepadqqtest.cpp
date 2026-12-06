@@ -121,7 +121,7 @@ static QByteArray encodeAs(const char* codecName, const QString& text)
 static QByteArray encodeWithoutBom(const char* codecName, const QString& text)
 {
     QTextCodec::ConverterState state(QTextCodec::IgnoreHeader);
-    return QTextCodec::codecForName(codecName)->fromUnicode(text.constData(), text.size(), &state);
+    return QTextCodec::codecForName(codecName)->fromUnicode(text.constData(), static_cast<int>(text.size()), &state);
 }
 
 // Every row is a file content and the text a user expects to see when opening it. The expected codec is only
