@@ -697,7 +697,8 @@ void NotepadqqTest::writeKeepsOriginalWhenWritingFails()
     const QByteArray original("original content\n");
     QVERIFY(createFileWithBytes(path, original));
 
-    auto* window = new MainWindow(QStringList());
+    // unique_ptr also deletes the window when a QVERIFY returns early; a leaked window crashes Qt at exit.
+    auto window = std::make_unique<MainWindow>(QStringList());
     window->setAttribute(Qt::WA_DeleteOnClose, false);
     window->currentEditor()->setValue(QString(64 * 1024, QLatin1Char('x')));
 
@@ -713,7 +714,7 @@ void NotepadqqTest::writeKeepsOriginalWhenWritingFails()
 
     setrlimit(RLIMIT_FSIZE, &previousLimit);
     std::signal(SIGXFSZ, previousHandler);
-    delete window;
+    window.reset();
 
     QVERIFY(!written);
     QCOMPARE(readBytes(path), original);
@@ -734,11 +735,11 @@ void NotepadqqTest::writeKeepsSymlinkAndPermissions()
     if (!QFile::link(target, link))
         QSKIP("Symbolic links are not supported here");
 
-    auto* window = new MainWindow(QStringList());
+    auto window = std::make_unique<MainWindow>(QStringList());
     window->setAttribute(Qt::WA_DeleteOnClose, false);
     window->currentEditor()->setValue("new content");
     const bool written = window->getDocEngine()->write(QUrl::fromLocalFile(link), window->currentEditor());
-    delete window;
+    window.reset();
 
     QVERIFY(written);
     QVERIFY(QFileInfo(link).isSymLink());
@@ -764,11 +765,11 @@ void NotepadqqTest::writeFallsBackToDirectWriteInReadOnlyDirectory()
         QSKIP("Directory permissions are not enforced for this user (root?)");
     }
 
-    auto* window = new MainWindow(QStringList());
+    auto window = std::make_unique<MainWindow>(QStringList());
     window->setAttribute(Qt::WA_DeleteOnClose, false);
     window->currentEditor()->setValue("new content");
     const bool written = window->getDocEngine()->write(QUrl::fromLocalFile(path), window->currentEditor());
-    delete window;
+    window.reset();
     QFile::setPermissions(subdirectory, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
 
     QVERIFY(written);
@@ -783,7 +784,7 @@ void NotepadqqTest::saveKeepsWatchingTheReplacedFile()
     QVERIFY(directory.isValid());
     const QString path = directory.filePath("watched.txt");
 
-    auto* window = new MainWindow(QStringList());
+    const auto window = std::make_unique<MainWindow>(QStringList());
     window->setAttribute(Qt::WA_DeleteOnClose, false);
     DocEngine* docEngine = window->getDocEngine();
     EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
@@ -802,8 +803,6 @@ void NotepadqqTest::saveKeepsWatchingTheReplacedFile()
 
     QVERIFY(createFileWithBytes(path, "changed by another program"));
     QTRY_VERIFY_WITH_TIMEOUT(editor->fileOnDiskChanged(), 5000);
-
-    delete window;
 }
 
 // Ensures "Replace in files" leaves a file alone that changed between search and replace: the stored match
