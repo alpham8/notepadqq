@@ -16,6 +16,7 @@
 #include "include/topeditorcontainer.h"
 
 #include <QAbstractEventDispatcher>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -23,6 +24,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalSocket>
+#include <QMessageBox>
 #include <QPointer>
 #include <QSettings>
 #include <QSignalSpy>
@@ -45,6 +47,8 @@ public:
 private Q_SLOTS:
     void initTestCase();
     void cleanupTestCase();
+    void init();
+    void cleanup();
     void editorPathIsHtml();
     void acceptedCloseDisconnectsEditorUiController();
     void directWindowDeletionDestroysEditorUiControllerFirst();
@@ -68,7 +72,17 @@ private Q_SLOTS:
     void extensionRepliesKeepRequestOrder();
 
 private:
+    /**
+     * Cancels message boxes that stayed open longer than any test needs to answer them, and remembers them.
+     * Notepadqq opens some boxes from asynchronous continuations; unanswered, their event loop would block the test.
+     */
+    void cancelUnansweredDialogs();
+
     QTemporaryDir m_settingsDirectory;
+    /** Checks for unanswered message boxes while a test function runs. */
+    QTimer m_dialogWatch;
+    /** Title and text of the message boxes cancelled during the current test function. */
+    QStringList m_unansweredDialogs;
 };
 
 NotepadqqTest::NotepadqqTest() {}
@@ -80,6 +94,46 @@ void NotepadqqTest::initTestCase()
     QCoreApplication::setApplicationName("Notepadqq-tests");
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDirectory.path());
+    connect(&m_dialogWatch, &QTimer::timeout, this, [this] { cancelUnansweredDialogs(); });
+}
+
+// How long a message box may stay open before it counts as unanswered; tests that answer one do so within
+// milliseconds.
+constexpr qint64 kUnansweredDialogMs = 5000;
+
+void NotepadqqTest::init()
+{
+    m_unansweredDialogs.clear();
+    m_dialogWatch.start(500);
+}
+
+void NotepadqqTest::cleanup()
+{
+    m_dialogWatch.stop();
+    if (!m_unansweredDialogs.isEmpty())
+        QFAIL(qPrintable("Unanswered message boxes: " + m_unansweredDialogs.join(" | ")));
+}
+
+void NotepadqqTest::cancelUnansweredDialogs()
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+        auto* box = qobject_cast<QMessageBox*>(widget);
+        if (box == nullptr || !box->isVisible())
+            continue;
+
+        const QVariant seenAt = box->property("nqqTestSeenAt");
+        if (!seenAt.isValid()) {
+            box->setProperty("nqqTestSeenAt", now);
+        } else if (now - seenAt.toLongLong() >= 2 * kUnansweredDialogMs) {
+            // Escape did not close it: the box has no button for cancelling.
+            box->reject();
+        } else if (now - seenAt.toLongLong() >= kUnansweredDialogMs && !box->property("nqqTestCancelled").isValid()) {
+            m_unansweredDialogs.append(box->windowTitle() + ": " + box->text());
+            box->setProperty("nqqTestCancelled", true);
+            QTest::keyClick(box, Qt::Key_Escape);
+        }
+    }
 }
 
 void NotepadqqTest::cleanupTestCase()
