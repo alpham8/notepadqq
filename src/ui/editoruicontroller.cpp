@@ -228,13 +228,16 @@ void EditorUiController::currentLanguageChanged(Editor* editor)
 
 void EditorUiController::handleMouseWheel(EditorTabWidget* tabWidget, int tab, QWheelEvent* event)
 {
-    if (!(QApplication::keyboardModifiers() & Qt::ControlModifier))
+    // Zoom change for one notch of a classic mouse wheel.
+    constexpr qreal zoomPerWheelStep = 0.1;
+
+    if (!(event->modifiers() & Qt::ControlModifier))
         return;
 
     const qreal currentZoom = tabWidget->editor(tab)->zoomFactor();
-    qreal delta = event->angleDelta().y() / 120;
-    delta /= 10;
-    const qreal newZoom = currentZoom + delta;
+    // Touchpads and high-resolution wheels split one notch into several smaller events, so keep the fraction.
+    const qreal wheelSteps = event->angleDelta().y() / qreal(QWheelEvent::DefaultDeltasPerStep);
+    const qreal newZoom = currentZoom + wheelSteps * zoomPerWheelStep;
     tabWidget->setZoomFactor(newZoom);
     m_settings.General.setZoom(newZoom);
 }
