@@ -1,6 +1,7 @@
 #include "include/Search/searchinstance.h"
 
 #include "include/EditorNS/editor.h"
+#include "include/editortabwidget.h"
 #include "include/mainwindow.h"
 
 #include <QAbstractTextDocumentLayout>
@@ -213,28 +214,7 @@ SearchInstance::SearchInstance(const SearchConfig& config)
         else
             editorsToSearch = tec->getOpenEditors();
 
-        if (config.searchMode == SearchConfig::ModePlainText ||
-            config.searchMode == SearchConfig::ModePlainTextSpecialChars) {
-            for (auto ed : editorsToSearch) {
-                DocResult dr = FileSearcher::searchPlainText(config, ed->value());
-                dr.docType = DocResult::TypeDocument;
-                dr.fileName = tec->tabWidgetFromEditor(ed)->tabTextFromEditor(ed);
-                dr.editor = ed;
-                if (!dr.results.empty())
-                    m_searchResult.results.push_back(dr);
-            }
-        } else if (config.searchMode == SearchConfig::ModeRegex) {
-            QRegularExpression regex = FileSearcher::createRegexFromConfig(config);
-            for (auto ed : editorsToSearch) {
-                DocResult dr = FileSearcher::searchRegExp(regex, ed->value());
-                dr.docType = DocResult::TypeDocument;
-                dr.fileName = tec->tabWidgetFromEditor(ed)->tabTextFromEditor(ed);
-                dr.editor = ed;
-                if (!dr.results.empty())
-                    m_searchResult.results.push_back(dr);
-            }
-        }
-        onSearchCompleted();
+        searchOpenDocuments(editorsToSearch);
     } else if (config.searchScope == SearchConfig::ScopeFileSystem) {
         QTreeWidgetItem* toplevelitem = new QTreeWidgetItem(treeWidget);
         toplevelitem->setText(0, tr("Calculating..."));
@@ -250,6 +230,62 @@ SearchInstance::SearchInstance(const SearchConfig& config)
 
         m_fileSearcher->start();
     }
+}
+
+/**
+ * @brief Finds the tab widget a document is shown in, from its editor; nullptr if it is in none.
+ */
+static EditorTabWidget* tabWidgetOf(Editor* editor)
+{
+    for (QWidget* widget = editor->parentWidget(); widget != nullptr; widget = widget->parentWidget()) {
+        if (auto* tabWidget = qobject_cast<EditorTabWidget*>(widget))
+            return tabWidget;
+    }
+    return nullptr;
+}
+
+void SearchInstance::searchOpenDocuments(const std::vector<Editor*>& editors)
+{
+    auto documents = std::make_shared<std::vector<DocumentText>>(editors.size());
+    QVector<QtPromise::QPromise<void>> pending;
+
+    for (std::size_t i = 0; i < editors.size(); ++i) {
+        (*documents)[i].editor = editors[i];
+        pending.append(editors[i]
+                ->valueP()
+                .then([documents, i](const QString& text) { (*documents)[i].text = text; })
+                .fail([documents, i]() { (*documents)[i].editor = nullptr; }));
+    }
+
+    QPointer<SearchInstance> self = this;
+    QtPromise::all(pending).then([self, documents]() {
+        if (self)
+            self->searchDocumentTexts(*documents);
+    });
+}
+
+void SearchInstance::searchDocumentTexts(const std::vector<DocumentText>& documents)
+{
+    const SearchConfig& config = m_searchConfig;
+    const bool isRegex = config.searchMode == SearchConfig::ModeRegex;
+    const QRegularExpression regex = isRegex ? FileSearcher::createRegexFromConfig(config) : QRegularExpression();
+
+    for (const DocumentText& document : documents) {
+        Editor* ed = document.editor;
+        EditorTabWidget* tabWidget = ed ? tabWidgetOf(ed) : nullptr;
+        if (tabWidget == nullptr || tabWidget->indexOf(ed) == -1)
+            continue;
+
+        DocResult dr = isRegex ? FileSearcher::searchRegExp(regex, document.text)
+                               : FileSearcher::searchPlainText(config, document.text);
+        dr.docType = DocResult::TypeDocument;
+        dr.fileName = tabWidget->tabTextFromEditor(ed);
+        dr.editor = ed;
+        if (!dr.results.empty())
+            m_searchResult.results.push_back(dr);
+    }
+
+    onSearchCompleted();
 }
 
 SearchInstance::~SearchInstance()

@@ -615,6 +615,26 @@ QList<Editor::Theme> Editor::themes()
 void Editor::setTheme(Theme theme)
 { sendMessage("C_CMD_SET_THEME", QVariantMap{{"name", theme.name}, {"path", theme.path}}); }
 
+QtPromise::QPromise<QList<Selection>> Editor::selectionsP()
+{
+    return asyncSendMessageWithResultP("C_FUN_GET_SELECTIONS").then([](QVariant v) {
+        QList<Selection> out;
+        for (const QVariant& selection : v.toList()) {
+            const QVariantMap selMap = selection.toMap();
+            const QVariantMap from = selMap.value("anchor").toMap();
+            const QVariantMap to = selMap.value("head").toMap();
+
+            Selection sel;
+            sel.from.line = from.value("line").toInt();
+            sel.from.column = from.value("ch").toInt();
+            sel.to.line = to.value("line").toInt();
+            sel.to.column = to.value("ch").toInt();
+            out.append(sel);
+        }
+        return out;
+    });
+}
+
 QList<Selection> Editor::selections()
 {
     QList<Selection> out;
@@ -702,41 +722,54 @@ QtPromise::QPromise<QByteArray> Editor::printToPdf(const QPageLayout& pageLayout
     //    document in the background color. Default theme has white background.
     // 2. Set WebView's bg-color to white to prevent visual artifacts when printing less than one page.
     // 3. Set C_CMD_DISPLAY_PRINT_STYLE to hide UI elements like the gutter.
+    const QColor prevBackgroundColor = m_webView->page()->backgroundColor();
+    const QString prevStylesheet = m_webView->styleSheet();
 
-    return QtPromise::QPromise<QByteArray>([&](const QtPromise::QPromiseResolve<QByteArray>& resolve,
-                                               const QtPromise::QPromiseReject<QByteArray>& reject) {
+    this->setLineWrap(true);
+    setTheme(themeFromName("default"));
+    m_webView->page()->setBackgroundColor(Qt::transparent);
+    m_webView->setStyleSheet("background-color: white");
 
-#if QT_VERSION >= QT_VERSION_CHECK(5, 8, 0)
-        QColor prevBackgroundColor = m_webView->page()->backgroundColor();
-        QString prevStylesheet = m_webView->styleSheet();
+    // The editor may be closed while it prints; every step checks that it still exists.
+    QPointer<Editor> self = this;
+    return asyncSendMessageWithResultP("C_CMD_DISPLAY_PRINT_STYLE")
+        .then([self, pageLayout, prevBackgroundColor, prevStylesheet]() {
+            if (!self)
+                return QtPromise::QPromise<QByteArray>::reject(QByteArray());
 
-        this->setLineWrap(true);
-        setTheme(themeFromName("default"));
-        m_webView->page()->setBackgroundColor(Qt::transparent);
-        m_webView->setStyleSheet("background-color: white");
-        asyncSendMessageWithResultP("C_CMD_DISPLAY_PRINT_STYLE").wait();
+            return QtPromise::QPromise<QByteArray>([self, pageLayout, prevBackgroundColor, prevStylesheet](
+                                                       const QtPromise::QPromiseResolve<QByteArray>& resolve,
+                                                       const QtPromise::QPromiseReject<QByteArray>& reject) {
+                self->m_webView->page()->printToPdf(
+                    [self, resolve, reject, prevBackgroundColor, prevStylesheet](const QByteArray& data) {
+                        if (self)
+                            self->restoreAfterPrinting(prevBackgroundColor, prevStylesheet);
 
-        m_webView->page()->printToPdf(
-            [=, this](const QByteArray& data) {
-                QTimer::singleShot(0, this, [=, this]() {
-                    asyncSendMessageWithResultP("C_CMD_DISPLAY_NORMAL_STYLE").wait();
-                    m_webView->setStyleSheet(prevStylesheet);
-                    m_webView->page()->setBackgroundColor(prevBackgroundColor);
-                    setTheme(themeFromName(NqqSettings::getInstance().Appearance.getColorScheme()));
-                    this->setLineWrap(NqqSettings::getInstance().General.getWordWrap());
-                });
+                        if (data.isEmpty() || data.isNull()) {
+                            reject(QByteArray());
+                        } else {
+                            resolve(data);
+                        }
+                    },
+                    pageLayout);
+            });
+        });
+}
 
-                if (data.isEmpty() || data.isNull()) {
-                    reject(QByteArray());
-                } else {
-                    resolve(data);
-                }
-            },
-            pageLayout);
-
-#else
-        reject(QByteArray());
-#endif
+void Editor::restoreAfterPrinting(const QColor& backgroundColor, const QString& styleSheet)
+{
+    QPointer<Editor> self = this;
+    QTimer::singleShot(0, this, [self, backgroundColor, styleSheet]() {
+        if (!self)
+            return;
+        self->asyncSendMessageWithResultP("C_CMD_DISPLAY_NORMAL_STYLE").then([self, backgroundColor, styleSheet]() {
+            if (!self)
+                return;
+            self->m_webView->setStyleSheet(styleSheet);
+            self->m_webView->page()->setBackgroundColor(backgroundColor);
+            self->setTheme(themeFromName(NqqSettings::getInstance().Appearance.getColorScheme()));
+            self->setLineWrap(NqqSettings::getInstance().General.getWordWrap());
+        });
     });
 }
 

@@ -612,9 +612,14 @@ void AdvancedSearchDock::startReplace()
             if (!ed || !tec->tabWidgetFromEditor(ed))
                 continue;
 
-            QString content = ed->value();
-            FileReplacer::replaceAll(res, content, replaceText);
-            ed->setValue(content);
+            // The text lives in the editor page; replace in it once the page has handed it over.
+            QPointer<Editor> editor = ed;
+            ed->valueP().then([editor, res, replaceText](QString content) {
+                if (!editor)
+                    return;
+                FileReplacer::replaceAll(res, content, replaceText);
+                editor->setValue(content);
+            });
         }
         return;
     } else if (scope == SearchConfig::ScopeFileSystem) {

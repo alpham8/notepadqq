@@ -288,6 +288,13 @@ public:
     QList<Selection> selections();
 
     /**
+     * @brief Asks the editor page for its selections without waiting for the answer.
+     * @return Settles with the selections, from anchor to head; rejected if the page does not answer in time or the
+     *         editor is destroyed first.
+     */
+    QtPromise::QPromise<QList<Selection>> selectionsP();
+
+    /**
      * @brief Returns the currently selected texts.
      * @return
      */
@@ -312,6 +319,13 @@ public:
     QtPromise::QPromise<int> lineCount();
 
 private:
+    /**
+     * @brief Puts the editor's look back after printToPdf() has printed it: the normal style, the given stylesheet
+     *        and background, the configured theme and line wrapping.
+     * @param backgroundColor Page background from before printing.
+     * @param styleSheet Web view stylesheet from before printing.
+     */
+    void restoreAfterPrinting(const QColor& backgroundColor, const QString& styleSheet);
     friend class ::EditorTabWidget;
 #ifdef NQQ_CPP_CORRECTNESS_TESTS
     friend class ::EditorCorrectnessAccess;

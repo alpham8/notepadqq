@@ -1,5 +1,7 @@
 #include "include/EditorNS/editor.h"
 #include "include/Search/advancedsearchdock.h"
+#include "include/Search/frmsearchreplace.h"
+#include "include/Search/searchinstance.h"
 #include "include/Search/searchobjects.h"
 #include "include/Sessions/backupservice.h"
 #include "include/Sessions/persistentcache.h"
@@ -16,6 +18,7 @@
 #include <QFileInfo>
 #include <QPointer>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QString>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -52,6 +55,9 @@ private Q_SLOTS:
     void savingDocumentRunsWithoutNestedEventLoop();
     void closingTabWhileSavingIsSafe();
     void closeAllClosesSavedTabs();
+    void printingToPdfRunsWithoutNestedEventLoop();
+    void searchingOpenDocumentsRunsWithoutNestedEventLoop();
+    void selectAllInSearchDialogRunsWithoutNestedEventLoop();
 
 private:
     QTemporaryDir m_settingsDirectory;
@@ -638,6 +644,81 @@ void NotepadqqTest::closeAllClosesSavedTabs()
     QTRY_COMPARE_WITH_TIMEOUT(tabWidget->findOpenEditorByUrl(second), -1, kEditorPageTimeoutMs);
     QTRY_COMPARE_WITH_TIMEOUT(tabWidget->count(), 1, kEditorPageTimeoutMs);
     QVERIFY(tabWidget->currentEditor()->filePath().isEmpty());
+}
+
+// Ensures printing to PDF returns at once instead of waiting for the print style in a nested event loop, and still
+// produces a PDF.
+void NotepadqqTest::printingToPdfRunsWithoutNestedEventLoop()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    auto typing = editor->setValue("printed text\n");
+    QTRY_VERIFY_WITH_TIMEOUT(typing.isFulfilled(), kEditorPageTimeoutMs);
+
+    // A zero timer only fires when an event loop runs, so it shows whether printing ran one.
+    bool timerFired = false;
+    QTimer::singleShot(0, this, [&timerFired] { timerFired = true; });
+    auto printing = editor->printToPdf();
+    QVERIFY(!timerFired);
+
+    const std::optional<QByteArray> pdf = answerOf(printing);
+    QVERIFY(pdf.has_value());
+    QVERIFY(pdf->startsWith("%PDF"));
+}
+
+// Ensures searching the open documents asks the editor pages without waiting and finds the matches of every document
+// that is still open when the pages answer; a tab closed in between drops out.
+void NotepadqqTest::searchingOpenDocumentsRunsWithoutNestedEventLoop()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    DocEngine* docEngine = window->getDocEngine();
+
+    auto first = window->currentEditor()->setValue("needle one\nneedle two\n");
+    auto second = tabWidget->editor(docEngine->addNewDocument("second", false, tabWidget))->setValue("no match\n");
+    QPointer<EditorNS::Editor> closed = tabWidget->editor(docEngine->addNewDocument("closed", false, tabWidget));
+    auto third = closed->setValue("needle closed\n");
+    QTRY_VERIFY_WITH_TIMEOUT(first.isFulfilled() && second.isFulfilled() && third.isFulfilled(), kEditorPageTimeoutMs);
+
+    SearchConfig config;
+    config.searchString = "needle";
+    config.searchScope = SearchConfig::ScopeAllOpenDocuments;
+    config.targetWindow = window.get();
+
+    // A zero timer only fires when an event loop runs, so it shows whether starting the search ran one.
+    bool timerFired = false;
+    QTimer::singleShot(0, this, [&timerFired] { timerFired = true; });
+    SearchInstance search(config);
+    QVERIFY(!timerFired);
+    QSignalSpy completed(&search, &SearchInstance::searchCompleted);
+    tabWidget->closeEditorTab(tabWidget->indexOf(closed));
+
+    QTRY_COMPARE_WITH_TIMEOUT(completed.count(), 1, kEditorPageTimeoutMs);
+    const SearchResult& result = search.getSearchResult();
+    QCOMPARE(result.results.size(), 1);
+    QCOMPARE(result.results.first().results.size(), 2);
+}
+
+// Ensures "Select all" in the search dialog asks the editor page without waiting and still selects every match.
+void NotepadqqTest::selectAllInSearchDialogRunsWithoutNestedEventLoop()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    auto typing = editor->setValue("one two one\n");
+    QTRY_VERIFY_WITH_TIMEOUT(typing.isFulfilled(), kEditorPageTimeoutMs);
+
+    frmSearchReplace dialog(window->topEditorContainer(), window.get());
+    dialog.setSearchText("one");
+
+    bool timerFired = false;
+    QTimer::singleShot(0, this, [&timerFired] { timerFired = true; });
+    QVERIFY(QMetaObject::invokeMethod(&dialog, "on_btnSelectAll_clicked", Qt::DirectConnection));
+    QVERIFY(!timerFired);
+
+    QTRY_COMPARE_WITH_TIMEOUT(selectedTextsOf(editor), QStringList({"one", "one"}), kEditorPageTimeoutMs);
 }
 
 QTEST_MAIN(NotepadqqTest)

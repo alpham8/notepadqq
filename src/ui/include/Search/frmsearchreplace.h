@@ -9,6 +9,7 @@
 #include <QMainWindow>
 #include <QMessageBox>
 #include <QStandardItemModel>
+#include <QtPromise>
 
 namespace Ui {
 class frmSearchReplace;
@@ -103,8 +104,9 @@ private:
      * @param `replacement`:   The string which will replace `string`.
      * @param `searchMode`:    Search mode to use.
      * @param `searchOptions`: Search options to use.
+     * @return Settles with the number of replaced occurrences; rejected if the editor page does not answer.
      */
-    int replaceAll(QString string,
+    QtPromise::QPromise<int> replaceAll(QString string,
         QString replacement,
         SearchHelpers::SearchMode searchMode,
         SearchHelpers::SearchOptions searchOptions);
@@ -114,8 +116,10 @@ private:
      * @param `searchMode`:    Search mode to use.
      * @param `forward`:       Direction in which to search.
      * @param `searchOptions`: Search options to use.
+     * @return Settles with the number of selected occurrences; rejected if the editor page does not answer.
      */
-    int selectAll(QString string, SearchHelpers::SearchMode searchMode, SearchHelpers::SearchOptions searchOptions);
+    QtPromise::QPromise<int> selectAll(
+        QString string, SearchHelpers::SearchMode searchMode, SearchHelpers::SearchOptions searchOptions);
     /**
      * @brief Sets the current tab.
      * @param `tab`: The tab to be set to.
