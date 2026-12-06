@@ -34,7 +34,7 @@ jobs:
           git ls-files '*.c' '*.cc' '*.cpp' '*.cxx' '*.h' '*.hh' '*.hpp' | xargs -r clang-format-22 --dry-run --Werror
 
   build-and-test:
-    name: ${{ matrix.os }} / ${{ matrix.preset }}
+    name: ${{ matrix.os }} / ${{ matrix.preset }}${{ matrix.compiler && format(' / {0}', matrix.compiler) || '' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -47,6 +47,12 @@ jobs:
           - os: ubuntu-24.04
             preset: release
             packages_file: .github/ci/ubuntu-24.04-packages.txt
+          # GCC and Clang each report problems the other one misses.
+          - os: ubuntu-24.04
+            preset: ci
+            compiler: clang
+            packages_file: .github/ci/ubuntu-24.04-packages.txt
+            cmake_args: -DNQQ_WARNINGS_AS_ERRORS=ON
           - os: ubuntu-24.04-arm
             preset: ci
             packages_file: .github/ci/ubuntu-24.04-packages.txt
@@ -84,6 +90,13 @@ jobs:
         run: |
           echo "CMAKE_PREFIX_PATH=$(brew --prefix qt@6)" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_PATH=$(brew --prefix uchardet)/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+
+      - name: Select Clang
+        if: matrix.compiler == 'clang'
+        shell: bash
+        run: |
+          echo "CC=clang" >> "$GITHUB_ENV"
+          echo "CXX=clang++" >> "$GITHUB_ENV"
 
       - name: Configure
         shell: bash
