@@ -207,6 +207,9 @@ private Q_SLOTS:
     void editorTrackerDestructionLeavesNoLiveTimeoutTimers();
     void editorDoesNotEmitTimedOutPromiseWhenReadyLate();
     void editorLegacyWaitExitsOnTimeoutBeforeReady();
+    void editorPromiseWaitsForReadyBeyondReplyTimeout();
+    void editorPromiseGivesUpWhenPageNeverGetsReady();
+    void editorLegacyWaitKeepsReplyTimeoutBeforeReady();
     void editorQueuesOneWayMessagesUntilReadyTransitionCompletes();
     void deferredCallbackIsDiscardedWhenContextIsDestroyed();
     void cancellationRequestsInterruptionAndStopsFilesystemSearch();
@@ -430,6 +433,108 @@ void CppCorrectnessTest::editorLegacyWaitExitsOnTimeoutBeforeReady()
     QVERIFY(elapsed.elapsed() < 150);
     QCOMPARE(tracker.pendingCount(), 0);
     QVERIFY(future.wait_for(0ms) == std::future_status::ready);
+    QVERIFY_THROWS_EXCEPTION(std::runtime_error, future.get());
+    readyEmitter.becomeReady();
+    QCoreApplication::processEvents();
+    QVERIFY(!emitted);
+}
+
+// Ensures a request that waits for the editor page is not dropped after the reply timeout. Before the fix the
+// timeout ran from registration, so a page that took longer than ten seconds to load lost C_CMD_SET_FONT,
+// C_CMD_SET_LANGUAGE and every other command sent before it was ready.
+void CppCorrectnessTest::editorPromiseWaitsForReadyBeyondReplyTimeout()
+{
+    EditorNS::AsyncRequestTracker tracker(this, 20ms, 5s);
+    EditorReadyEmitter readyEmitter;
+    bool emitted = false;
+    bool rejected = false;
+
+    auto promise = EditorCorrectnessAccess::sendPromise(
+        tracker,
+        28,
+        QStringLiteral("C_CMD_SLOW_PAGE"),
+        false,
+        [&] { emitted = true; },
+        [&](std::function<void()> request) {
+            return connect(&readyEmitter, &EditorReadyEmitter::ready, this, std::move(request));
+        });
+    promise.fail([&](const std::runtime_error&) {
+        rejected = true;
+        return QVariant();
+    });
+
+    // Five times the reply timeout: the request is still waiting for the page.
+    QTest::qWait(100);
+    QCOMPARE(tracker.pendingCount(), 1);
+    QVERIFY(!rejected);
+
+    readyEmitter.becomeReady();
+    QVERIFY(emitted);
+
+    // Once sent, the page gets the reply timeout again and not what is left of the ready timeout: without an
+    // answer the request ends after 20 ms, long before the five seconds would be over.
+    QTRY_VERIFY_WITH_TIMEOUT(rejected, 1000);
+    QCOMPARE(tracker.pendingCount(), 0);
+}
+
+// Ensures a request still ends if the editor page never becomes ready, e.g. after a JavaScript error, so that
+// nothing waits forever.
+void CppCorrectnessTest::editorPromiseGivesUpWhenPageNeverGetsReady()
+{
+    EditorNS::AsyncRequestTracker tracker(this, 20ms, 1s);
+    EditorReadyEmitter readyEmitter;
+    bool emitted = false;
+    bool rejected = false;
+
+    auto promise = EditorCorrectnessAccess::sendPromise(
+        tracker,
+        29,
+        QStringLiteral("C_CMD_PAGE_NEVER_READY"),
+        false,
+        [&] { emitted = true; },
+        [&](std::function<void()> request) {
+            return connect(&readyEmitter, &EditorReadyEmitter::ready, this, std::move(request));
+        });
+    promise.fail([&](const std::runtime_error&) {
+        rejected = true;
+        return QVariant();
+    });
+
+    // The reply timeout alone would have ended the request by now.
+    QTest::qWait(100);
+    QVERIFY(!rejected);
+
+    QTRY_VERIFY_WITH_TIMEOUT(rejected, 5000);
+    QCOMPARE(tracker.pendingCount(), 0);
+
+    // A page that becomes ready after all must not receive the abandoned request.
+    readyEmitter.becomeReady();
+    QCoreApplication::processEvents();
+    QVERIFY(!emitted);
+}
+
+// Ensures the ready timeout does not extend blocking waits: the deprecated std::future API waits in a nested
+// event loop, so it keeps giving up after the reply timeout even while the page is still loading.
+void CppCorrectnessTest::editorLegacyWaitKeepsReplyTimeoutBeforeReady()
+{
+    EditorNS::AsyncRequestTracker tracker(this, 20ms, 5s);
+    EditorReadyEmitter readyEmitter;
+    bool emitted = false;
+    QElapsedTimer elapsed;
+    elapsed.start();
+
+    auto future = EditorCorrectnessAccess::sendLegacy(
+        tracker,
+        30,
+        QStringLiteral("C_FUN_LEGACY_SLOW_PAGE"),
+        false,
+        [&] { emitted = true; },
+        [&](std::function<void()> request) {
+            return connect(&readyEmitter, &EditorReadyEmitter::ready, this, std::move(request));
+        });
+
+    QVERIFY(elapsed.elapsed() < 2000);
+    QCOMPARE(tracker.pendingCount(), 0);
     QVERIFY_THROWS_EXCEPTION(std::runtime_error, future.get());
     readyEmitter.becomeReady();
     QCoreApplication::processEvents();

@@ -9,8 +9,15 @@
 namespace EditorNS {
 
 AsyncRequestTracker::AsyncRequestTracker(QObject* parent, std::chrono::milliseconds timeout)
+    : AsyncRequestTracker(parent, timeout, timeout)
+{
+}
+
+AsyncRequestTracker::AsyncRequestTracker(
+    QObject* parent, std::chrono::milliseconds timeout, std::chrono::milliseconds readyTimeout)
     : QObject(parent)
     , m_timeout(timeout)
+    , m_readyTimeout(readyTimeout)
 {
 }
 
@@ -113,8 +120,28 @@ void AsyncRequestTracker::startTimer(unsigned int id, PendingRequest request)
     m_pendingRequests.insert(id, std::move(request));
 
     connect(timer, &QTimer::timeout, this, [this, id] { reject(id); });
-    timer->start(
-        static_cast<int>(std::min<std::chrono::milliseconds::rep>(m_timeout.count(), std::numeric_limits<int>::max())));
+    timer->start(timerInterval(m_timeout));
+}
+
+void AsyncRequestTracker::waitForReady(unsigned int id)
+{ restartTimer(id, m_readyTimeout); }
+
+void AsyncRequestTracker::startReplyTimeout(unsigned int id)
+{ restartTimer(id, m_timeout); }
+
+void AsyncRequestTracker::restartTimer(unsigned int id, std::chrono::milliseconds duration)
+{
+    const auto it = m_pendingRequests.find(id);
+    if (it == m_pendingRequests.end() || it->timer == nullptr)
+        return;
+
+    it->timer->start(timerInterval(duration));
+}
+
+int AsyncRequestTracker::timerInterval(std::chrono::milliseconds duration)
+{
+    return static_cast<int>(
+        std::min<std::chrono::milliseconds::rep>(duration.count(), std::numeric_limits<int>::max()));
 }
 
 std::runtime_error AsyncRequestTracker::timeoutError(const QString& message)

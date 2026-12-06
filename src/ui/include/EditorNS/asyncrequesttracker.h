@@ -27,8 +27,18 @@ class Editor;
  */
 class AsyncRequestTracker : public QObject {
 public:
-    /** Creates a tracker whose child request timers all use the supplied timeout. */
+    /** Creates a tracker whose requests may wait for the editor page as long as for a reply. */
     AsyncRequestTracker(QObject* parent, std::chrono::milliseconds timeout);
+
+    /**
+     * Creates a tracker with separate limits for the two phases of a request.
+     *
+     * @param timeout How long the editor page has to answer a request once it has been sent.
+     * @param readyTimeout How long a request may wait for the editor page to become ready before it is sent.
+     *                     Loading the page can take far longer than answering; this only bounds a page that
+     *                     never becomes ready.
+     */
+    AsyncRequestTracker(QObject* parent, std::chrono::milliseconds timeout, std::chrono::milliseconds readyTimeout);
 
     /** Rejects every still-pending request before QObject destroys the owned timers. */
     ~AsyncRequestTracker() override;
@@ -82,8 +92,21 @@ private:
     /** Lets Editor suppress deferred emission after this request has already settled. */
     bool isPending(unsigned int id) const;
 
+    /** Restarts the timer of a request that cannot be sent yet with the ready timeout. */
+    void waitForReady(unsigned int id);
+
+    /** Restarts the timer of a request with the reply timeout; Editor calls it right before sending. */
+    void startReplyTimeout(unsigned int id);
+
+    /** Restarts the timer of a pending request with the given duration. */
+    void restartTimer(unsigned int id, std::chrono::milliseconds duration);
+
+    /** Converts a duration to the int milliseconds QTimer takes, saturating instead of overflowing. */
+    static int timerInterval(std::chrono::milliseconds duration);
+
     QHash<unsigned int, PendingRequest> m_pendingRequests;
     std::chrono::milliseconds m_timeout;
+    std::chrono::milliseconds m_readyTimeout;
 };
 
 } // namespace EditorNS
