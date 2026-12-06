@@ -820,25 +820,22 @@ QString DocEngine::getAvailableSudoProgram() const
     // NOTE: Don't rely on `which` for this information.  Some slower hard
     // drives were exceeding the 10ms execution limit and failing to
     // find any sudo program at all.
-    static QString sudoProgram;
 #ifdef __linux__
-    if (sudoProgram.isEmpty()) {
-        const QStringList sudoPrograms{"gksu", "kdesu", "pkexec"};
-        QString envPath = QString::fromLocal8Bit(qgetenv("PATH"));
-        if (!envPath.isEmpty()) {
-            QStringList pathList = envPath.split(':', Qt::SkipEmptyParts);
-            for (const auto& path : pathList) {
-                QDir dir(path);
-                for (const auto& executable : sudoPrograms) {
-                    if (dir.exists(executable)) {
-                        return dir.absoluteFilePath(executable);
-                    }
+    const QStringList sudoPrograms{"gksu", "kdesu", "pkexec"};
+    QString envPath = QString::fromLocal8Bit(qgetenv("PATH"));
+    if (!envPath.isEmpty()) {
+        QStringList pathList = envPath.split(':', Qt::SkipEmptyParts);
+        for (const auto& path : pathList) {
+            QDir dir(path);
+            for (const auto& executable : sudoPrograms) {
+                if (dir.exists(executable)) {
+                    return dir.absoluteFilePath(executable);
                 }
             }
         }
     }
 #endif
-    return sudoProgram;
+    return QString();
 }
 
 bool DocEngine::trySudoSave(QString sudoProgram, QUrl outFileName, Editor* editor)
