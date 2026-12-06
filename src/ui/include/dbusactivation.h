@@ -66,11 +66,14 @@ signals:
 
 private:
     /**
-     * @brief Checks with the bus that the owner of the name runs as the user of this process. The command line holds
-     *        file paths, and a session bus that admits other users must not hand them to one.
-     * @return true if the name has an owner with the same user id; always true where there are no Unix user ids.
+     * @brief Finds the connection that owns the name and checks with the bus that it runs as the user of this process.
+     *        The command line holds file paths, and a session bus that admits other users must not hand them to one.
+     *        Calls go to the returned unique name, which never passes to another connection, so the owner cannot
+     *        change between this check and the call.
+     * @return Unique bus name of the owner, or an empty string if the name has no owner or the owner runs as another
+     *         user. Where there are no Unix user ids, the owner is not checked.
      */
-    bool isOwnedBySameUser() const;
+    QString findOwnerOfSameUser() const;
 
     QDBusConnection m_connection;
     QString m_serviceName;
