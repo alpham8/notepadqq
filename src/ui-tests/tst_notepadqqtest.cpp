@@ -8,7 +8,10 @@
 #include <QSettings>
 #include <QString>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtTest>
+
+#include <memory>
 
 class NotepadqqTest : public QObject {
     Q_OBJECT
@@ -22,6 +25,7 @@ private Q_SLOTS:
     void editorPathIsHtml();
     void acceptedCloseDisconnectsEditorUiController();
     void directWindowDeletionDestroysEditorUiControllerFirst();
+    void editorCommandsReturnWithoutNestedEventLoop();
 
 private:
     QTemporaryDir m_settingsDirectory;
@@ -107,6 +111,29 @@ void NotepadqqTest::directWindowDeletionDestroysEditorUiControllerFirst()
     delete window;
 
     QCOMPARE(destructionOrder, QStringList({"controller", "window"}));
+}
+
+// Ensures setValue(), markClean() and markDirty() return at once instead of running a nested event loop until the
+// editor page answers. Inside such a loop any other event can run, for example closing the tab being changed.
+void NotepadqqTest::editorCommandsReturnWithoutNestedEventLoop()
+{
+    // unique_ptr also deletes the window when a QVERIFY returns early; a leaked window crashes Qt at exit.
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    EditorNS::Editor* editor = window->currentEditor();
+
+    // A zero timer only fires when an event loop runs, so it shows whether a call ran one.
+    bool timerFired = false;
+    QTimer::singleShot(0, this, [&timerFired] { timerFired = true; });
+
+    auto setValue = editor->setValue("new text");
+    auto markClean = editor->markClean();
+    auto markDirty = editor->markDirty();
+    QVERIFY(!timerFired);
+
+    QTRY_VERIFY_WITH_TIMEOUT(setValue.isFulfilled() && markClean.isFulfilled() && markDirty.isFulfilled(), 10000);
+    QVERIFY(timerFired);
+    QCOMPARE(editor->value(), QString("new text"));
+    QVERIFY(!editor->isClean());
 }
 
 QTEST_MAIN(NotepadqqTest)

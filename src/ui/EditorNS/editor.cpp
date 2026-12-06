@@ -207,12 +207,12 @@ bool Editor::isClean()
 
 QtPromise::QPromise<void> Editor::markClean()
 {
-    return asyncSendMessageWithResultP("C_CMD_MARK_CLEAN").then([]() {}).wait(); // FIXME Remove
+    return asyncSendMessageWithResultP("C_CMD_MARK_CLEAN").then([]() {});
 }
 
 QtPromise::QPromise<void> Editor::markDirty()
 {
-    return asyncSendMessageWithResultP("C_CMD_MARK_DIRTY").then([]() {}).wait(); // FIXME Remove
+    return asyncSendMessageWithResultP("C_CMD_MARK_DIRTY").then([]() {});
 }
 
 QtPromise::QPromise<int> Editor::getHistoryGeneration()
@@ -330,7 +330,7 @@ QtPromise::QPromise<void> Editor::setValue(const QString& value)
     if (lang != nullptr) {
         setLanguage(lang);
     }
-    return asyncSendMessageWithResultP("C_CMD_SET_VALUE", value).then([]() {}).wait(); // FIXME Remove
+    return asyncSendMessageWithResultP("C_CMD_SET_VALUE", value).then([]() {});
 }
 
 QString Editor::value()
