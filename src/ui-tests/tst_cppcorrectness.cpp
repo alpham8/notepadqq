@@ -12,6 +12,7 @@
 #include "include/notepadqq.h"
 #include "include/statsruntime.h"
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QIODevice>
@@ -22,6 +23,8 @@
 #include <QNetworkRequest>
 #include <QPointer>
 #include <QProcess>
+#include <QRegularExpression>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QtTest>
@@ -216,6 +219,10 @@ private Q_SLOTS:
     void statsPostAbortsStalledReplies();
     void localSocketProbeDoesNotLeakFailedConnection();
     void localSocketDeletesAcceptedPeerAfterDisconnect();
+    void privateServerNameUsesUserRuntimeDirectory();
+    void listenPrivatelyRestrictsSocketToOwner();
+    void listenPrivatelyReplacesStaleSocket();
+    void listenPrivatelyReportsFailure();
     void extensionOwnsRuntimeProcessForImmediateDestruction();
     void commandLineOpenContinuesOnlyAfterLoadingCompletes();
     void commandLineOpenDiscardsContinuationWhenOwnerIsDestroyed();
@@ -277,6 +284,69 @@ void CppCorrectnessTest::localSocketDeletesAcceptedPeerAfterDisconnect()
     LocalSocketHelpers::deleteOnDisconnect(accepted);
     QVERIFY(QMetaObject::invokeMethod(accepted, "disconnected", Qt::DirectConnection));
     QTRY_VERIFY(observed.isNull());
+}
+
+// Ensures local server sockets are created in the user's private runtime directory instead of the shared temp
+// directory, where another user could create a socket with the same, predictable name first and receive the
+// arguments of every Notepadqq started afterwards.
+void CppCorrectnessTest::privateServerNameUsesUserRuntimeDirectory()
+{
+#ifdef Q_OS_WIN
+    QSKIP("Local servers are named pipes on Windows");
+#else
+    const QString runtimeDirectory = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    QVERIFY(!runtimeDirectory.isEmpty());
+
+    QCOMPARE(LocalSocketHelpers::privateServerName("nqq-test"), QDir(runtimeDirectory).filePath("nqq-test"));
+    QVERIFY(!LocalSocketHelpers::privateServerName("nqq-test").startsWith(QDir::tempPath() + "/nqq-test"));
+
+    const QFile::Permissions groupOrOther =
+        QFile::ReadGroup | QFile::WriteGroup | QFile::ExeGroup | QFile::ReadOther | QFile::WriteOther | QFile::ExeOther;
+    QCOMPARE(QFile::permissions(runtimeDirectory) & groupOrOther, QFile::Permissions());
+#endif
+}
+
+// Ensures the socket itself is restricted to the owner and still accepts the owner's connections.
+void CppCorrectnessTest::listenPrivatelyRestrictsSocketToOwner()
+{
+#ifdef Q_OS_WIN
+    QSKIP("Local servers are named pipes on Windows");
+#else
+    const QString name =
+        LocalSocketHelpers::privateServerName(QString("nqq-test-private-%1").arg(QCoreApplication::applicationPid()));
+    QLocalServer server;
+    QVERIFY(LocalSocketHelpers::listenPrivately(&server, name));
+
+    const QFile::Permissions groupOrOther =
+        QFile::ReadGroup | QFile::WriteGroup | QFile::ExeGroup | QFile::ReadOther | QFile::WriteOther | QFile::ExeOther;
+    QCOMPARE(QFile::permissions(server.fullServerName()) & groupOrOther, QFile::Permissions());
+
+    QLocalSocket client;
+    client.connectToServer(name);
+    QVERIFY(client.waitForConnected(1000));
+#endif
+}
+
+// Ensures a socket file left behind by a crashed instance does not keep the server from starting.
+void CppCorrectnessTest::listenPrivatelyReplacesStaleSocket()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString name = directory.filePath("stale-socket");
+    QFile stale(name);
+    QVERIFY(stale.open(QIODevice::WriteOnly));
+    stale.close();
+
+    QLocalServer server;
+    QVERIFY(LocalSocketHelpers::listenPrivately(&server, name));
+}
+
+// Ensures a server that cannot listen is reported instead of failing silently, as SingleApplication used to.
+void CppCorrectnessTest::listenPrivatelyReportsFailure()
+{
+    QLocalServer server;
+    QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Cannot listen on local socket"));
+    QVERIFY(!LocalSocketHelpers::listenPrivately(&server, "/nonexistent-directory/nqq-test-socket"));
 }
 
 // Ensures an extension owns its runtime process even when shutdown stops the event loop.

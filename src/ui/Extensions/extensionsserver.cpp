@@ -1,5 +1,7 @@
 #include "include/Extensions/extensionsserver.h"
 
+#include "include/localsockethelpers.h"
+
 #include <QJsonDocument>
 #include <QLocalSocket>
 #include <QMessageBox>
@@ -16,10 +18,8 @@ ExtensionsServer::~ExtensionsServer() {}
 
 bool ExtensionsServer::startServer(QString name)
 {
-    QLocalServer::removeServer(name);
-
     m_server = new QLocalServer(this);
-    if (!m_server->listen(name)) {
+    if (!LocalSocketHelpers::listenPrivately(m_server, LocalSocketHelpers::privateServerName(name))) {
         qCritical() << QString("Unable to start extensions server %1. Extensions will not be loaded.")
                            .arg(name)
                            .toStdString()
