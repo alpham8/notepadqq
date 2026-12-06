@@ -24,6 +24,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPageSetupDialog>
+#include <QPointer>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTemporaryFile>
@@ -31,6 +32,8 @@
 #include <QtPrintSupport/QPrintDialog>
 #include <QtPrintSupport/QPrintPreviewDialog>
 #include <QtPromise>
+
+#include <memory>
 
 QList<MainWindow*> MainWindow::m_instances = QList<MainWindow*>();
 
@@ -412,6 +415,22 @@ void MainWindow::refreshEditorUiCursorInfo(QMap<QString, QVariant> data)
 void MainWindow::on_currentLanguageChanged(Editor* sender, QString /*id*/, QString /*name*/)
 { m_editorUiController->currentLanguageChanged(sender); }
 
+/**
+ * @brief Selects a search match in its editor and gives the editor the focus.
+ * @param editor Editor that shows the document of the match.
+ * @param match The match to select, or nullptr to only focus the editor.
+ */
+static void selectMatch(Editor* editor, const MatchResult* match)
+{
+    if (match) {
+        editor->setSelection(match->lineNumber - 1,
+            match->positionInLine, // selection start
+            match->lineNumber - 1,
+            match->positionInLine + match->matchLength); // selection end
+    }
+    editor->setFocus();
+}
+
 void MainWindow::searchDockItemInteracted(const DocResult& doc, const MatchResult* result, SearchUserInteraction type)
 {
     if (type == SearchUserInteraction::OpenContainingFolder) {
@@ -442,13 +461,7 @@ void MainWindow::searchDockItemInteracted(const DocResult& doc, const MatchResul
             return;
 
         parentWidget->setCurrentWidget(found);
-        if (result) {
-            found->setSelection(result->lineNumber - 1,
-                result->positionInLine, // selection start
-                result->lineNumber - 1,
-                result->positionInLine + result->matchLength); // selection end
-        }
-        found->setFocus();
+        selectMatch(found, result);
 
     } else if (doc.docType == DocResult::TypeFile) {
         // Check the file's existence before trying to open it through the DocEngine. that is needed because
@@ -456,28 +469,25 @@ void MainWindow::searchDockItemInteracted(const DocResult& doc, const MatchResul
         if (!QFile(doc.fileName).exists())
             return;
 
-        QUrl url = stringToUrl(doc.fileName);
+        const QUrl url = stringToUrl(doc.fileName);
+        // The match belongs to the search dock and may be gone by the time the file is loaded; keep a copy.
+        const auto match = result ? std::make_shared<const MatchResult>(*result) : nullptr;
+        QPointer<MainWindow> self = this;
 
         m_docEngine->getDocumentLoader()
             .setUrl(url)
             .setTabWidget(m_topEditorContainer->currentTabWidget())
             .execute()
-            .wait(); // FIXME Transform to async
+            .then([self, url, match]() {
+                if (!self)
+                    return;
 
-        QPair<int, int> pos = m_docEngine->findOpenEditorByUrl(url);
+                const QPair<int, int> pos = self->m_docEngine->findOpenEditorByUrl(url);
+                if (pos.first == -1 || pos.second == -1)
+                    return;
 
-        if (pos.first == -1 || pos.second == -1)
-            return;
-
-        auto editor = m_topEditorContainer->tabWidget(pos.first)->editor(pos.second);
-
-        if (result) {
-            editor->setSelection(result->lineNumber - 1,
-                result->positionInLine, // selection start
-                result->lineNumber - 1,
-                result->positionInLine + result->matchLength); // selection end
-        }
-        editor->setFocus();
+                selectMatch(self->m_topEditorContainer->tabWidget(pos.first)->editor(pos.second), match.get());
+            });
     }
 }
 
@@ -518,9 +528,12 @@ void MainWindow::closeEvent(QCloseEvent* event)
 {
     QMainWindow::closeEvent(event);
 
-    // Only save tabs to cache if the closing window is the last one in the process.
-    if (!m_documentController->prepareToClose()) {
+    // Saving the session asks every editor page for its state, which takes a moment. Until that is done the window
+    // stays open; it closes itself afterwards.
+    if (m_closeState != CloseState::Ready) {
         event->ignore();
+        if (m_closeState == CloseState::Open)
+            startPreparingToClose();
         return;
     }
 
@@ -533,6 +546,22 @@ void MainWindow::closeEvent(QCloseEvent* event)
     disconnect(m_topEditorContainer, 0, this, 0);
     for (QObject* signalSource : findChildren<QObject*>())
         QObject::disconnect(signalSource, nullptr, m_editorUiController, nullptr);
+}
+
+void MainWindow::startPreparingToClose()
+{
+    m_closeState = CloseState::Preparing;
+    QPointer<MainWindow> self = this;
+
+    // Only save tabs to cache if the closing window is the last one in the process.
+    m_documentController->prepareToClose().then([self](bool canClose) {
+        if (!self)
+            return;
+
+        self->m_closeState = canClose ? CloseState::Ready : CloseState::Open;
+        if (canClose && !self->close())
+            self->m_closeState = CloseState::Open;
+    });
 }
 
 void MainWindow::on_actionExit_triggered()

@@ -1,10 +1,13 @@
 #ifndef AUTOSAVE_H
 #define AUTOSAVE_H
 
+#include <QPointer>
 #include <QSharedPointer>
 #include <QString>
 #include <QTimer>
+#include <QtPromise>
 
+#include <memory>
 #include <set>
 #include <tuple>
 
@@ -61,6 +64,9 @@ private:
     static QTimer s_autosaveTimer;
     static bool s_autosaveEnabled;
 
+    /** Whether a backup is still waiting for editor pages or writing; the timer skips a tick meanwhile. */
+    static bool s_backupRunning;
+
     /**
      * @brief The WindowData struct contains a list Editor*'s and the history generation
      *        at the time of the last autosave. With every new autosave this data will be
@@ -68,8 +74,9 @@ private:
      *        to determine whether the MainWindow has changed since the last save.
      */
     struct WindowData {
-        MainWindow* ptr;
+        MainWindow* ptr; ///< Identifies the window and names its backup directory; never dereferenced.
         std::vector<std::pair<EditorNS::Editor*, int>> editors;
+        QPointer<MainWindow> window; ///< The same window for access; null once it is closed.
 
         // Note this is only a shallow comparison. Do deep compares using isFullyEqual().
         bool operator==(const WindowData& other) const { return ptr == other.ptr; }
@@ -91,9 +98,24 @@ private:
 
     /**
      * @brief writeBackup Writes a backup of the given MainWindow into a unique location inside the backupCache
-     * @return True if the backup was created successfully
+     * @param wnd Window to back up; nullptr if it was closed meanwhile.
+     * @return Settles with true if the backup was created successfully; never rejected.
      */
-    static bool writeBackup(MainWindow* wnd);
+    static QtPromise::QPromise<bool> writeBackup(MainWindow* wnd);
+
+    /**
+     * @brief Asks every editor page of every window for its history generation, all at once.
+     * @return Settles with the current WindowData of all windows. An editor whose page did not answer has the
+     *         generation -1, which never equals a saved one, so its window is backed up again.
+     */
+    static QtPromise::QPromise<std::shared_ptr<std::set<WindowData>>> collectWindowData();
+
+    /**
+     * @brief Removes the backups of closed windows and writes those of new or changed windows.
+     * @param newData Current state of all windows, from collectWindowData().
+     * @return Settles once all backups are written; s_backupWindowData then holds the windows that were saved.
+     */
+    static QtPromise::QPromise<void> writeChangedBackups(const std::set<WindowData>& newData);
 };
 
 /**

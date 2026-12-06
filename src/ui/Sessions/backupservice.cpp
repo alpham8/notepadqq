@@ -10,26 +10,70 @@
 
 QTimer BackupService::s_autosaveTimer;
 bool BackupService::s_autosaveEnabled = false;
+bool BackupService::s_backupRunning = false;
 std::set<BackupService::WindowData> BackupService::s_backupWindowData;
 
 void BackupService::executeBackup()
 {
-    const auto& backupPath = PersistentCache::backupDirPath();
+    // A backup asks every editor page for its state, which takes a moment. If the previous one is still running,
+    // skip this tick; the next one catches up.
+    if (s_backupRunning)
+        return;
 
-    std::set<WindowData> newData, savedData, temp;
+    s_backupRunning = true;
+    collectWindowData()
+        .then([](const std::shared_ptr<std::set<WindowData>>& newData) { return writeChangedBackups(*newData); })
+        .finally([]() {
+            s_backupRunning = false;
+            // Autosave was switched off while this backup ran; its files must not outlive that.
+            if (!s_autosaveEnabled)
+                clearBackupData();
+        });
+}
 
-    // Fill newData with up-to-date window data
-    for (const auto& wnd : MainWindow::instances()) {
-        WindowData wd;
-        wd.ptr = wnd;
-        wnd->topEditorContainer()->forEachEditor([&wd](int, int, EditorTabWidget*, Editor* ed) {
-            int gen = -1;
-            ed->getHistoryGeneration().tap([&](int value) { gen = value; }).wait();
-            wd.editors.push_back(std::make_pair(ed, gen));
+QtPromise::QPromise<std::shared_ptr<std::set<BackupService::WindowData>>> BackupService::collectWindowData()
+{
+    // Indexes stay valid while the vector grows, so the answers can find their entries.
+    auto windows = std::make_shared<std::vector<WindowData>>();
+    QVector<QtPromise::QPromise<void>> pending;
+
+    for (MainWindow* wnd : MainWindow::instances()) {
+        windows->push_back(WindowData{wnd, {}, wnd});
+        const std::size_t windowIndex = windows->size() - 1;
+
+        wnd->topEditorContainer()->forEachEditor([&](int, int, EditorTabWidget*, Editor* ed) {
+            auto& editors = (*windows)[windowIndex].editors;
+            editors.push_back(std::make_pair(ed, -1));
+            const std::size_t editorIndex = editors.size() - 1;
+
+            pending.append(ed->getHistoryGeneration()
+                    .then([windows, windowIndex, editorIndex](
+                              int generation) { (*windows)[windowIndex].editors[editorIndex].second = generation; })
+                    .fail([]() {}));
             return true;
         });
-        newData.insert(std::move(wd));
     }
+
+    return QtPromise::all(pending).then(
+        [windows]() { return std::make_shared<std::set<WindowData>>(windows->begin(), windows->end()); });
+}
+
+QtPromise::QPromise<void> BackupService::writeChangedBackups(const std::set<WindowData>& newData)
+{
+    const auto& backupPath = PersistentCache::backupDirPath();
+
+    std::set<WindowData> temp;
+    auto savedData = std::make_shared<std::set<WindowData>>();
+    QVector<QtPromise::QPromise<void>> writes;
+
+    // Writes the backup of a window and remembers the window as saved if that worked. If writeBackup() fails we
+    // don't mark the window as saved; another attempt is made next time executeBackup() runs.
+    const auto writeAndRemember = [&writes, savedData](const WindowData& item) {
+        writes.append(writeBackup(item.window).then([savedData, item](bool written) {
+            if (written)
+                savedData->insert(item);
+        }));
+    };
 
     // Find all closed windows and remove their backups
     std::set_difference(s_backupWindowData.begin(),
@@ -52,12 +96,8 @@ void BackupService::executeBackup()
         s_backupWindowData.end(),
         std::inserter(temp, temp.end()));
 
-    for (const auto& item : temp) {
-        // If writeBackup() fails we don't mark this window as saved. Another attempt at saving will be made
-        // next time executeBackup() runs.
-        if (writeBackup(item.ptr))
-            savedData.insert(item);
-    }
+    for (const auto& item : temp)
+        writeAndRemember(item);
 
     // Find all persisting windows and re-check whether to save them
     temp.clear();
@@ -72,22 +112,21 @@ void BackupService::executeBackup()
 
         // If oldItem and newItem are fully equal, their contents haven't changed and need not be backed up...
         if (oldItem.isFullyEqual(newItem)) {
-            savedData.insert(newItem);
+            savedData->insert(newItem);
             continue;
         }
 
         // ...otherwise we attempt saving the backup
-        if (writeBackup(newItem.ptr))
-            savedData.insert(newItem);
+        writeAndRemember(newItem);
     }
 
-    s_backupWindowData = savedData;
+    return QtPromise::all(writes).then([savedData]() { s_backupWindowData = *savedData; });
 }
 
-bool BackupService::writeBackup(MainWindow* wnd)
+QtPromise::QPromise<bool> BackupService::writeBackup(MainWindow* wnd)
 {
     if (wnd == nullptr) {
-        return false;
+        return QtPromise::QPromise<bool>::resolve(false);
     }
 
     // Save this MainWindow as a session inside the autosave path.
@@ -99,7 +138,7 @@ bool BackupService::writeBackup(MainWindow* wnd)
 
     TopEditorContainer* topEdCon = wnd->topEditorContainer();
     if (topEdCon == nullptr) {
-        return false;
+        return QtPromise::QPromise<bool>::resolve(false);
     }
 
     return Sessions::saveSession(wnd->getDocEngine(), wnd->topEditorContainer(), sessPath, cachePath);

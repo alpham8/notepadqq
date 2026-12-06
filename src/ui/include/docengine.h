@@ -6,8 +6,12 @@
 
 #include <QFile>
 #include <QFileSystemWatcher>
+#include <QMessageBox>
 #include <QObject>
+#include <QPointer>
 #include <QUrl>
+
+#include <memory>
 
 /**
  * @brief Provides methods for managing documents
@@ -235,6 +239,15 @@ public:
     bool write(QUrl outFileName, Editor* editor);
 
     /**
+     * @brief Writes text that was taken from an editor beforehand, so that the editor page need not be asked
+     *        again. Used for session caches, whose editors may be closed by the time the files are written.
+     * @param outFileName Local file to create or overwrite.
+     * @param content Text with the document's line endings already applied, plus its codec and BOM setting.
+     * @return true if the file was written completely.
+     */
+    bool write(QUrl outFileName, const DecodedText& content);
+
+    /**
      * @brief getNewDocumentName
      * @return Returns a QString with a fitting name for a new document tab.
      */
@@ -269,6 +282,58 @@ private:
      * @return
      */
     QList<std::pair<Editor*, QtPromise::QPromise<Editor*>>> loadDocumentsInBackground(const DocumentLoader& docLoader);
+
+    /** What reading a file into an editor ended with, after the user answered any error dialog. */
+    enum class ReadOutcome {
+        Loaded,     ///< The text is in the editor, its history cleared and the document marked clean.
+        Ignored,    ///< Reading failed and the user chose to go on without this file.
+        Aborted,    ///< Reading failed and the user chose to stop loading further files.
+        EditorGone, ///< The editor or this DocEngine was destroyed before the text arrived.
+    };
+
+    /** Everything readWithRetry() needs to read one file and to ask the user if that fails. */
+    struct ReadRequest {
+        QString fileName;                     ///< Local path of the file to read.
+        QPointer<Editor> editor;              ///< Editor that receives the text; may be closed meanwhile.
+        QTextCodec* codec = nullptr;          ///< Codec to decode with, or nullptr to detect it.
+        bool bom = false;                     ///< Passed on to read().
+        QMessageBox::StandardButtons choices; ///< Buttons of the error dialog; Retry reads the file again.
+    };
+
+    /** Cursor, scroll position and language of a document being reloaded, restored once the new text is in. */
+    struct ReloadState {
+        QPair<int, int> scrollPosition;
+        QPair<int, int> cursorPosition;
+        const EditorNS::Language* language = nullptr;
+    };
+
+    /**
+     * @brief Reads a file into an editor without waiting for the editor page. If reading fails, asks the user
+     *        whether to retry.
+     * @return Settles once the text is in the editor, the user gave up, or the editor was closed; never rejected.
+     */
+    QtPromise::QPromise<ReadOutcome> readWithRetry(const ReadRequest& request);
+
+    /**
+     * @brief Remembers the view of a document that is about to be reloaded. If asked to, lets the user cancel a
+     *        reload that would discard unsaved changes.
+     * @param editor Editor of the open document; may be closed while the editor page answers.
+     * @param fileName Name shown in the reload dialog.
+     * @param askBeforeDiscarding Whether to ask the user when the document has unsaved changes.
+     * @param state Receives the scroll and cursor position and the language.
+     * @return true to go on with the reload; false if the user cancelled or the editor was closed. Never rejected.
+     */
+    QtPromise::QPromise<bool> prepareReload(
+        QPointer<Editor> editor, const QString& fileName, bool askBeforeDiscarding, std::shared_ptr<ReloadState> state);
+
+    /**
+     * @brief Closes the untouched new document of a tab widget that holds just one other tab, so that opening a
+     *        file replaces it. Whether the document is untouched is asked from the editor page, so the tab may
+     *        close a little later.
+     * @param tabWidget Tab widget the file was opened in.
+     * @param openedEditor Editor of the opened file; it is never closed.
+     */
+    void closeUntouchedNewTab(EditorTabWidget* tabWidget, Editor* openedEditor);
 
     void monitorDocument(const QString& fileName);
     void unmonitorDocument(const QString& fileName);

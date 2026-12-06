@@ -187,6 +187,13 @@ public:
     Q_INVOKABLE QString value();
 
     /**
+     * @brief Asks the editor page for its text without waiting for the answer.
+     * @return Settles with the text, lines separated by "\n"; rejected if the page does not answer in time or the
+     *         editor is destroyed first.
+     */
+    QtPromise::QPromise<QString> valueP();
+
+    /**
      * @brief Set custom indentation settings which may be different
      *        from the default tab settings associated with the current
      *        language.
@@ -233,6 +240,13 @@ public:
      * @return a <left, top> pair.
      */
     QPair<int, int> scrollPosition();
+
+    /**
+     * @brief Asks the editor page for its scroll position without waiting for the answer.
+     * @return Settles with a <left, top> pair, or with <0, 0> if the page sent something else; rejected if the
+     *         page does not answer in time or the editor is destroyed first.
+     */
+    QtPromise::QPromise<QPair<int, int>> scrollPositionP();
     void setScrollPosition(const int left, const int top);
     void setScrollPosition(const QPair<int, int>& position);
     QString endOfLineSequence() const;

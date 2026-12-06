@@ -2,6 +2,7 @@
 #define SESSIONS_H
 
 #include <QString>
+#include <QtPromise>
 
 class DocEngine;
 class TopEditorContainer;
@@ -9,7 +10,8 @@ class TopEditorContainer;
 namespace Sessions {
 
 /**
- * @brief Saves a session as an XML file
+ * @brief Saves a session as an XML file. Every editor page is asked for its state first, without waiting; the files
+ *        are written once all pages have answered.
  * @param docEngine The DocEngine that will be used to save all tabs to disk.
  * @param editorContainer The TopEditorContainer whose views and tabs will be saved.
  * @param sessionPath Path to where the XML file should be created.
@@ -17,10 +19,11 @@ namespace Sessions {
  *        left empty, no files will be cached. Each save writes into a new subdirectory; all
  *        other files inside the cache directory, except the session file itself, are deleted
  *        only after the new session file has been written completely.
- * @return Whether the save has been successful. On failure the previously saved session and
- *         its cache files are left untouched.
+ * @return Settles with whether the save has been successful; never rejected. On failure the previously saved
+ *         session and its cache files are left untouched. Tabs closed while the pages answer are left out. If a
+ *         page does not answer, the save fails, because its unsaved text could not be kept.
  */
-bool saveSession(
+QtPromise::QPromise<bool> saveSession(
     DocEngine* docEngine, TopEditorContainer* editorContainer, QString sessionPath, QString cacheDirPath = QString());
 
 /**

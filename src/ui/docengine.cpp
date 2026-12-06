@@ -216,6 +216,108 @@ int showReloadDialog(const QString docName)
     return msgBox.exec();
 }
 
+/**
+ * @brief Tells the user that a file could not be read and asks how to go on.
+ * @param docName File name shown in the dialog.
+ * @param errorString Error of the file device, shown as details; may be empty.
+ * @param choices Buttons to offer; Retry is the default.
+ * @return The button the user pressed.
+ */
+int showOpenErrorDialog(const QString& docName, const QString& errorString, QMessageBox::StandardButtons choices)
+{
+    QMessageBox msgBox;
+    msgBox.setWindowTitle(QCoreApplication::applicationName());
+    msgBox.setText(DocEngine::tr("Error trying to open \"%1\"").arg(docName));
+    msgBox.setDetailedText(errorString);
+    msgBox.setStandardButtons(choices);
+    msgBox.setDefaultButton(QMessageBox::Retry);
+    msgBox.setIcon(QMessageBox::Critical);
+    return msgBox.exec();
+}
+
+QtPromise::QPromise<DocEngine::ReadOutcome> DocEngine::readWithRetry(const ReadRequest& request)
+{
+    if (!request.editor)
+        return QtPromise::QPromise<ReadOutcome>::resolve(ReadOutcome::EditorGone);
+
+    QFile file(request.fileName);
+    auto reading = read(&file, request.editor, request.codec, request.bom);
+    // read() takes the text from the file right away, so its error, if any, is known now.
+    const QString errorString = file.errorString();
+    QPointer<DocEngine> self = this;
+
+    return reading.then([]() { return ReadOutcome::Loaded; })
+        .fail([self, request, errorString]() -> QtPromise::QPromise<ReadOutcome> {
+            if (!self || !request.editor)
+                return QtPromise::QPromise<ReadOutcome>::resolve(ReadOutcome::EditorGone);
+
+            const int answer =
+                showOpenErrorDialog(QFileInfo(request.fileName).fileName(), errorString, request.choices);
+            // The dialog runs its own event loop, so the window may have been closed meanwhile.
+            if (!self || !request.editor)
+                return QtPromise::QPromise<ReadOutcome>::resolve(ReadOutcome::EditorGone);
+            if (answer == QMessageBox::Retry)
+                return self->readWithRetry(request);
+
+            return QtPromise::QPromise<ReadOutcome>::resolve(
+                answer == QMessageBox::Abort ? ReadOutcome::Aborted : ReadOutcome::Ignored);
+        });
+}
+
+QtPromise::QPromise<bool> DocEngine::prepareReload(
+    QPointer<Editor> editor, const QString& fileName, bool askBeforeDiscarding, std::shared_ptr<ReloadState> state)
+{
+    if (!editor)
+        return QtPromise::QPromise<bool>::resolve(false);
+
+    state->language = editor->getLanguage();
+    QPointer<DocEngine> self = this;
+    return editor->scrollPositionP()
+        .then([editor, state](const QPair<int, int>& scrollPosition) {
+            state->scrollPosition = scrollPosition;
+            return editor ? editor->cursorPositionP() : QtPromise::QPromise<QPair<int, int>>::reject(0);
+        })
+        .then([self, editor, fileName, askBeforeDiscarding, state](const QPair<int, int>& cursorPosition) {
+            state->cursorPosition = cursorPosition;
+            if (!askBeforeDiscarding || !editor)
+                return QtPromise::QPromise<bool>::resolve(!editor.isNull());
+
+            return editor->isCleanP().then([self, editor, fileName](bool isClean) {
+                if (isClean)
+                    return true;
+                if (!self || !editor)
+                    return false;
+
+                if (EditorTabWidget* tabWidget = self->m_topEditorContainer->tabWidgetFromEditor(editor))
+                    tabWidget->setCurrentWidget(editor);
+                const int answer = showReloadDialog(fileName);
+                return answer != QMessageBox::Cancel && !editor.isNull();
+            });
+        })
+        .fail([]() { return false; });
+}
+
+void DocEngine::closeUntouchedNewTab(EditorTabWidget* tabWidget, Editor* openedEditor)
+{
+    if (tabWidget->count() != 2)
+        return;
+
+    QPointer<Editor> victim = tabWidget->editor(0);
+    if (!victim || victim == openedEditor || victim->isLoading || !victim->filePath().isEmpty())
+        return;
+
+    QPointer<EditorTabWidget> guardedTabWidget = tabWidget;
+    victim->isCleanP().then([guardedTabWidget, victim](bool isClean) {
+        // The tab stays if it was changed, got a file or was closed while the editor page answered.
+        if (!isClean || !guardedTabWidget || !victim || victim->isLoading || !victim->filePath().isEmpty())
+            return;
+
+        const int index = guardedTabWidget->indexOf(victim);
+        if (index != -1 && guardedTabWidget->count() > 1)
+            guardedTabWidget->closeEditorTab(index);
+    });
+}
+
 QList<std::pair<Editor*, QtPromise::QPromise<Editor*>>> DocEngine::loadDocumentsInBackground(
     const DocEngine::DocumentLoader& docLoader)
 {
@@ -308,13 +410,7 @@ QList<std::pair<Editor*, QtPromise::QPromise<Editor*>>> DocEngine::loadDocuments
         // Once we are here, we can NOT remove the tab we've just added
 
         // If there was only a new empty tab opened, remove it
-        if (tabWidget->count() == 2) {
-            auto victim = tabWidget->editor(0);
-            if (!victim->isLoading && victim->filePath().isEmpty() && victim->isClean()) {
-                tabWidget->closeEditorTab(0);
-                tabIndex--;
-            }
-        }
+        closeUntouchedNewTab(tabWidget, editor);
 
         if (isFirstDocument) {
             isFirstDocument = false;
@@ -341,97 +437,80 @@ QList<std::pair<Editor*, QtPromise::QPromise<Editor*>>> DocEngine::loadDocuments
                     resolve(nullptr);
                     return;
                 }
+
                 // In case of a reload, save cursor, scroll position, language
-                QPair<int, int> scrollPosition;
-                QPair<int, int> cursorPosition;
-                const EditorNS::Language* language = nullptr;
-                if (isAlreadyOpen) {
-                    scrollPosition = editor->scrollPosition();
-                    cursorPosition = editor->cursorPosition();
-                    language = editor->getLanguage();
-                }
+                QPointer<DocEngine> self = this;
+                auto reloadState = std::make_shared<ReloadState>();
+                auto proceed =
+                    isAlreadyOpen
+                        ? prepareReload(editor, fi.fileName(), reloadAction == DocEngine::ReloadActionAsk, reloadState)
+                        : QtPromise::QPromise<bool>::resolve(true);
 
-                if (isAlreadyOpen && reloadAction == DocEngine::ReloadActionAsk && !editor->isClean()) {
-                    EditorTabWidget* tabW = static_cast<EditorTabWidget*>(m_topEditorContainer->widget(openPos.first));
-                    tabW->setCurrentIndex(openPos.second);
+                proceed
+                    .then([=](bool goOn) {
+                        if (!self || !editor)
+                            return QtPromise::QPromise<ReadOutcome>::resolve(ReadOutcome::EditorGone);
+                        // A cancelled reload keeps the document as it is, like an ignored read error.
+                        if (!goOn)
+                            return QtPromise::QPromise<ReadOutcome>::resolve(ReadOutcome::Ignored);
+                        if (!QFile::exists(localFileName))
+                            return QtPromise::QPromise<ReadOutcome>::resolve(ReadOutcome::Loaded);
 
-                    int retVal = showReloadDialog(fi.fileName());
-                    if (retVal == QMessageBox::Cancel) {
-                        resolve(editor);
-                        return;
-                    }
-                }
-
-                QFile file(localFileName);
-                if (file.exists()) {
-                    QtPromise::QPromise<void> readResult = this->read(&file, editor, codec, bom).wait();
-                    if (!editor || !tabWidget) {
-                        resolve(nullptr);
-                        return;
-                    }
-
-                    while (readResult.isRejected()) {
-                        // Handle error
-                        QMessageBox msgBox;
-                        msgBox.setWindowTitle(QCoreApplication::applicationName());
-                        msgBox.setText(tr("Error trying to open \"%1\"").arg(fi.fileName()));
-                        msgBox.setDetailedText(file.errorString());
-                        msgBox.setStandardButtons(QMessageBox::Retry | QMessageBox::Ignore);
-                        msgBox.setDefaultButton(QMessageBox::Retry);
-                        msgBox.setIcon(QMessageBox::Critical);
-                        int ret = msgBox.exec();
-                        if (ret == QMessageBox::Retry) {
-                            // Retry
-                            readResult = this->read(&file, editor, codec, bom).wait();
-                            if (!editor || !tabWidget) {
-                                resolve(nullptr);
-                                return;
-                            }
-                        } else if (ret == QMessageBox::Ignore) {
-                            // tabWidget->removeTab(tabIndex);
-                            // reject(Editor*());
-                            resolve(editor);
+                        return self->readWithRetry(
+                            {localFileName, editor, codec, bom, QMessageBox::Retry | QMessageBox::Ignore});
+                    })
+                    .then([=](ReadOutcome outcome) {
+                        if (outcome == ReadOutcome::EditorGone || !self || !editor || !tabWidget) {
+                            resolve(nullptr);
                             return;
                         }
-                    }
-                }
+                        if (outcome != ReadOutcome::Loaded) {
+                            resolve(editor.data());
+                            return;
+                        }
 
-                if (isAlreadyOpen) {
-                    // In case of reload, restore cursor, scroll position, language
-                    editor->setScrollPosition(scrollPosition);
-                    editor->setCursorPosition(cursorPosition);
-                    editor->setLanguage(language);
+                        if (isAlreadyOpen) {
+                            // In case of reload, restore cursor, scroll position, language
+                            editor->setScrollPosition(reloadState->scrollPosition);
+                            editor->setCursorPosition(reloadState->cursorPosition);
+                            editor->setLanguage(reloadState->language);
 
-                    editor->setFileOnDiskChanged(false);
+                            editor->setFileOnDiskChanged(false);
 
-                    if (!file.exists()) {
-                        // If it's a file that doesn't exists,
-                        // set it as if it has changed. This way, if someone
-                        // creates that file from outside of notepadqq,
-                        // when the user tries to save over it he gets a warning.
-                        editor->setFileOnDiskChanged(true);
-                        editor->markDirty();
-                    }
+                            if (!QFile::exists(localFileName)) {
+                                // If it's a file that doesn't exists,
+                                // set it as if it has changed. This way, if someone
+                                // creates that file from outside of notepadqq,
+                                // when the user tries to save over it he gets a warning.
+                                editor->setFileOnDiskChanged(true);
+                                editor->markDirty();
+                            }
 
-                    this->monitorDocument(editor);
+                            self->monitorDocument(editor);
+                        } else if (docLoader.manualEditorInitialization == nullptr) {
+                            editor->setFilePath(url);
+                            tabWidget->setTabToolTip(tabWidget->indexOf(editor), fi.absoluteFilePath());
+                            editor->setLanguageFromFilePath();
 
-                    emit this->documentReloaded(tabWidget, tabIndex);
+                            self->monitorDocument(editor);
+                        } else {
+                            docLoader.manualEditorInitialization(editor, fileNames[i]);
+                        }
 
-                } else {
-                    if (docLoader.manualEditorInitialization == nullptr) {
-                        editor->setFilePath(url);
-                        tabWidget->setTabToolTip(tabIndex, fi.absoluteFilePath());
-                        editor->setLanguageFromFilePath();
+                        // Slots and the remaining synchronous editor calls can run the event loop, which may close
+                        // tabs; take the index only now.
+                        const int currentIndex = (self && editor && tabWidget) ? tabWidget->indexOf(editor) : -1;
+                        if (currentIndex == -1) {
+                            resolve(nullptr);
+                            return;
+                        }
+                        if (isAlreadyOpen)
+                            emit self->documentReloaded(tabWidget, currentIndex);
+                        else
+                            emit self->documentLoaded(tabWidget, currentIndex, false, rememberLastSelectedDir);
 
-                        this->monitorDocument(editor);
-                    } else {
-                        docLoader.manualEditorInitialization(editor, fileNames[i]);
-                    }
-
-                    emit this->documentLoaded(tabWidget, tabIndex, false, rememberLastSelectedDir);
-                }
-
-                resolve(editor);
+                        resolve(editor.data());
+                    });
             });
         }).then([](Editor* loadedEditor) {
             if (loadedEditor)
@@ -524,7 +603,7 @@ QtPromise::QPromise<void> DocEngine::loadDocuments(const DocEngine::DocumentLoad
             }
         }
 
-        auto* tabWidget = docLoader.tabWidget;
+        QPointer<EditorTabWidget> tabWidget = docLoader.tabWidget;
         int tabIndex;
         if (isAlreadyOpen) {
             tabWidget = m_topEditorContainer->tabWidget(openPos.first);
@@ -533,265 +612,89 @@ QtPromise::QPromise<void> DocEngine::loadDocuments(const DocEngine::DocumentLoad
             tabIndex = tabWidget->addEditorTab(false, fi.fileName());
         }
 
-        auto editor = tabWidget->editor(tabIndex);
+        // The editor page answers asynchronously; the tab, the editor or the whole window may be gone by then.
+        QPointer<Editor> editor = tabWidget->editor(tabIndex);
+        QPointer<DocEngine> self = this;
 
         // In case of a reload, save cursor, scroll position, language
-        QPair<int, int> scrollPosition;
-        QPair<int, int> cursorPosition;
-        const EditorNS::Language* language = nullptr;
-        if (isAlreadyOpen) {
-            scrollPosition = editor->scrollPosition();
-            cursorPosition = editor->cursorPosition();
-            language = editor->getLanguage();
-        }
+        auto reloadState = std::make_shared<ReloadState>();
+        auto proceed =
+            isAlreadyOpen
+                ? prepareReload(editor, fi.fileName(), reloadAction == DocEngine::ReloadActionAsk, reloadState)
+                : QtPromise::QPromise<bool>::resolve(true);
 
-        if (isAlreadyOpen && reloadAction == DocEngine::ReloadActionAsk && !editor->isClean()) {
-            EditorTabWidget* tabW = static_cast<EditorTabWidget*>(m_topEditorContainer->widget(openPos.first));
-            tabW->setCurrentIndex(openPos.second);
-
-            int retVal = showReloadDialog(fi.fileName());
-            if (retVal == QMessageBox::Cancel)
+        return proceed.then([=](bool goOn) -> QtPromise::QPromise<PForResult::Enum> {
+            if (!goOn || !self || !editor)
                 return _continue;
-        }
 
-        QFile file(localFileName);
-        if (file.exists()) {
-            QtPromise::QPromise<void> readResult = this->read(&file, editor, codec, bom).wait(); // FIXME To async!
+            auto reading = QFile::exists(localFileName)
+                               ? self->readWithRetry({localFileName,
+                                     editor,
+                                     codec,
+                                     bom,
+                                     QMessageBox::Abort | QMessageBox::Retry | QMessageBox::Ignore})
+                               : QtPromise::QPromise<ReadOutcome>::resolve(ReadOutcome::Loaded);
 
-            while (readResult.isRejected()) {
-                // Handle error
-                QMessageBox msgBox;
-                msgBox.setWindowTitle(QCoreApplication::applicationName());
-                msgBox.setText(tr("Error trying to open \"%1\"").arg(fi.fileName()));
-                msgBox.setDetailedText(file.errorString());
-                msgBox.setStandardButtons(QMessageBox::Abort | QMessageBox::Retry | QMessageBox::Ignore);
-                msgBox.setDefaultButton(QMessageBox::Retry);
-                msgBox.setIcon(QMessageBox::Critical);
-                int ret = msgBox.exec();
-                if (ret == QMessageBox::Abort) {
-                    tabWidget->closeEditorTab(tabIndex);
-                    return _break;
-                } else if (ret == QMessageBox::Retry) {
-                    // Retry
-                    readResult = this->read(&file, editor, codec, bom).wait(); // FIXME To async!
-                } else if (ret == QMessageBox::Ignore) {
-                    tabWidget->closeEditorTab(tabIndex);
+            return reading.then([=](ReadOutcome outcome) -> QtPromise::QPromise<PForResult::Enum> {
+                if (outcome == ReadOutcome::EditorGone || !self || !editor || !tabWidget)
                     return _continue;
+
+                if (outcome != ReadOutcome::Loaded) {
+                    const int failedIndex = tabWidget->indexOf(editor);
+                    if (failedIndex != -1)
+                        tabWidget->closeEditorTab(failedIndex);
+                    return outcome == ReadOutcome::Aborted ? _break : _continue;
                 }
-            }
-        }
 
-        // In case of reload, restore cursor, scroll position, language
-        if (isAlreadyOpen) {
-            editor->setScrollPosition(scrollPosition);
-            editor->setCursorPosition(cursorPosition);
-            editor->setLanguage(language);
-        }
+                // In case of reload, restore cursor, scroll position, language
+                if (isAlreadyOpen) {
+                    editor->setScrollPosition(reloadState->scrollPosition);
+                    editor->setCursorPosition(reloadState->cursorPosition);
+                    editor->setLanguage(reloadState->language);
+                }
 
-        if (!file.exists()) {
-            // If it's a file that doesn't exists,
-            // set it as if it has changed. This way, if someone
-            // creates that file from outside of notepadqq,
-            // when the user tries to save over it he gets a warning.
-            editor->setFileOnDiskChanged(true);
-            editor->markDirty();
-        }
+                if (!QFile::exists(localFileName)) {
+                    // If it's a file that doesn't exists,
+                    // set it as if it has changed. This way, if someone
+                    // creates that file from outside of notepadqq,
+                    // when the user tries to save over it he gets a warning.
+                    editor->setFileOnDiskChanged(true);
+                    editor->markDirty();
+                }
 
-        // If there was only a new empty tab opened, remove it
-        if (tabWidget->count() == 2) {
-            auto victim = tabWidget->editor(0);
-            if (!victim->isLoading && victim->filePath().isEmpty() && victim->isClean()) {
-                tabWidget->closeEditorTab(0);
-                tabIndex--;
-            }
-        }
+                // If there was only a new empty tab opened, remove it
+                self->closeUntouchedNewTab(tabWidget, editor);
 
-        file.close();
-        if (isAlreadyOpen) {
-            editor->setFileOnDiskChanged(false);
-        } else {
-            editor->setFilePath(url);
-            tabWidget->setTabToolTip(tabIndex, fi.absoluteFilePath());
-            editor->setLanguageFromFilePath();
-        }
+                if (isAlreadyOpen) {
+                    editor->setFileOnDiskChanged(false);
+                } else {
+                    editor->setFilePath(url);
+                    tabWidget->setTabToolTip(tabWidget->indexOf(editor), fi.absoluteFilePath());
+                    editor->setLanguageFromFilePath();
+                }
 
-        this->monitorDocument(editor);
+                self->monitorDocument(editor);
 
-        if (*isFirstDocument) {
-            *isFirstDocument = false;
-            tabWidget->setCurrentIndex(tabIndex);
-            tabWidget->editor(tabIndex)->setFocus();
-        }
+                if (*isFirstDocument) {
+                    *isFirstDocument = false;
+                    tabWidget->setCurrentWidget(editor);
+                    editor->setFocus();
+                }
 
-        if (isAlreadyOpen) {
-            emit this->documentReloaded(tabWidget, tabIndex);
-        } else {
-            emit this->documentLoaded(tabWidget, tabIndex, false, rememberLastSelectedDir);
-        }
+                // Slots and the remaining synchronous editor calls can run the event loop, which may close tabs;
+                // take the index only now.
+                const int currentIndex = (self && editor && tabWidget) ? tabWidget->indexOf(editor) : -1;
+                if (currentIndex == -1)
+                    return _continue;
+                if (isAlreadyOpen)
+                    emit self->documentReloaded(tabWidget, currentIndex);
+                else
+                    emit self->documentLoaded(tabWidget, currentIndex, false, rememberLastSelectedDir);
 
-        return _continue;
+                return _continue;
+            });
+        });
     }).then([]() {});
-
-    /*for (int i = 0; i < fileNames.count(); i++) {
-        const QUrl& url = fileNames[i];
-
-        if (url.isEmpty())
-            continue;
-
-        if (!url.isLocalFile()) {
-            QMessageBox msgBox;
-            msgBox.setWindowTitle(QCoreApplication::applicationName());
-            msgBox.setText(tr("Protocol not supported for file \"%1\".").arg(url.toDisplayString()));
-            msgBox.exec();
-            continue;
-        }
-
-        QString localFileName = url.toLocalFile();
-        QFileInfo fi(localFileName);
-
-        const QPair<int, int> openPos = findOpenEditorByUrl(url);
-        const bool isAlreadyOpen = openPos.first > -1; //'true' when we're reloading a tab
-
-        if(isAlreadyOpen && reloadAction == ReloadActionDont) {
-            EditorTabWidget *tabW = static_cast<EditorTabWidget *>
-                                    (m_topEditorContainer->widget(openPos.first));
-
-            if (isFirstDocument) {
-                isFirstDocument = false;
-                tabW->setCurrentIndex(openPos.second);
-            }
-
-            emit documentLoaded(tabW, openPos.second, true, rememberLastSelectedDir);
-            continue;
-        }
-
-        const int warnAtSize = NqqSettings::getInstance().General.getWarnIfFileLargerThan() * 1024 * 1024;
-        const auto fileSize = fi.size();
-
-        // Only warn if warnAtSize is at least 1. Otherwise the warning is disabled.
-        const bool fileTooLarge = warnAtSize > 0 && fileSize > warnAtSize;
-        if (fileSizeAction!=FileSizeActionYesToAll && fileTooLarge) {
-            if (fileSizeAction==FileSizeActionNoToAll)
-                continue;
-
-            int ret = showFileSizeDialog(fi.fileName(), fileSize, fileNames.size() > 1);
-
-            switch(ret) {
-            case QMessageBox::YesToAll:
-                fileSizeAction = FileSizeActionYesToAll;
-                break;
-            case QMessageBox::Yes:
-                break;
-            case QMessageBox::NoToAll:
-                fileSizeAction = FileSizeActionNoToAll;
-                continue;
-            case QMessageBox::No:
-                continue;
-            }
-        }
-
-        int tabIndex;
-        if (isAlreadyOpen) {
-            tabWidget = m_topEditorContainer->tabWidget(openPos.first);
-            tabIndex = openPos.second;
-        } else {
-            tabIndex = tabWidget->addEditorTab(false, fi.fileName());
-        }
-
-        Editor* editor = tabWidget->editor(tabIndex);
-
-        // In case of a reload, save cursor and scroll position
-        QPair<int, int> scrollPosition;
-        QPair<int, int> cursorPosition;
-        if (isAlreadyOpen) {
-            scrollPosition = editor->scrollPosition();
-            cursorPosition = editor->cursorPosition();
-        }
-
-        if (isAlreadyOpen && reloadAction == DocEngine::ReloadActionAsk && !editor->isClean()) {
-            EditorTabWidget *tabW = static_cast<EditorTabWidget *>
-                                    (m_topEditorContainer->widget(openPos.first));
-            tabW->setCurrentIndex(openPos.second);
-
-            int retVal = showReloadDialog(fi.fileName());
-            if (retVal == QMessageBox::Cancel)
-                continue;
-        }
-
-        QFile file(localFileName);
-        if (file.exists()) {
-            if (!read(&file, editor, codec, bom)) {
-                // Handle error
-                QMessageBox msgBox;
-                msgBox.setWindowTitle(QCoreApplication::applicationName());
-                msgBox.setText(tr("Error trying to open \"%1\"").arg(fi.fileName()));
-                msgBox.setDetailedText(file.errorString());
-                msgBox.setStandardButtons(QMessageBox::Abort | QMessageBox::Retry | QMessageBox::Ignore);
-                msgBox.setDefaultButton(QMessageBox::Retry);
-                msgBox.setIcon(QMessageBox::Critical);
-                int ret = msgBox.exec();
-                if(ret == QMessageBox::Abort) {
-                    tabWidget->closeEditorTab(tabIndex);
-                    break;
-                } else if(ret == QMessageBox::Retry) {
-                    tabWidget->closeEditorTab(tabIndex);
-                    i--;
-                    continue;
-                } else if(ret == QMessageBox::Ignore) {
-                    tabWidget->closeEditorTab(tabIndex);
-                    continue;
-                }
-            }
-        }
-
-        // In case of reload, restore cursor and scroll position
-        if (isAlreadyOpen) {
-            editor->setScrollPosition(scrollPosition);
-            editor->setCursorPosition(cursorPosition);
-            editor->setLanguage(language);
-        }
-
-        if (!file.exists()) {
-            // If it's a file that doesn't exists,
-            // set it as if it has changed. This way, if someone
-            // creates that file from outside of notepadqq,
-            // when the user tries to save over it he gets a warning.
-            editor->setFileOnDiskChanged(true);
-            editor->markDirty();
-        }
-
-        // If there was only a new empty tab opened, remove it
-        if (tabWidget->count() == 2) {
-            Editor *victim = tabWidget->editor(0);
-            if (victim->filePath().isEmpty() && victim->isClean()) {
-                tabWidget->closeEditorTab(0);
-                tabIndex--;
-            }
-        }
-
-        file.close();
-        if (isAlreadyOpen) {
-            editor->setFileOnDiskChanged(false);
-        } else {
-            editor->setFilePath(url);
-            tabWidget->setTabToolTip(tabIndex, fi.absoluteFilePath());
-            editor->setLanguageFromFileName();
-        }
-
-        monitorDocument(editor);
-
-        if (isFirstDocument) {
-            isFirstDocument = false;
-            tabWidget->setCurrentIndex(tabIndex);
-            tabWidget->editor(tabIndex)->setFocus();
-        }
-
-        if (isAlreadyOpen) {
-            emit documentReloaded(tabWidget, tabIndex);
-        } else {
-            emit documentLoaded(tabWidget, tabIndex, false, rememberLastSelectedDir);
-        }
-    }*/
 }
 
 QPair<int, int> DocEngine::findOpenEditorByUrl(const QUrl& filename) const
@@ -900,6 +803,13 @@ bool DocEngine::write(QUrl outFileName, Editor* editor)
     QSaveFile file(outFileName.toLocalFile());
     file.setDirectWriteFallback(true);
     return write(&file, editor);
+}
+
+bool DocEngine::write(QUrl outFileName, const DecodedText& content)
+{
+    QSaveFile file(outFileName.toLocalFile());
+    file.setDirectWriteFallback(true);
+    return writeFromString(&file, content);
 }
 
 void DocEngine::reinterpretEncoding(Editor* editor, QTextCodec* codec, bool bom)

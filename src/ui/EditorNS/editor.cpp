@@ -233,12 +233,12 @@ bool Editor::isClean()
 
 QtPromise::QPromise<void> Editor::markClean()
 {
-    return asyncSendMessageWithResultP("C_CMD_MARK_CLEAN").then([]() {}).wait(); // FIXME Remove
+    return asyncSendMessageWithResultP("C_CMD_MARK_CLEAN").then([]() {});
 }
 
 QtPromise::QPromise<void> Editor::markDirty()
 {
-    return asyncSendMessageWithResultP("C_CMD_MARK_DIRTY").then([]() {}).wait(); // FIXME Remove
+    return asyncSendMessageWithResultP("C_CMD_MARK_DIRTY").then([]() {});
 }
 
 QtPromise::QPromise<int> Editor::getHistoryGeneration()
@@ -356,7 +356,12 @@ QtPromise::QPromise<void> Editor::setValue(const QString& value)
     if (lang != nullptr) {
         setLanguage(lang);
     }
-    return asyncSendMessageWithResultP("C_CMD_SET_VALUE", value).then([]() {}).wait(); // FIXME Remove
+    return asyncSendMessageWithResultP("C_CMD_SET_VALUE", value).then([]() {});
+}
+
+QtPromise::QPromise<QString> Editor::valueP()
+{
+    return asyncSendMessageWithResultP("C_FUN_GET_VALUE").then([](QVariant v) { return v.toString(); });
 }
 
 QString Editor::value()
@@ -537,6 +542,16 @@ QPair<int, int> Editor::scrollPosition()
 {
     QVariantList scroll = asyncSendMessageWithResult("C_FUN_GET_SCROLL_POS").get().toList();
     return {scroll[0].toInt(), scroll[1].toInt()};
+}
+
+QtPromise::QPromise<QPair<int, int>> Editor::scrollPositionP()
+{
+    return asyncSendMessageWithResultP("C_FUN_GET_SCROLL_POS").then([](QVariant v) {
+        const QVariantList scroll = v.toList();
+        if (scroll.size() < 2)
+            return QPair<int, int>(0, 0);
+        return QPair<int, int>(scroll[0].toInt(), scroll[1].toInt());
+    });
 }
 
 void Editor::setScrollPosition(const int left, const int top)
