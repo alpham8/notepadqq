@@ -130,6 +130,16 @@ static QString evaluateInEditor(EditorNS::Editor* editor, const QString& script)
     return result->second;
 }
 
+// Waits until the editor page has created its editor. The page reports J_EVT_READY in the same step, so a
+// request sent afterwards is not held back. A request sent earlier waits for that report, but is dropped after
+// the ten seconds request timeout, which a fresh editor page can exceed while loading under the sanitizers
+// (about 40 seconds with QtWebEngine 6.4 and AddressSanitizer).
+static bool waitForEditorPage(EditorNS::Editor* editor)
+{
+    const QString script = "String(document.querySelector('.CodeMirror, .monaco-editor') !== null)";
+    return QTest::qWaitFor([editor, &script] { return evaluateInEditor(editor, script) == "true"; }, 120000);
+}
+
 void NotepadqqTest::editorFontKeepsNamesWithQuotes_data()
 {
     QTest::addColumn<QString>("family");
@@ -152,6 +162,7 @@ void NotepadqqTest::editorFontKeepsNamesWithQuotes()
 
     const auto window = std::make_unique<MainWindow>(QStringList());
     EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
     editor->setFont(family, 12, 1.0);
 
     // The font-family of the rule the editor generated; empty if the browser rejected the declaration.
@@ -159,8 +170,7 @@ void NotepadqqTest::editorFontKeepsNamesWithQuotes()
         "(function () { var tag = document.getElementById('userFont');"
         "  return tag && tag.sheet && tag.sheet.cssRules.length"
         "      ? tag.sheet.cssRules[0].style.fontFamily : ''; })()";
-    // Loading the editor page can take far longer under the sanitizers; QTRY returns as soon as it matches.
-    QTRY_VERIFY_WITH_TIMEOUT(evaluateInEditor(editor, script).contains(serialized), 60000);
+    QTRY_VERIFY_WITH_TIMEOUT(evaluateInEditor(editor, script).contains(serialized), 10000);
 }
 
 QTEST_MAIN(NotepadqqTest)
