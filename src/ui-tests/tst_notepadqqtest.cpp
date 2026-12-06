@@ -6,6 +6,7 @@
 #include "include/Sessions/sessions.h"
 #include "include/docengine.h"
 #include "include/editoruicontroller.h"
+#include "include/keygrabber.h"
 #include "include/mainwindow.h"
 #include "include/notepadqq.h"
 #include "include/nqqrun.h"
@@ -59,6 +60,7 @@ private Q_SLOTS:
     void acceptedCloseDisconnectsEditorUiController();
     void acceptedCloseKeepsTabWidgetDestroyedObservers();
     void directWindowDeletionDestroysEditorUiControllerFirst();
+    void keyGrabberReportsFirstConflictInMenuOrder();
     void writeFromStringWritesUtf8BomOnRequest_data();
     void writeFromStringWritesUtf8BomOnRequest();
     void editorFontKeepsNamesWithQuotes_data();
@@ -1234,6 +1236,40 @@ void NotepadqqTest::writeFromStringWritesUtf8BomOnRequest()
     QBuffer buffer;
     QVERIFY(DocEngine::writeFromString(&buffer, text));
     QCOMPARE(buffer.data(), expected);
+}
+
+// Ensures the shortcut conflict the preferences dialog scrolls to is the first conflicting action in menu order.
+// std::sort may reorder elements that compare equal, and libstdc++ does so for lists longer than 16 entries, so
+// before the fix the reported conflict depended on the standard library.
+void NotepadqqTest::keyGrabberReportsFirstConflictInMenuOrder()
+{
+    QMenu menu;
+    menu.setObjectName("menuTest");
+    for (int i = 0; i < 40; ++i) {
+        QAction* action = menu.addAction(QString("Action %1").arg(i));
+        action->setObjectName(QString("action%1").arg(i));
+        action->setShortcut(QKeySequence("Ctrl+K"));
+    }
+
+    KeyGrabber grabber;
+    grabber.addMenus({&menu});
+    grabber.expandAll();
+    // A view a few rows high, so that only scrolling can bring the first action into view.
+    grabber.resize(400, 120);
+    grabber.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&grabber));
+
+    grabber.checkForConflicts();
+    QVERIFY(grabber.hasConflicts());
+    grabber.scrollToBottom();
+    grabber.scrollToConflict();
+
+    // Only the vertical position matters; the rows are wider than the view.
+    QTreeWidgetItem* firstAction = grabber.topLevelItem(0)->child(0);
+    QCOMPARE(firstAction->text(0), QString("Action 0"));
+    const QRect firstActionRect = grabber.visualItemRect(firstAction);
+    QVERIFY(firstActionRect.top() >= 0);
+    QVERIFY(firstActionRect.bottom() < grabber.viewport()->height());
 }
 
 QTEST_MAIN(NotepadqqTest)

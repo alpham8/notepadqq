@@ -65,7 +65,11 @@ void AsyncRequestTracker::rejectAll()
     QHash<unsigned int, PendingRequest> requests;
     requests.swap(m_pendingRequests);
 
-    for (PendingRequest& request : requests) {
+    // QHash iterates in an order that changes with every process (its hash seed is random); reject in sent order.
+    QList<unsigned int> ids = requests.keys();
+    std::sort(ids.begin(), ids.end());
+    for (const unsigned int id : ids) {
+        PendingRequest& request = requests[id];
         if (request.timer) {
             request.timer->stop();
             delete request.timer;

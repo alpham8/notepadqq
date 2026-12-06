@@ -51,7 +51,7 @@ public:
     /** Returns the number of requests that have not yet been settled. */
     qsizetype pendingCount() const;
 
-    /** Removes all pending entries before rejecting them with std::runtime_error. */
+    /** Removes all pending entries before rejecting them with std::runtime_error, in the order of their IDs. */
     void rejectAll();
 
 private:

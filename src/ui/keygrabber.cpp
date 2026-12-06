@@ -41,9 +41,10 @@ void KeyGrabber::checkForConflicts()
     m_testingForConflicts = true;
 
     // Find conflicts among shortcuts. We take a list of all shortcuts, sort them, then
-    // walk through them and compare them for equality.
+    // walk through them and compare them for equality. A stable sort keeps actions with the same
+    // shortcut in menu order, so the first conflict does not depend on the standard library.
     QList<NodeItem> allNodes = m_allActions;
-    std::sort(allNodes.begin(), allNodes.end(), [](const NodeItem& a, const NodeItem& b) {
+    std::stable_sort(allNodes.begin(), allNodes.end(), [](const NodeItem& a, const NodeItem& b) {
         return a.treeItem->text(1) < b.treeItem->text(1);
     });
 
