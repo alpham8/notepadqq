@@ -109,9 +109,7 @@ void SingleApplication::startServer()
     if (m_localServer == nullptr) {
         m_localServer = new QLocalServer(this);
         connect(m_localServer, &QLocalServer::newConnection, this, &SingleApplication::newConnection);
-        QString socketName = socketNameForUser();
-        m_localServer->removeServer(socketName);
-        m_localServer->listen(socketName);
+        LocalSocketHelpers::listenPrivately(m_localServer, socketNameForUser());
     }
 }
 
@@ -188,7 +186,7 @@ QString SingleApplication::socketNameForUser()
     socketName += QLatin1Char('-') + QString::number(::getuid(), 16);
 #endif
 
-    return socketName;
+    return LocalSocketHelpers::privateServerName(socketName);
 }
 
 bool SingleApplication::sendCommandLineArguments(QLocalSocket* socket)
