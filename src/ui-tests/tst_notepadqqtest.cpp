@@ -1,4 +1,6 @@
 #include "include/EditorNS/editor.h"
+#include "include/Search/advancedsearchdock.h"
+#include "include/Search/searchobjects.h"
 #include "include/docengine.h"
 #include "include/editoruicontroller.h"
 #include "include/mainwindow.h"
@@ -18,6 +20,8 @@
 
 #include <memory>
 
+#include <optional>
+
 class NotepadqqTest : public QObject {
     Q_OBJECT
 
@@ -35,6 +39,8 @@ private Q_SLOTS:
     void loadingFileShowsTextAndReplacesNewTab();
     void loadingFileInBackgroundShowsText();
     void reloadingFileKeepsCursor();
+    void openingSearchResultSelectsMatch();
+    void closingWindowWhileOpeningSearchResultIsSafe();
 
 private:
     QTemporaryDir m_settingsDirectory;
@@ -273,6 +279,97 @@ void NotepadqqTest::reloadingFileKeepsCursor()
     QCOMPARE(tabWidget->currentEditor(), editor);
     QTRY_COMPARE_WITH_TIMEOUT(editor->value(), QString("new first\nnew second\n"), 10000);
     QTRY_COMPARE_WITH_TIMEOUT(editor->cursorPosition(), qMakePair(1, 3), 10000);
+}
+
+// Reads the selected texts of an editor, waiting up to five seconds for the editor page to answer.
+static QStringList selectedTextsOf(EditorNS::Editor* editor)
+{
+    auto texts = std::make_shared<std::optional<QStringList>>();
+    editor->selectedTexts().then([texts](const QStringList& result) { *texts = result; });
+    QTest::qWaitFor([&texts] { return texts->has_value(); }, 5000);
+    return texts->value_or(QStringList());
+}
+
+// Opens a search result the way a click in the search dock does: through the dock's itemInteracted() signal.
+static bool openSearchResult(MainWindow* window, const DocResult& doc, const MatchResult* match)
+{
+    auto* dock = window->findChild<AdvancedSearchDock*>();
+    if (dock == nullptr)
+        return false;
+    emit dock->itemInteracted(doc, match, SearchUserInteraction::OpenDocument);
+    return true;
+}
+
+// Builds a search result for a match in a file: "gamma" in the second line of "alpha\nbeta gamma\n".
+static MatchResult gammaMatch()
+{
+    MatchResult match;
+    match.matchLineString = "beta gamma";
+    match.lineNumber = 2;
+    match.positionInFile = 11;
+    match.positionInLine = 5;
+    match.matchLength = 5;
+    return match;
+}
+
+// Ensures opening a search result in a file that is not open yet loads it and selects the match. The window now
+// waits for the file without a nested event loop, so the selection is made once loading has finished.
+void NotepadqqTest::openingSearchResultSelectsMatch()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QUrl url = writeTextFile(directory, "result.txt", "alpha\nbeta gamma\n");
+    QVERIFY(!url.isEmpty());
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    DocResult doc;
+    doc.docType = DocResult::TypeFile;
+    doc.fileName = url.toLocalFile();
+    const MatchResult match = gammaMatch();
+
+    QVERIFY(openSearchResult(window.get(), doc, &match));
+
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    QTRY_VERIFY_WITH_TIMEOUT(tabWidget->findOpenEditorByUrl(url) != -1, 10000);
+    EditorNS::Editor* editor = tabWidget->editor(tabWidget->findOpenEditorByUrl(url));
+    QTRY_COMPARE_WITH_TIMEOUT(selectedTextsOf(editor), QStringList({"gamma"}), 10000);
+}
+
+// Ensures closing the window while a search result's file is still loading is safe. Before the fix the window
+// waited for the file in a nested event loop and went on with its deleted members once the loop returned.
+void NotepadqqTest::closingWindowWhileOpeningSearchResultIsSafe()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QUrl url = writeTextFile(directory, "result.txt", "alpha\nbeta gamma\n");
+    QVERIFY(!url.isEmpty());
+
+    auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    const int tabsBefore = tabWidget->count();
+    DocResult doc;
+    doc.docType = DocResult::TypeFile;
+    doc.fileName = url.toLocalFile();
+    const MatchResult match = gammaMatch();
+
+    // Deletes the window the first time the event loop runs after the file got its tab, i.e. while it loads.
+    bool deleted = false;
+    const auto connection = connect(QAbstractEventDispatcher::instance(), &QAbstractEventDispatcher::awake, this, [&] {
+        if (deleted || tabWidget->count() <= tabsBefore)
+            return;
+        deleted = true;
+        window.reset();
+    });
+
+    QVERIFY(openSearchResult(window.get(), doc, &match));
+    QTRY_VERIFY_WITH_TIMEOUT(deleted, 10000);
+    disconnect(connection);
+
+    // Let everything that was still pending for the deleted window run.
+    QTest::qWait(500);
+    QVERIFY(!window);
 }
 
 QTEST_MAIN(NotepadqqTest)
