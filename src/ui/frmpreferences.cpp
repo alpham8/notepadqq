@@ -160,9 +160,9 @@ void frmPreferences::loadLanguages()
     auto& ls = m_settings.Languages;
     //"Default" language
     ui->cmbLanguages->addItem("Default", "default");
-    LanguageSettings lang = {
+    LanguageSettings defaultLang = {
         "default", ls.getTabSize("default"), ls.getIndentWithSpaces("default"), ls.getUseDefaultSettings("default")};
-    m_tempLangSettings.push_back(lang);
+    m_tempLangSettings.push_back(defaultLang);
 
     for (const auto& l : LanguageService::getInstance().languages()) {
         ui->cmbLanguages->addItem(l.name.isEmpty() ? "?" : l.name, l.id);
@@ -326,9 +326,9 @@ void frmPreferences::loadToolbar()
 
     auto actions = wnd->getActions();
 
-    auto* widgetItem = new QListWidgetItem("-- Separator --");
-    widgetItem->setData(Qt::UserRole, "Separator");
-    ui->listToolbarAll->addItem(widgetItem);
+    auto* separatorItem = new QListWidgetItem("-- Separator --");
+    separatorItem->setData(Qt::UserRole, "Separator");
+    ui->listToolbarAll->addItem(separatorItem);
 
     for (auto item : actions) {
         if (item->objectName().isEmpty() || !item->isVisible())

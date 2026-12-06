@@ -51,9 +51,9 @@ InstallExtension::InstallExtension(const QString& extensionFilename, QWidget* pa
         // Tell the user if this is an update
         QString alreadyInstalledPath = getAbsoluteExtensionFolder(Notepadqq::extensionsPath(), m_uniqueName);
         if (!alreadyInstalledPath.isNull()) {
-            QJsonObject manifest = Extension::getManifest(alreadyInstalledPath);
-            if (!manifest.isEmpty()) {
-                QString currentVersion = manifest.value("version").toString(tr("unknown version"));
+            QJsonObject installedManifest = Extension::getManifest(alreadyInstalledPath);
+            if (!installedManifest.isEmpty()) {
+                QString currentVersion = installedManifest.value("version").toString(tr("unknown version"));
                 ui->lblVersionAuthor->setText(
                     ui->lblVersionAuthor->text() + " " + tr("(current version is %1)").arg(currentVersion));
                 ui->btnInstall->setText(tr("Update"));

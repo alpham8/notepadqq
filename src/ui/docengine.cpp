@@ -354,10 +354,10 @@ QList<std::pair<Editor*, QtPromise::QPromise<Editor*>>> DocEngine::loadDocuments
 
                 resolve(editor);
             });
-        }).then([](Editor* editor) {
-            if (editor)
-                editor->isLoading = false;
-            return editor;
+        }).then([](Editor* loadedEditor) {
+            if (loadedEditor)
+                loadedEditor->isLoading = false;
+            return loadedEditor;
         });
 
         loadedEditors.append(std::make_pair(editor.data(), continuationP));

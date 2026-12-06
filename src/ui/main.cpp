@@ -114,8 +114,8 @@ int main(int argc, char* argv[])
         &SingleApplication::receivedArguments,
         &a,
         [=](const QString& workingDirectory, const QStringList& arguments) {
-            QSharedPointer<QCommandLineParser> parser = Notepadqq::getCommandLineArgumentsParser(arguments);
-            if (parser->isSet("new-window")) {
+            QSharedPointer<QCommandLineParser> receivedParser = Notepadqq::getCommandLineArgumentsParser(arguments);
+            if (receivedParser->isSet("new-window")) {
                 // Open a new window
                 MainWindow* win = new MainWindow(workingDirectory, arguments, nullptr);
                 win->show();
