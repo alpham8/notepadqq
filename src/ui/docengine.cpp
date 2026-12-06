@@ -115,7 +115,7 @@ int DocEngine::addNewDocument(QString name, bool setFocus, EditorTabWidget* tabW
 
 QString DocEngine::getNewDocumentName() const
 {
-    static int num = 1; // FIXME maybe find a smarter way
+    static int num = 1;
     return tr("new %1").arg(num++);
 }
 
@@ -917,7 +917,6 @@ QtPromise::QPromise<int> DocEngine::saveDocument(EditorTabWidget* tabWidget, int
         outFileName = editor->filePath();
 
     if (!outFileName.isLocalFile()) {
-        // FIXME ERROR
         QMessageBox msgBox;
         msgBox.setWindowTitle(QCoreApplication::applicationName());
         msgBox.setText(tr("Protocol not supported for file \"%1\".").arg(outFileName.toDisplayString()));

@@ -86,7 +86,5 @@ NQQ_DEFINE_EXTENSION_METHOD(NotepadqqStub, windows, )
 
     return StubReturnValue(jsonWindows);
 }
-
-// TODO Implement messagebox
 } // namespace Stubs
 } // namespace Extensions

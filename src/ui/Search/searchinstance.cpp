@@ -333,8 +333,6 @@ void SearchInstance::showFullLines(bool showFullLines)
         const MatchResult& res = *item.second;
         treeItem->setText(0, getFormattedResultText(res, showFullLines));
     }
-    // TODO: This doesn't actually resize the widget view area.
-    // m_treeWidget->resizeColumnToContents(0);
 }
 
 void SearchInstance::expandAllResults()

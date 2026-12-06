@@ -53,16 +53,6 @@ Extension::Extension(QString path, QString serverSocketPath)
         failedToLoadExtension(path, tr("unable to read nqq-manifest.json"));
         return;
     }
-
-    // FIXME Load editor parts
-    /*QFile fUi(path + "/ui.js");
-    if (fUi.open(QFile::ReadOnly | QFile::Text)) {
-
-
-    } else {
-        failedToLoadExtension(path, "ui.js missing");
-        return;
-    }*/
 }
 
 QJsonObject Extension::getManifest(const QString& extensionPath)

@@ -35,7 +35,7 @@ QtPromise::QPromise<PForResult::Enum> pFor(qsizetype start,
             const auto _break = QtPromise::QPromise<PForResult::Enum>::resolve(PForResult::Break);
             const auto _continue = QtPromise::QPromise<PForResult::Enum>::resolve(PForResult::Continue);
             if (result == PForResult::Break) {
-                return _break; // TODO It is inefficient to transfer the "Break" message all to the end of the loop
+                return _break;
             } else {
                 return iteration(i, _break, _continue);
             }

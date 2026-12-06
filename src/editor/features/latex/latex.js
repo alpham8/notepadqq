@@ -9,7 +9,7 @@ define([], function () {
             script.type = "text/x-mathjax-config";
     
             var config = {
-                jax: ["input/TeX", "output/CommonHTML"], // TODO: Use HTML-CSS when on WebEngine
+                jax: ["input/TeX", "output/CommonHTML"],
                 extensions: ["tex2jax.js"],
                 tex2jax: {
                     //inlineMath: [ ['$','$'], ["\\(","\\)"] ],
