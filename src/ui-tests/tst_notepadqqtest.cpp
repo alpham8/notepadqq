@@ -25,6 +25,7 @@
 #include <QApplication>
 #include <QBuffer>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
 #include <QDockWidget>
@@ -47,6 +48,7 @@
 #include <QTextCodec>
 #include <QTimer>
 #include <QToolButton>
+#include <QTreeWidget>
 #include <QUrl>
 #include <QWebEnginePage>
 #include <QWebEngineView>
@@ -73,6 +75,8 @@ public:
 private Q_SLOTS:
     void initTestCase();
     void cleanupTestCase();
+    void init();
+    void cleanup();
     void editorPathIsHtml();
     void acceptedCloseDisconnectsEditorUiController();
     void acceptedCloseKeepsTabWidgetDestroyedObservers();
@@ -132,9 +136,20 @@ private Q_SLOTS:
     void searchingOpenDocumentsRunsWithoutNestedEventLoop();
     void selectAllInSearchDialogRunsWithoutNestedEventLoop();
     void extensionRepliesKeepRequestOrder();
+    void replacingInOpenDocumentsReplacesMatches();
 
 private:
+    /**
+     * Cancels message boxes that stayed open longer than any test needs to answer them, and remembers them.
+     * Notepadqq opens some boxes from asynchronous continuations; unanswered, their event loop would block the test.
+     */
+    void cancelUnansweredDialogs();
+
     QTemporaryDir m_settingsDirectory;
+    /** Checks for unanswered message boxes while a test function runs. */
+    QTimer m_dialogWatch;
+    /** Title and text of the message boxes cancelled during the current test function. */
+    QStringList m_unansweredDialogs;
 };
 
 NotepadqqTest::NotepadqqTest() {}
@@ -146,6 +161,46 @@ void NotepadqqTest::initTestCase()
     QCoreApplication::setApplicationName("Notepadqq-tests");
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDirectory.path());
+    connect(&m_dialogWatch, &QTimer::timeout, this, [this] { cancelUnansweredDialogs(); });
+}
+
+// How long a message box may stay open before it counts as unanswered; tests that answer one do so within
+// milliseconds.
+constexpr qint64 kUnansweredDialogMs = 5000;
+
+void NotepadqqTest::init()
+{
+    m_unansweredDialogs.clear();
+    m_dialogWatch.start(500);
+}
+
+void NotepadqqTest::cleanup()
+{
+    m_dialogWatch.stop();
+    if (!m_unansweredDialogs.isEmpty())
+        QFAIL(qPrintable("Unanswered message boxes: " + m_unansweredDialogs.join(" | ")));
+}
+
+void NotepadqqTest::cancelUnansweredDialogs()
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (QWidget* widget : QApplication::topLevelWidgets()) {
+        auto* box = qobject_cast<QMessageBox*>(widget);
+        if (box == nullptr || !box->isVisible())
+            continue;
+
+        const QVariant seenAt = box->property("nqqTestSeenAt");
+        if (!seenAt.isValid()) {
+            box->setProperty("nqqTestSeenAt", now);
+        } else if (now - seenAt.toLongLong() >= 2 * kUnansweredDialogMs) {
+            // Escape did not close it: the box has no button for cancelling.
+            box->reject();
+        } else if (now - seenAt.toLongLong() >= kUnansweredDialogMs && !box->property("nqqTestCancelled").isValid()) {
+            m_unansweredDialogs.append(box->windowTitle() + ": " + box->text());
+            box->setProperty("nqqTestCancelled", true);
+            QTest::keyClick(box, Qt::Key_Escape);
+        }
+    }
 }
 
 void NotepadqqTest::cleanupTestCase()
@@ -1944,6 +1999,66 @@ void NotepadqqTest::extensionRepliesKeepRequestOrder()
     const QJsonObject flagReply = QJsonDocument::fromJson(lines[2].toUtf8()).object();
     QCOMPARE(flagReply.value("err").toInt(), 0);
     QCOMPARE(flagReply.value("result").toBool(true), false);
+}
+
+// Finds a tool button of the search dock by its text; nullptr if the dock has none.
+static QToolButton* searchDockButton(QDockWidget* dockWidget, const QString& text)
+{
+    for (QToolButton* button : dockWidget->findChildren<QToolButton*>()) {
+        if (button->text() == text)
+            return button;
+    }
+    return nullptr;
+}
+
+// Ensures "Replace Selected" in the search dock replaces the matches in an open document. The dock replaces once the
+// editor page has handed over the text, instead of reading it with a blocking call.
+void NotepadqqTest::replacingInOpenDocumentsReplacesMatches()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(settled(editor->setValue("needle one\nneedle two\n")));
+
+    auto* dock = window->findChild<AdvancedSearchDock*>();
+    QVERIFY(dock != nullptr);
+    QDockWidget* dockWidget = dock->getDockWidget();
+    SearchConfig config;
+    config.searchString = "needle";
+    config.searchScope = SearchConfig::ScopeCurrentDocument;
+    config.targetWindow = window.get();
+    dock->startSearch(config);
+
+    // The dock shows the result tree of the new search; it is filled once the editor page has answered.
+    QTRY_VERIFY_WITH_TIMEOUT(qobject_cast<QTreeWidget*>(dockWidget->widget()) != nullptr &&
+                                 qobject_cast<QTreeWidget*>(dockWidget->widget())->topLevelItemCount() > 0,
+        kEditorPageTimeoutMs);
+
+    QToolButton* replaceOptions = searchDockButton(dockWidget, "Replace Options");
+    QVERIFY(replaceOptions != nullptr);
+    replaceOptions->setChecked(true);
+    QComboBox* replaceText = findReplaceTextField(dockWidget);
+    QVERIFY(replaceText != nullptr);
+    replaceText->setCurrentText("pin");
+    QToolButton* replaceSelected = searchDockButton(dockWidget, "Replace Selected");
+    QVERIFY(replaceSelected != nullptr);
+
+    // Every message box is accepted and recorded: the confirmation is expected, and a warning about documents that
+    // were not modified makes the test fail instead of blocking it.
+    QStringList boxTitles;
+    QTimer acceptBoxes;
+    connect(&acceptBoxes, &QTimer::timeout, this, [&boxTitles] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            boxTitles.append(box->windowTitle());
+            box->button(QMessageBox::Ok)->click();
+        }
+    });
+    acceptBoxes.start(10);
+    replaceSelected->click();
+
+    QTRY_COMPARE_WITH_TIMEOUT(valueOf(editor), QString("pin one\npin two\n"), kEditorPageTimeoutMs);
+    acceptBoxes.stop();
+    QCOMPARE(boxTitles, QStringList({"Confirm Replacement"}));
 }
 
 QTEST_MAIN(NotepadqqTest)

@@ -641,7 +641,10 @@ void AdvancedSearchDock::startReplace()
                         FileReplacer::replaceAll(res, content, replaceText);
                         editor->setValue(content);
                     })
-                    .fail([res, unansweredDocuments]() { unansweredDocuments->append(res.fileName); }));
+                    .fail([editor, res, unansweredDocuments]() {
+                        if (editor)
+                            unansweredDocuments->append(res.fileName);
+                    }));
         }
 
         QtPromise::all(replacements).then([changedDocuments, unansweredDocuments]() {
