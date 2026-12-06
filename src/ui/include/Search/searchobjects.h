@@ -59,10 +59,10 @@ struct MatchResult {
     QString getPostMatchString(bool fullText = false) const;
 
     QString matchLineString;            // The full text line where the match occurred
-    int lineNumber;                     // The line number, starting at 1
-    int positionInFile;                 // The match's offset from the beginning of the file
-    int positionInLine;                 // The match's offset from the beginning of the line
-    int matchLength;                    // The match's length
+    int lineNumber = 0;                 // The line number, starting at 1
+    int positionInFile = 0;             // The match's offset from the beginning of the file
+    int positionInLine = 0;             // The match's offset from the beginning of the line
+    int matchLength = 0;                // The match's length
     QRegularExpressionMatch regexMatch; // Only valid if this MatchResult was created by a regex search
 
 private:

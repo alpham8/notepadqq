@@ -67,11 +67,15 @@ private:
      */
     static int s_lastSelectedTab;
 
+    /**
+     * Indentation settings of one language while the dialog is open; written back on "OK". The defaults match
+     * NqqSettings' defaults for languages.
+     */
     struct LanguageSettings {
         QString langId;
-        int tabSize;
-        bool indentWithSpaces;
-        bool useDefaultSettings;
+        int tabSize = 4;
+        bool indentWithSpaces = false;
+        bool useDefaultSettings = true;
     };
     QList<LanguageSettings> m_tempLangSettings;
 
