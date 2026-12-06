@@ -30,7 +30,8 @@
       "displayName": "CI Debug",
       "inherits": "base",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug"
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_FLAGS": "-D_GLIBCXX_ASSERTIONS"
       }
     },
     {
@@ -46,7 +47,7 @@
       "displayName": "AddressSanitizer",
       "inherits": "base",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "NQQ_ENABLE_ASAN": "ON"
       }
     },
@@ -55,7 +56,7 @@
       "displayName": "UndefinedBehaviorSanitizer",
       "inherits": "base",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "NQQ_ENABLE_UBSAN": "ON"
       }
     },
