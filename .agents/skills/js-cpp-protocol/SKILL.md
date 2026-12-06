@@ -178,10 +178,10 @@ Multiple handlers can be registered for the same message. They are called in reg
 ## Async Flow in Detail
 
 1. **C++ generates a unique ID** (`messageIdentifier` counter, `editor.cpp:387`).
-2. **C++ creates a promise** and stores an `AsyncReply{id, message, value, callback}` in the `asyncReplies` list (`editor.cpp:407-412`).
+2. **C++ creates a promise** and registers it with the editor's `AsyncRequestTracker`, which rejects it if no reply arrives in time.
 3. **C++ sends** `[ASYNC_REQUEST]C_FUN_GET_CURSOR[ID=42]` via `messageReceivedByJs` signal (`editor.cpp:414-418`).
 4. **JS receives** in `UiDriver.messageReceived()` (`UiDriver.js:52-75`), parses the real message and ID via regex `/^\[ASYNC_REQUEST\](.*)\[ID=(\d+)\]$/`, dispatches to handler(s), then **sends back** `[ASYNC_REPLY]C_FUN_GET_CURSOR[ID=42]` with the return value.
-5. **C++ receives** in `Editor::on_proxyMessageReceived()` (`editor.cpp:148-176`), parses the ID via regex `\\[ID=(\\d+)\\]$`, looks up the matching `AsyncReply`, resolves the promise and/or calls the callback, then emits `asyncReplyReceived`.
+5. **C++ receives** in `Editor::on_proxyMessageReceived()` (`editor.cpp:148-176`), parses the ID via regex `\\[ID=(\\d+)\\]$`, resolves the matching promise in the tracker, then emits `asyncReplyReceived`.
 
 ## C++ API for Sending Messages
 
@@ -189,20 +189,19 @@ Multiple handlers can be registered for the same message. They are called in reg
 // Legacy synchronous (deprecated — blocks event loop)
 void sendMessage(const QString msg, const QVariant data);
 
-// Modern async with QtPromise (preferred)
+// Async with QtPromise; the only way to get a reply
 QtPromise::QPromise<QVariant> asyncSendMessageWithResultP(const QString msg, const QVariant data);
-
-// Legacy future-based (deprecated — spins event loop in while())
-std::shared_future<QVariant> asyncSendMessageWithResult(
-    const QString msg, const QVariant data,
-    std::function<void(QVariant)> callback = nullptr);
 ```
+
+There is no blocking variant. Do not wait for a reply with `QPromise::wait()` either: it runs a nested event loop in
+which tabs, windows and the editor itself can be deleted. Continue in `.then()` and guard every object the continuation
+uses with a `QPointer`.
 
 ## Adding a New Message
 
 1. **Choose the prefix**: `C_CMD_*` if no return value, `C_FUN_*` if a return value is needed, `J_EVT_*` for JS-initiated notifications.
 2. **JS side**: Register a handler via `UiDriver.registerEventHandler("C_CMD_YOUR_MSG", handler)` in both `app.js` and `app_monaco.js`.
-3. **C++ side**: Call `asyncSendMessageWithResultP("C_FUN_YOUR_MSG", data)` (or the legacy API) from `editor.cpp` or a higher-level wrapper method in `editor.h`.
+3. **C++ side**: Call `asyncSendMessageWithResultP("C_FUN_YOUR_MSG", data)` from `editor.cpp` or a higher-level wrapper method in `editor.h`.
 4. **Handle the reply**: If async, `.then()` on the returned promise or connect to `asyncReplyReceived` signal.
 5. **JS→C++ events**: Just call `UiDriver.sendMessage("J_EVT_YOUR_MSG", data)` from JS and handle the parsed message in `Editor::on_proxyMessageReceived()`.
 

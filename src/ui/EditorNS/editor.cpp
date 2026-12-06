@@ -193,18 +193,6 @@ QtPromise::QPromise<bool> Editor::isCleanP()
     return asyncSendMessageWithResultP("C_FUN_IS_CLEAN", QVariant(0)).then([](QVariant v) { return v.toBool(); });
 }
 
-bool Editor::isClean()
-{
-    QVariant data(0); // avoid crash on Mac OS X, see issue #702
-    try {
-        return asyncSendMessageWithResult("C_FUN_IS_CLEAN", data).get().toBool();
-    } catch (const std::runtime_error& error) {
-        // A not-yet-ready or failed editor must be retained rather than treated as safely discardable.
-        qWarning() << "Unable to determine whether the editor is clean:" << error.what();
-        return false;
-    }
-}
-
 QtPromise::QPromise<void> Editor::markClean()
 {
     return asyncSendMessageWithResultP("C_CMD_MARK_CLEAN").then([]() {});
@@ -280,15 +268,6 @@ QtPromise::QPromise<void> Editor::setIndentationMode(const bool useTabs, const i
         .then([]() {});
 }
 
-IndentationMode Editor::indentationMode()
-{
-    QVariantMap indent = asyncSendMessageWithResult("C_FUN_GET_INDENTATION_MODE").get().toMap();
-    IndentationMode out;
-    out.useTabs = indent.value("useTabs", true).toBool();
-    out.size = indent.value("size", 4).toInt();
-    return out;
-}
-
 QtPromise::QPromise<IndentationMode> Editor::indentationModeP()
 {
     return asyncSendMessageWithResultP("C_FUN_GET_INDENTATION_MODE").then([](QVariant result) {
@@ -338,9 +317,6 @@ QtPromise::QPromise<QString> Editor::valueP()
     return asyncSendMessageWithResultP("C_FUN_GET_VALUE").then([](QVariant v) { return v.toString(); });
 }
 
-QString Editor::value()
-{ return asyncSendMessageWithResult("C_FUN_GET_VALUE").get().toString(); }
-
 bool Editor::fileOnDiskChanged() const
 { return m_fileOnDiskChanged; }
 
@@ -387,34 +363,6 @@ QtPromise::QPromise<QVariant> Editor::asyncSendMessageWithResultP(const QString 
 
 QtPromise::QPromise<QVariant> Editor::asyncSendMessageWithResultP(const QString msg)
 { return this->asyncSendMessageWithResultP(msg, 0); }
-
-std::shared_future<QVariant> Editor::asyncSendMessageWithResult(
-    const QString msg, const QVariant data, std::function<void(QVariant)> callback)
-{
-    unsigned int currentMsgIdentifier = ++messageIdentifier;
-    QString message_id = "[ASYNC_REQUEST]" + msg + "[ID=" + QString::number(currentMsgIdentifier) + "]";
-    EmitAsyncRequest emitRequest = [this, message_id, data] {
-        emit m_jsToCppProxy->messageReceivedByJs(message_id, data);
-    };
-    DeferAsyncRequest deferRequest = [this](EmitAsyncRequest request) {
-        return QObject::connect(this, &Editor::editorReady, this, [this, request = std::move(request)]() mutable {
-            m_loaded = true;
-            request();
-        });
-    };
-
-    return trackLegacyAndWait(*m_asyncRequestTracker,
-        currentMsgIdentifier,
-        msg,
-        std::move(callback),
-        m_loaded,
-        std::move(emitRequest),
-        std::move(deferRequest));
-}
-
-std::shared_future<QVariant> Editor::asyncSendMessageWithResult(
-    const QString msg, std::function<void(QVariant)> callback)
-{ return this->asyncSendMessageWithResult(msg, 0, callback); }
 
 void Editor::setZoomFactor(const qreal& factor)
 {
@@ -491,12 +439,6 @@ QtPromise::QPromise<QPair<int, int>> Editor::cursorPositionP()
 void Editor::requestDocumentInfo()
 { asyncSendMessageWithResultP("C_CMD_GET_DOCUMENT_INFO"); }
 
-QPair<int, int> Editor::cursorPosition()
-{
-    QList<QVariant> cursor = asyncSendMessageWithResult("C_FUN_GET_CURSOR").get().toList();
-    return {cursor[0].toInt(), cursor[1].toInt()};
-}
-
 void Editor::setCursorPosition(const int line, const int column)
 { asyncSendMessageWithResultP("C_CMD_SET_CURSOR", QList<QVariant>{line, column}); }
 
@@ -510,12 +452,6 @@ void Editor::setSelection(int fromLine, int fromCol, int toLine, int toCol)
 {
     QVariantList arg{fromLine, fromCol, toLine, toCol};
     asyncSendMessageWithResultP("C_CMD_SET_SELECTION", QVariant(arg));
-}
-
-QPair<int, int> Editor::scrollPosition()
-{
-    QVariantList scroll = asyncSendMessageWithResult("C_FUN_GET_SCROLL_POS").get().toList();
-    return {scroll[0].toInt(), scroll[1].toInt()};
 }
 
 QtPromise::QPromise<QPair<int, int>> Editor::scrollPositionP()
@@ -633,28 +569,6 @@ QtPromise::QPromise<QList<Selection>> Editor::selectionsP()
         }
         return out;
     });
-}
-
-QList<Selection> Editor::selections()
-{
-    QList<Selection> out;
-
-    QList<QVariant> sels = asyncSendMessageWithResult("C_FUN_GET_SELECTIONS").get().toList();
-    for (int i = 0; i < sels.length(); i++) {
-        QVariantMap selMap = sels[i].toMap();
-        QVariantMap from = selMap.value("anchor").toMap();
-        QVariantMap to = selMap.value("head").toMap();
-
-        Selection sel;
-        sel.from.line = from.value("line").toInt();
-        sel.from.column = from.value("ch").toInt();
-        sel.to.line = to.value("line").toInt();
-        sel.to.column = to.value("ch").toInt();
-
-        out.append(sel);
-    }
-
-    return out;
 }
 
 QtPromise::QPromise<QStringList> Editor::selectedTexts()

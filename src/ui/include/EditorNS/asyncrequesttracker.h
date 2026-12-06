@@ -8,9 +8,6 @@
 #include <QtPromise>
 
 #include <chrono>
-#include <functional>
-#include <future>
-#include <memory>
 #include <stdexcept>
 
 #include <optional>
@@ -39,12 +36,6 @@ public:
         QtPromise::QPromiseResolve<QVariant> resolve,
         QtPromise::QPromiseReject<QVariant> reject);
 
-    /** Registers a legacy future request; its callback is retained only for successful replies. */
-    void trackLegacy(unsigned int id,
-        QString message,
-        std::shared_ptr<std::promise<QVariant>> promise,
-        std::function<void(QVariant)> callback);
-
     /** Settles and removes a matching request, returning false for unknown or late reply IDs. */
     bool resolve(unsigned int id, const QVariant& data);
 
@@ -62,12 +53,10 @@ private:
         QString message;
         std::optional<QtPromise::QPromiseResolve<QVariant>> resolve;
         std::optional<QtPromise::QPromiseReject<QVariant>> reject;
-        std::shared_ptr<std::promise<QVariant>> legacyPromise;
-        std::function<void(QVariant)> callback;
         QTimer* timer = nullptr;
     };
 
-    /** Removes and rejects one request after its timer expires; legacy callbacks are not invoked. */
+    /** Removes and rejects one request after its timer expires. */
     void reject(unsigned int id);
 
     /** Removes a request and destroys its timer before user completion code runs. */

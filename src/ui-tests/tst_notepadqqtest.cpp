@@ -176,7 +176,7 @@ template <typename T> static std::optional<T> answerOf(QtPromise::QPromise<T> qu
     return *result;
 }
 
-// Reads the editor's text without the blocking value(), which gives up after ten seconds.
+// Reads the editor's text through the promise API, waiting as long as a slow editor page needs.
 static QString valueOf(EditorNS::Editor* editor)
 { return answerOf(editor->valueP()).value_or(QString()); }
 
@@ -591,7 +591,7 @@ void NotepadqqTest::savingDocumentRunsWithoutNestedEventLoop()
 }
 
 // Ensures closing a tab while its document is being saved neither crashes nor hangs. Before the fix saving read the
-// text with the blocking value(), whose nested event loop let the tab close in the middle of writing it.
+// text with a blocking call, whose nested event loop let the tab close in the middle of writing it.
 void NotepadqqTest::closingTabWhileSavingIsSafe()
 {
     QTemporaryDir directory;

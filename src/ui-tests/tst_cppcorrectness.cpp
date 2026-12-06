@@ -27,7 +27,6 @@
 #include <QtTest>
 
 #include <chrono>
-#include <future>
 #include <memory>
 #include <stdexcept>
 #include <type_traits>
@@ -79,18 +78,6 @@ public:
     {
         return EditorNS::Editor::registerPromiseAndSend(
             tracker, id, message, ready, std::move(emitRequest), std::move(deferRequest));
-    }
-
-    // Uses the complete registration/defer/wait seam shared with Editor's legacy future overload.
-    static std::shared_future<QVariant> sendLegacy(EditorNS::AsyncRequestTracker& tracker,
-        unsigned int id,
-        const QString& message,
-        bool ready,
-        std::function<void()> emitRequest,
-        std::function<QMetaObject::Connection(std::function<void()>)> deferRequest)
-    {
-        return EditorNS::Editor::trackLegacyAndWait(
-            tracker, id, message, nullptr, ready, std::move(emitRequest), std::move(deferRequest));
     }
 
     // Routes a synthetic wire reply through the same parser and tracker resolution helper as Editor.
@@ -200,13 +187,10 @@ private Q_SLOTS:
     void asyncRequestTrackerResolvesMatchingReplyOnce();
     void asyncRequestTrackerRejectsMissingReplyAfterTimeout();
     void asyncRequestTrackerRejectsPendingPromisesOnDestruction();
-    void asyncRequestTrackerSetsLegacyExceptionOnTimeout();
-    void asyncRequestTrackerCallsLegacyCallbackOnlyOnSuccess();
     void editorRegistersAsyncRequestBeforeEmission();
     void editorSyntheticReplyClearsRegisteredRequest();
     void editorTrackerDestructionLeavesNoLiveTimeoutTimers();
     void editorDoesNotEmitTimedOutPromiseWhenReadyLate();
-    void editorLegacyWaitExitsOnTimeoutBeforeReady();
     void editorQueuesOneWayMessagesUntilReadyTransitionCompletes();
     void deferredCallbackIsDiscardedWhenContextIsDestroyed();
     void cancellationRequestsInterruptionAndStopsFilesystemSearch();
@@ -407,35 +391,6 @@ void CppCorrectnessTest::editorDoesNotEmitTimedOutPromiseWhenReadyLate()
     QVERIFY(!emitted);
 }
 
-// Guards the legacy compatibility wait when the editor never becomes ready.
-void CppCorrectnessTest::editorLegacyWaitExitsOnTimeoutBeforeReady()
-{
-    EditorNS::AsyncRequestTracker tracker(this, 20ms);
-    EditorReadyEmitter readyEmitter;
-    bool emitted = false;
-    QTimer::singleShot(200, &readyEmitter, &EditorReadyEmitter::becomeReady);
-    QElapsedTimer elapsed;
-    elapsed.start();
-
-    auto future = EditorCorrectnessAccess::sendLegacy(
-        tracker,
-        27,
-        QStringLiteral("C_FUN_LATE_LEGACY"),
-        false,
-        [&] { emitted = true; },
-        [&](std::function<void()> request) {
-            return connect(&readyEmitter, &EditorReadyEmitter::ready, this, std::move(request));
-        });
-
-    QVERIFY(elapsed.elapsed() < 150);
-    QCOMPARE(tracker.pendingCount(), 0);
-    QVERIFY(future.wait_for(0ms) == std::future_status::ready);
-    QVERIFY_THROWS_EXCEPTION(std::runtime_error, future.get());
-    readyEmitter.becomeReady();
-    QCoreApplication::processEvents();
-    QVERIFY(!emitted);
-}
-
 // Guards legacy one-way commands against blocking on WebEngine startup while retaining their payload.
 void CppCorrectnessTest::editorQueuesOneWayMessagesUntilReadyTransitionCompletes()
 {
@@ -514,45 +469,6 @@ void CppCorrectnessTest::asyncRequestTrackerRejectsPendingPromisesOnDestruction(
     QCOMPARE(tracker->pendingCount(), 1);
     delete tracker;
     QTRY_VERIFY_WITH_TIMEOUT(rejected, 250);
-}
-
-// Guards timeout propagation through the compatibility std::future API.
-void CppCorrectnessTest::asyncRequestTrackerSetsLegacyExceptionOnTimeout()
-{
-    EditorNS::AsyncRequestTracker tracker(this, 20ms);
-    auto result = std::make_shared<std::promise<QVariant>>();
-    auto future = result->get_future();
-
-    tracker.trackLegacy(20, QStringLiteral("C_FUN_LEGACY_TIMEOUT"), result, nullptr);
-
-    QTRY_COMPARE_WITH_TIMEOUT(tracker.pendingCount(), 0, 250);
-    QVERIFY(future.wait_for(0ms) == std::future_status::ready);
-    QVERIFY_THROWS_EXCEPTION(std::runtime_error, future.get());
-}
-
-// Guards the legacy callback against timeout invocation while preserving successful delivery.
-void CppCorrectnessTest::asyncRequestTrackerCallsLegacyCallbackOnlyOnSuccess()
-{
-    EditorNS::AsyncRequestTracker tracker(this, 20ms);
-    int callbackCount = 0;
-    QVariant callbackValue;
-
-    auto timedOutResult = std::make_shared<std::promise<QVariant>>();
-    tracker.trackLegacy(
-        21, QStringLiteral("C_FUN_CALLBACK_TIMEOUT"), timedOutResult, [&](const QVariant&) { ++callbackCount; });
-    QTRY_COMPARE_WITH_TIMEOUT(tracker.pendingCount(), 0, 250);
-    QCOMPARE(callbackCount, 0);
-
-    auto successfulResult = std::make_shared<std::promise<QVariant>>();
-    tracker.trackLegacy(22, QStringLiteral("C_FUN_CALLBACK_SUCCESS"), successfulResult, [&](const QVariant& value) {
-        ++callbackCount;
-        callbackValue = value;
-    });
-    QVERIFY(tracker.resolve(22, 42));
-
-    QTRY_COMPARE(callbackCount, 1);
-    QCOMPARE(callbackValue, QVariant(42));
-    QCOMPARE(tracker.pendingCount(), 0);
 }
 
 void CppCorrectnessTest::cancellationRequestsInterruptionAndStopsFilesystemSearch()
