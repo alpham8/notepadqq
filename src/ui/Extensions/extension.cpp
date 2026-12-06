@@ -37,7 +37,6 @@ Extension::Extension(QString path, QString serverSocketPath)
             process->setWorkingDirectory(path);
 
             QStringList args;
-            args << "--harmony-proxies";
             args << main;
             args << serverSocketPath;
             args << m_extensionId;
@@ -45,6 +44,7 @@ Extension::Extension(QString path, QString serverSocketPath)
             QString runtimePath = Notepadqq::nodejsPath();
 
             connect(process, &QProcess::errorOccurred, this, &Extension::on_processError);
+            connect(process, &QProcess::finished, this, &Extension::on_processFinished);
 
             process->start(runtimePath, args);
         }
@@ -84,6 +84,13 @@ void Extension::on_processError(QProcess::ProcessError error)
     } else if (error == QProcess::Crashed) {
         qWarning() << QString("%1 crashed.").arg(m_name).toStdWString().c_str();
     }
+}
+
+void Extension::on_processFinished(int exitCode, QProcess::ExitStatus exitStatus)
+{
+    // A crash is reported by on_processError() already.
+    if (exitStatus == QProcess::NormalExit)
+        failedToLoadExtension(m_name, tr("the runtime exited with code %1").arg(exitCode));
 }
 
 void Extension::failedToLoadExtension(QString path, QString reason)
