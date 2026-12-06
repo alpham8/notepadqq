@@ -192,9 +192,18 @@ public:
      *                    file name of the document.
      * @param copy If true, do not change the file name of the document to the
      *             new path. Just save a copy.
-     * @return A MainWindow::saveFileResult.
+     * @return Settles with a saveFileResult once the file is written or the user gave up; never rejected. The text
+     *         is taken from the editor page first, without waiting, so this settles a little later.
      */
-    int saveDocument(EditorTabWidget* tabWidget, int tab, QUrl outFileName = QUrl(), bool copy = false);
+    QtPromise::QPromise<int> saveDocument(
+        EditorTabWidget* tabWidget, int tab, QUrl outFileName = QUrl(), bool copy = false);
+
+    /**
+     * @brief Takes the text of an editor as it is written to disk: with the document's line endings, codec and BOM.
+     * @param editor Editor whose page is asked for the text.
+     * @return Settles with the content; rejected if the page does not answer in time or the editor is destroyed.
+     */
+    static QtPromise::QPromise<DecodedText> contentOf(Editor* editor);
 
     void closeDocument(EditorTabWidget* tabWidget, int tab);
 
@@ -205,20 +214,17 @@ public:
     bool isMonitored(Editor* editor);
 
     int addNewDocument(QString name, bool setFocus, EditorTabWidget* tabWidget);
-    void reinterpretEncoding(Editor* editor, QTextCodec* codec, bool bom);
+    /**
+     * @brief Decodes the document again with another codec, as if it had been read with that codec.
+     * @param editor Editor of the document; may be closed before the editor page answers.
+     * @param codec Codec to interpret the document with from now on.
+     * @param bom Whether the document has a byte order mark.
+     * @return Settles once the text has been converted, or nothing happened because the editor was closed.
+     */
+    QtPromise::QPromise<void> reinterpretEncoding(Editor* editor, QTextCodec* codec, bool bom);
     static DocEngine::DecodedText readToString(QFile* file);
     static DocEngine::DecodedText readToString(QFile* file, QTextCodec* codec, bool bom);
     static bool writeFromString(QIODevice* io, const DecodedText& write);
-
-    /**
-     * @brief Write the provided Editor content to the specified IO device, using
-     *        the encoding and the BOM settings specified in the Editor.
-     * @param io
-     * @param editor
-     * @return true if successful, false otherwise
-     */
-    bool write(QIODevice* io, Editor* editor);
-    bool write(QUrl outFileName, Editor* editor);
 
     /**
      * @brief Writes text that was taken from an editor beforehand, so that the editor page need not be asked
@@ -348,10 +354,26 @@ private:
      * @brief Attempts to save the contents of editor to outFileName using a graphical sudo program.
      * @param sudoProgram Name of the sudo tool to use. Only 'kdesu', 'gksu' and 'pkexec' supported.
      * @param outFileName Target location of file
-     * @param editor Editor to be saved
+     * @param content Text to save, from contentOf().
      * @return True if successful.
      */
-    bool trySudoSave(QString sudoProgram, QUrl outFileName, Editor* editor);
+    bool trySudoSave(QString sudoProgram, QUrl outFileName, const DecodedText& content);
+
+    /** A save whose text has arrived from the editor page and is about to be written. */
+    struct PendingSave {
+        QPointer<EditorTabWidget> tabWidget; ///< Tab widget of the document; may be closed meanwhile.
+        QPointer<Editor> editor;             ///< Editor of the document; may be closed meanwhile.
+        QUrl outFileName;                    ///< Local file to write.
+        bool copy = false;                   ///< Whether only a copy is saved; see saveDocument().
+        DecodedText content;                 ///< Text to write.
+    };
+
+    /**
+     * @brief Writes a document whose text has arrived, asking the user what to do if writing fails.
+     * @param save The document and its text.
+     * @return A saveFileResult.
+     */
+    int writeSavedDocument(const PendingSave& save);
 
 signals:
     /**

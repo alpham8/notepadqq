@@ -543,8 +543,11 @@ void EditorUiController::convertCurrentEditorEncoding(QTextCodec* codec, bool bo
 
 void EditorUiController::reinterpretCurrentEditorEncoding(QTextCodec* codec, bool bom)
 {
-    m_docEngine.reinterpretEncoding(currentEditor(), codec, bom);
-    refreshCurrentEditor(currentEditor());
+    QPointer<EditorUiController> self = this;
+    m_docEngine.reinterpretEncoding(currentEditor(), codec, bom).then([self]() {
+        if (self)
+            self->refreshCurrentEditor(self->currentEditor());
+    });
 }
 
 void EditorUiController::chooseEncodingForConversion()

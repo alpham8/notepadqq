@@ -3,10 +3,14 @@
 
 #include <QList>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 #include <QUrl>
 #include <QtPromise>
+
+#include <functional>
+#include <memory>
 
 class DocEngine;
 class EditorTabWidget;
@@ -61,17 +65,29 @@ public:
      */
     QtPromise::QPromise<bool> prepareToClose();
 
-    /// Closes one tab using the requested removal and prompting policy.
-    int closeTab(EditorTabWidget* tabWidget, int tab, bool remove, bool force);
+    /**
+     * @brief Closes one tab using the requested removal and prompting policy.
+     * @param remove Whether to remove the tab; false only asks about and saves unsaved changes.
+     * @param force Whether to close without asking about unsaved changes.
+     * @return Settles with a MainWindow::tabCloseResult once the tab is closed or the user cancelled; never
+     *         rejected. The editor page is asked whether the document has unsaved changes, so this settles later.
+     */
+    QtPromise::QPromise<int> closeTab(EditorTabWidget* tabWidget, int tab, bool remove, bool force);
 
-    /// Closes one tab, prompting for unsaved changes when needed.
-    int closeTab(EditorTabWidget* tabWidget, int tab);
+    /// Closes one tab, prompting for unsaved changes when needed; see the other overload.
+    QtPromise::QPromise<int> closeTab(EditorTabWidget* tabWidget, int tab);
 
-    /// Saves a document, prompting for a path when it has none.
-    int save(EditorTabWidget* tabWidget, int tab);
+    /**
+     * @brief Saves a document, prompting for a path when it has none.
+     * @return Settles with a DocEngine::saveFileResult; never rejected.
+     */
+    QtPromise::QPromise<int> save(EditorTabWidget* tabWidget, int tab);
 
-    /// Saves a document to a selected path, optionally leaving the original association unchanged.
-    int saveAs(EditorTabWidget* tabWidget, int tab, bool copy);
+    /**
+     * @brief Saves a document to a selected path, optionally leaving the original association unchanged.
+     * @return Settles with a DocEngine::saveFileResult; never rejected.
+     */
+    QtPromise::QPromise<int> saveAs(EditorTabWidget* tabWidget, int tab, bool copy);
 
     /// Closes every document after confirming all unsaved changes.
     void closeAll();
@@ -131,8 +147,60 @@ private:
      */
     QtPromise::QPromise<bool> saveTabsToCache();
 
-    /// Confirms every dirty tab can be finalized without removing it.
-    bool finalizeAllTabs();
+    /**
+     * @brief Confirms every dirty tab can be finalized without removing it.
+     * @return Settles with false as soon as the user cancels, true once every tab was handled.
+     */
+    QtPromise::QPromise<bool> finalizeAllTabs();
+
+    /** An open document, identified by its editor: its tab index can change while other tabs close. */
+    struct OpenDocument {
+        QPointer<EditorTabWidget> tabWidget;
+        QPointer<EditorNS::Editor> editor;
+    };
+
+    /** A fixed list of documents to work through, shared by the steps of an asynchronous loop. */
+    using OpenDocuments = std::shared_ptr<const QList<OpenDocument>>;
+
+    /**
+     * @brief Lists the open documents of the window in tab order.
+     * @param include Decides for a tab widget, a tab index and its editor whether the document is listed.
+     */
+    OpenDocuments openDocuments(const std::function<bool(EditorTabWidget*, int, EditorNS::Editor*)>& include) const;
+
+    /**
+     * @brief Asks for each document, one after another, whether it may close, and saves it if the user wants.
+     *        Nothing is removed. Documents closed in the meantime are skipped.
+     * @return Settles with false as soon as the user cancels, true once all were asked.
+     */
+    QtPromise::QPromise<bool> confirmClosing(OpenDocuments documents, qsizetype next = 0);
+
+    /** Closes the documents without asking, last first. */
+    void closeWithoutAsking(const OpenDocuments& documents);
+
+    /**
+     * @brief Saves the documents with unsaved changes, one after another, until the user cancels a save.
+     * @return Settles once all were handled or a save was cancelled.
+     */
+    QtPromise::QPromise<void> saveUnsaved(OpenDocuments documents, qsizetype next = 0);
+
+    /**
+     * @brief Asks the editor page whether a document has unsaved changes and, if so, the user what to do.
+     * @param remove Whether to remove the tab once it may close.
+     * @return Settles with a MainWindow::tabCloseResult.
+     */
+    QtPromise::QPromise<int> askToClose(
+        QPointer<EditorTabWidget> tabWidget, QPointer<EditorNS::Editor> editor, bool remove);
+
+    /** Removes the tab of an editor at its current position; does nothing if the tab is gone already. */
+    void removeTab(EditorTabWidget* tabWidget, EditorNS::Editor* editor);
+
+    /**
+     * @brief Cleans up after closing a tab: deletes an emptied view, or opens a new document or exits when the
+     *        last tab is gone.
+     * @return @p result, so the step can be the last one of a chain.
+     */
+    int finishClosingTab(EditorTabWidget* tabWidget, int result);
 
     /// Prompts whether a dirty tab should be saved, discarded, or kept open.
     int askIfWantToSave(EditorTabWidget* tabWidget, int tab, int reason);

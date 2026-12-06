@@ -49,6 +49,9 @@ private Q_SLOTS:
     void closingTabWhileSessionSavesIsSafe();
     void autosaveWritesAndRemovesBackup();
     void switchingTabsUpdatesTitleWithoutNestedEventLoop();
+    void savingDocumentRunsWithoutNestedEventLoop();
+    void closingTabWhileSavingIsSafe();
+    void closeAllClosesSavedTabs();
 
 private:
     QTemporaryDir m_settingsDirectory;
@@ -524,6 +527,117 @@ void NotepadqqTest::switchingTabsUpdatesTitleWithoutNestedEventLoop()
     QVERIFY(!timerFired);
 
     QTRY_VERIFY_WITH_TIMEOUT(window->windowTitle().startsWith("titled.txt*"), kEditorPageTimeoutMs);
+}
+
+// Opens a file in the window's current tab widget and waits until it is loaded and the start tab is gone.
+static EditorNS::Editor* openFile(MainWindow* window, const QUrl& url)
+{
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    auto loading = window->getDocEngine()->getDocumentLoader().setUrl(url).setTabWidget(tabWidget).execute();
+    if (!QTest::qWaitFor([&loading] { return !loading.isPending(); }, kEditorPageTimeoutMs))
+        return nullptr;
+    const int tab = tabWidget->findOpenEditorByUrl(url);
+    return tab == -1 ? nullptr : tabWidget->editor(tab);
+}
+
+// Triggers one of the window's menu actions, as a click would.
+static bool triggerAction(MainWindow* window, const QString& name)
+{
+    auto* action = window->findChild<QAction*>(name);
+    if (action == nullptr)
+        return false;
+    action->trigger();
+    return true;
+}
+
+// Ensures saving returns at once instead of waiting for the editor page in a nested event loop, and still writes the
+// text the page holds.
+void NotepadqqTest::savingDocumentRunsWithoutNestedEventLoop()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QUrl url = writeTextFile(directory, "saved.txt", "old text\n");
+    QVERIFY(!url.isEmpty());
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = openFile(window.get(), url);
+    QVERIFY(editor != nullptr);
+    auto typing = editor->setValue("new text\n");
+    QTRY_VERIFY_WITH_TIMEOUT(typing.isFulfilled(), kEditorPageTimeoutMs);
+
+    // A zero timer only fires when an event loop runs, so it shows whether saving ran one.
+    bool timerFired = false;
+    QTimer::singleShot(0, this, [&timerFired] { timerFired = true; });
+    QVERIFY(triggerAction(window.get(), "actionSave"));
+    QVERIFY(!timerFired);
+
+    QTRY_COMPARE_WITH_TIMEOUT(fileText(url.toLocalFile()), QString("new text\n"), kEditorPageTimeoutMs);
+    QTRY_VERIFY_WITH_TIMEOUT(isCleanOf(editor), kEditorPageTimeoutMs);
+}
+
+// Ensures closing a tab while its document is being saved neither crashes nor hangs. Before the fix saving read the
+// text with the blocking value(), whose nested event loop let the tab close in the middle of writing it.
+void NotepadqqTest::closingTabWhileSavingIsSafe()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QUrl url = writeTextFile(directory, "closed.txt", "old text\n");
+    QVERIFY(!url.isEmpty());
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    QPointer<EditorNS::Editor> editor = openFile(window.get(), url);
+    QVERIFY(editor);
+    auto typing = editor->setValue("unsaved change\n");
+    QTRY_VERIFY_WITH_TIMEOUT(typing.isFulfilled(), kEditorPageTimeoutMs);
+
+    // Closes the tab the first time the event loop runs once saving has started.
+    bool armed = false;
+    bool closed = false;
+    const auto connection = connect(QAbstractEventDispatcher::instance(), &QAbstractEventDispatcher::awake, this, [&] {
+        if (!armed || closed || !editor)
+            return;
+        closed = true;
+        tabWidget->closeEditorTab(tabWidget->indexOf(editor));
+    });
+
+    armed = true;
+    QVERIFY(triggerAction(window.get(), "actionSave"));
+    QTRY_VERIFY_WITH_TIMEOUT(closed, kEditorPageTimeoutMs);
+    disconnect(connection);
+
+    QTRY_VERIFY_WITH_TIMEOUT(editor.isNull(), kEditorPageTimeoutMs);
+    // Whatever the save managed before the tab closed, the file holds one of the two texts, never a mix.
+    QTest::qWait(500);
+    const QString saved = fileText(url.toLocalFile());
+    QVERIFY2(saved == "old text\n" || saved == "unsaved change\n", qPrintable(saved));
+}
+
+// Ensures "Close All" still closes every tab whose document is saved, now that it asks the editor pages without
+// waiting, and leaves one new document behind.
+void NotepadqqTest::closeAllClosesSavedTabs()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QUrl first = writeTextFile(directory, "first.txt", "first\n");
+    const QUrl second = writeTextFile(directory, "second.txt", "second\n");
+    QVERIFY(!first.isEmpty() && !second.isEmpty());
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    QVERIFY(openFile(window.get(), first) != nullptr);
+    QVERIFY(openFile(window.get(), second) != nullptr);
+    QTRY_COMPARE_WITH_TIMEOUT(tabWidget->count(), 2, kEditorPageTimeoutMs);
+
+    QVERIFY(triggerAction(window.get(), "actionClose_All"));
+
+    QTRY_COMPARE_WITH_TIMEOUT(tabWidget->findOpenEditorByUrl(first), -1, kEditorPageTimeoutMs);
+    QTRY_COMPARE_WITH_TIMEOUT(tabWidget->findOpenEditorByUrl(second), -1, kEditorPageTimeoutMs);
+    QTRY_COMPARE_WITH_TIMEOUT(tabWidget->count(), 1, kEditorPageTimeoutMs);
+    QVERIFY(tabWidget->currentEditor()->filePath().isEmpty());
 }
 
 QTEST_MAIN(NotepadqqTest)

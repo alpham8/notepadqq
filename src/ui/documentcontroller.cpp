@@ -31,6 +31,8 @@
 #include <QMimeData>
 #include <QPointer>
 
+#include <algorithm>
+
 DocumentController::DocumentController(
     MainWindow& window, DocEngine& docEngine, TopEditorContainer& editorContainer, NqqSettings& settings)
     : QObject(&window)
@@ -227,25 +229,92 @@ QtPromise::QPromise<bool> DocumentController::saveTabsToCache()
         });
 }
 
-bool DocumentController::finalizeAllTabs()
+QtPromise::QPromise<bool> DocumentController::finalizeAllTabs()
 {
-    const int tabWidgetsCount = m_editorContainer.count();
-    for (int i = 0; i < tabWidgetsCount; ++i) {
-        EditorTabWidget* tabWidget = m_editorContainer.tabWidget(i);
-        const int tabCount = tabWidget->count();
-        for (int j = 0; j < tabCount; ++j) {
-            if (closeTab(tabWidget, j, false, false) == MainWindow::tabCloseResult_Canceled)
-                return false;
-        }
+    return confirmClosing(openDocuments([](EditorTabWidget*, int, EditorNS::Editor*) { return true; }));
+}
+
+DocumentController::OpenDocuments DocumentController::openDocuments(
+    const std::function<bool(EditorTabWidget*, int, EditorNS::Editor*)>& include) const
+{
+    auto documents = std::make_shared<QList<OpenDocument>>();
+    m_editorContainer.forEachEditor(
+        [&](const int, const int editorId, EditorTabWidget* tabWidget, EditorNS::Editor* editor) {
+            if (include(tabWidget, editorId, editor))
+                documents->append(OpenDocument{tabWidget, editor});
+            return true;
+        });
+    return documents;
+}
+
+QtPromise::QPromise<bool> DocumentController::confirmClosing(OpenDocuments documents, qsizetype next)
+{
+    // Skip documents that were closed in the meantime.
+    while (next < documents->size()) {
+        const OpenDocument& document = documents->at(next);
+        if (document.tabWidget && document.editor && document.tabWidget->indexOf(document.editor) != -1)
+            break;
+        ++next;
     }
-    return true;
+    if (next >= documents->size())
+        return QtPromise::QPromise<bool>::resolve(true);
+
+    const OpenDocument& document = documents->at(next);
+    QPointer<DocumentController> self = this;
+    return closeTab(document.tabWidget, document.tabWidget->indexOf(document.editor), false, false)
+        .then([self, documents, next](int result) {
+            if (!self || result == MainWindow::tabCloseResult_Canceled)
+                return QtPromise::QPromise<bool>::resolve(false);
+            return self->confirmClosing(documents, next + 1);
+        });
+}
+
+void DocumentController::closeWithoutAsking(const OpenDocuments& documents)
+{
+    for (qsizetype i = documents->size() - 1; i >= 0; --i) {
+        const OpenDocument& document = documents->at(i);
+        if (!document.tabWidget || !document.editor)
+            continue;
+
+        const int tab = document.tabWidget->indexOf(document.editor);
+        if (tab != -1)
+            closeTab(document.tabWidget, tab, true, true);
+    }
+}
+
+QtPromise::QPromise<void> DocumentController::saveUnsaved(OpenDocuments documents, qsizetype next)
+{
+    while (next < documents->size() && (!documents->at(next).tabWidget || !documents->at(next).editor))
+        ++next;
+    if (next >= documents->size())
+        return QtPromise::QPromise<void>::resolve();
+
+    const OpenDocument document = documents->at(next);
+    QPointer<DocumentController> self = this;
+    // A page that does not answer counts as unsaved: saving it then reports the problem to the user.
+    return document.editor->isCleanP()
+        .fail([]() { return false; })
+        .then([self, documents, next, document](bool isClean) {
+            if (!self)
+                return QtPromise::QPromise<void>::resolve();
+            if (isClean || !document.tabWidget || !document.editor)
+                return self->saveUnsaved(documents, next + 1);
+
+            document.tabWidget->setCurrentWidget(document.editor);
+            return self->save(document.tabWidget, document.tabWidget->indexOf(document.editor))
+                .then([self, documents, next](int result) {
+                    if (!self || result == DocEngine::saveFileResult_Canceled)
+                        return QtPromise::QPromise<void>::resolve();
+                    return self->saveUnsaved(documents, next + 1);
+                });
+        });
 }
 
 QtPromise::QPromise<bool> DocumentController::prepareToClose()
 {
     if (MainWindow::m_instances.size() == 1 && m_settings.General.getRememberTabsOnExit())
         return saveTabsToCache();
-    return QtPromise::QPromise<bool>::resolve(finalizeAllTabs());
+    return finalizeAllTabs();
 }
 
 int DocumentController::askIfWantToSave(EditorTabWidget* tabWidget, int tab, int reason)
@@ -276,52 +345,107 @@ int DocumentController::askIfWantToSave(EditorTabWidget* tabWidget, int tab, int
     return msgBox.standardButton(msgBox.clickedButton());
 }
 
-int DocumentController::closeTab(EditorTabWidget* tabWidget, int tab, bool remove, bool force)
+QtPromise::QPromise<int> DocumentController::closeTab(EditorTabWidget* tabWidget, int tab, bool remove, bool force)
 {
-    int result = MainWindow::tabCloseResult_AlreadySaved;
-    EditorNS::Editor* editor = tabWidget->editor(tab);
+    QPointer<DocumentController> self = this;
+    QPointer<EditorTabWidget> guardedTabWidget = tabWidget;
+    QPointer<EditorNS::Editor> editor = tabWidget->editor(tab);
+    const bool isLastTab = m_editorContainer.count() == 1 && tabWidget->count() == 1;
 
-    if (m_editorContainer.count() == 1 && tabWidget->count() == 1 && editor->filePath().isEmpty() &&
-        editor->value().isEmpty()) {
-        if (m_settings.General.getExitOnLastTabClose())
-            m_window.close();
-        goto cleanup;
-    }
+    // Only the text of an untitled document matters: if it is empty, the tab closes without asking.
+    const bool needsText = editor->filePath().isEmpty() && (isLastTab || !force);
+    auto isEmptyUntitled = needsText ? editor->valueP().then([](const QString& text) { return text.isEmpty(); })
+                                     : QtPromise::QPromise<bool>::resolve(false);
 
-    if (force || editor->isClean() || (editor->filePath().isEmpty() && editor->value().isEmpty())) {
-        if (remove)
-            m_docEngine.closeDocument(tabWidget, tab);
-        goto cleanup;
-    }
+    return isEmptyUntitled.fail([]() { return false; })
+        .then([self, guardedTabWidget, editor, remove, force](bool emptyUntitled) {
+            if (!self || !guardedTabWidget || !editor)
+                return QtPromise::QPromise<int>::resolve(MainWindow::tabCloseResult_AlreadySaved);
 
-    tabWidget->setCurrentIndex(tab);
-    switch (askIfWantToSave(tabWidget, tab, MainWindow::askToSaveChangesReason_tabClosing)) {
-    case QMessageBox::Save:
-        switch (save(tabWidget, tab)) {
-        case DocEngine::saveFileResult_Canceled:
-            result = MainWindow::tabCloseResult_Canceled;
-            break;
-        case DocEngine::saveFileResult_Saved:
-            if (remove)
-                m_docEngine.closeDocument(tabWidget, tab);
-            result = MainWindow::tabCloseResult_Saved;
-            break;
-        }
-        break;
-    case QMessageBox::Discard:
-        if (remove)
-            m_docEngine.closeDocument(tabWidget, tab);
-        result = MainWindow::tabCloseResult_NotSaved;
-        break;
-    case QMessageBox::Cancel:
-        result = MainWindow::tabCloseResult_Canceled;
-        break;
-    }
+            const bool isLastTab = self->m_editorContainer.count() == 1 && guardedTabWidget->count() == 1;
+            if (isLastTab && emptyUntitled) {
+                if (self->m_settings.General.getExitOnLastTabClose())
+                    self->m_window.close();
+                return QtPromise::QPromise<int>::resolve(
+                    self->finishClosingTab(guardedTabWidget, MainWindow::tabCloseResult_AlreadySaved));
+            }
 
-    if (tabWidget->count() > 0)
-        tabWidget->currentEditor()->setFocus();
+            if (force || emptyUntitled) {
+                if (remove)
+                    self->removeTab(guardedTabWidget, editor);
+                return QtPromise::QPromise<int>::resolve(
+                    self->finishClosingTab(guardedTabWidget, MainWindow::tabCloseResult_AlreadySaved));
+            }
 
-cleanup:
+            return self->askToClose(guardedTabWidget, editor, remove);
+        });
+}
+
+QtPromise::QPromise<int> DocumentController::askToClose(
+    QPointer<EditorTabWidget> tabWidget, QPointer<EditorNS::Editor> editor, bool remove)
+{
+    QPointer<DocumentController> self = this;
+    // Sets the focus back into the tabs after the user was asked.
+    const auto finishAsked = [](DocumentController* controller, EditorTabWidget* asked, int result) {
+        if (asked->count() > 0)
+            asked->currentEditor()->setFocus();
+        return controller->finishClosingTab(asked, result);
+    };
+
+    // A page that does not answer counts as unsaved, so the user is asked rather than losing changes.
+    return editor->isCleanP()
+        .fail([]() { return false; })
+        .then([self, tabWidget, editor, remove, finishAsked](bool isClean) {
+            if (!self || !tabWidget || !editor)
+                return QtPromise::QPromise<int>::resolve(MainWindow::tabCloseResult_AlreadySaved);
+
+            if (isClean) {
+                if (remove)
+                    self->removeTab(tabWidget, editor);
+                return QtPromise::QPromise<int>::resolve(
+                    self->finishClosingTab(tabWidget, MainWindow::tabCloseResult_AlreadySaved));
+            }
+
+            tabWidget->setCurrentWidget(editor);
+            const int answer = self->askIfWantToSave(
+                tabWidget, tabWidget->indexOf(editor), MainWindow::askToSaveChangesReason_tabClosing);
+            // The dialog runs its own event loop, so the tab may have been closed meanwhile.
+            if (!self || !tabWidget || !editor)
+                return QtPromise::QPromise<int>::resolve(MainWindow::tabCloseResult_Canceled);
+
+            if (answer == QMessageBox::Discard) {
+                if (remove)
+                    self->removeTab(tabWidget, editor);
+                return QtPromise::QPromise<int>::resolve(
+                    finishAsked(self, tabWidget, MainWindow::tabCloseResult_NotSaved));
+            }
+            if (answer != QMessageBox::Save)
+                return QtPromise::QPromise<int>::resolve(
+                    finishAsked(self, tabWidget, MainWindow::tabCloseResult_Canceled));
+
+            return self->save(tabWidget, tabWidget->indexOf(editor))
+                .then([self, tabWidget, editor, remove, finishAsked](int saveResult) {
+                    if (!self || !tabWidget)
+                        return int(MainWindow::tabCloseResult_Canceled);
+                    if (saveResult != DocEngine::saveFileResult_Saved)
+                        return finishAsked(self, tabWidget, MainWindow::tabCloseResult_Canceled);
+
+                    if (remove && editor)
+                        self->removeTab(tabWidget, editor);
+                    return finishAsked(self, tabWidget, MainWindow::tabCloseResult_Saved);
+                });
+        });
+}
+
+void DocumentController::removeTab(EditorTabWidget* tabWidget, EditorNS::Editor* editor)
+{
+    const int tab = tabWidget->indexOf(editor);
+    if (tab != -1)
+        m_docEngine.closeDocument(tabWidget, tab);
+}
+
+int DocumentController::finishClosingTab(EditorTabWidget* tabWidget, int result)
+{
     if (tabWidget->count() > 0)
         return result;
 
@@ -336,10 +460,10 @@ cleanup:
     return result;
 }
 
-int DocumentController::closeTab(EditorTabWidget* tabWidget, int tab)
+QtPromise::QPromise<int> DocumentController::closeTab(EditorTabWidget* tabWidget, int tab)
 { return closeTab(tabWidget, tab, true, false); }
 
-int DocumentController::save(EditorTabWidget* tabWidget, int tab)
+QtPromise::QPromise<int> DocumentController::save(EditorTabWidget* tabWidget, int tab)
 {
     EditorNS::Editor* editor = tabWidget->editor(tab);
     if (editor->filePath().isEmpty())
@@ -360,7 +484,7 @@ int DocumentController::save(EditorTabWidget* tabWidget, int tab)
         msgBox.setStandardButtons(QMessageBox::Save | QMessageBox::Cancel);
         msgBox.setDefaultButton(QMessageBox::Cancel);
         if (msgBox.exec() == QMessageBox::Cancel)
-            return DocEngine::saveFileResult_Canceled;
+            return QtPromise::QPromise<int>::resolve(DocEngine::saveFileResult_Canceled);
     }
 
     return m_docEngine.saveDocument(tabWidget, tab, editor->filePath());
@@ -377,7 +501,7 @@ QUrl DocumentController::saveDialogDefaultFileName(EditorTabWidget* tabWidget, i
     return QUrl::fromLocalFile(m_settings.General.getLastSelectedDir() + "/" + tabWidget->tabText(tab) + extension);
 }
 
-int DocumentController::saveAs(EditorTabWidget* tabWidget, int tab, bool copy)
+QtPromise::QPromise<int> DocumentController::saveAs(EditorTabWidget* tabWidget, int tab, bool copy)
 {
     BackupServicePauser backupServicePauser;
     backupServicePauser.pause();
@@ -391,7 +515,7 @@ int DocumentController::saveAs(EditorTabWidget* tabWidget, int tab, bool copy)
         nullptr,
         dialogOption);
     if (filename.isEmpty())
-        return DocEngine::saveFileResult_Canceled;
+        return QtPromise::QPromise<int>::resolve(DocEngine::saveFileResult_Canceled);
 
     m_settings.General.setLastSelectedDir(QFileInfo(filename).absolutePath());
     return m_docEngine.saveDocument(tabWidget, tab, QUrl::fromLocalFile(filename), copy);
@@ -399,82 +523,63 @@ int DocumentController::saveAs(EditorTabWidget* tabWidget, int tab, bool copy)
 
 void DocumentController::closeAll()
 {
-    bool canceled = false;
-    m_editorContainer.forEachEditor([&](const int, const int editorId, EditorTabWidget* tabWidget, EditorNS::Editor*) {
-        if (closeTab(tabWidget, editorId, false, false) == MainWindow::tabCloseResult_Canceled) {
-            canceled = true;
-            return false;
-        }
-        return true;
+    const OpenDocuments documents = openDocuments([](EditorTabWidget*, int, EditorNS::Editor*) { return true; });
+    QPointer<DocumentController> self = this;
+    confirmClosing(documents).then([self, documents](bool confirmed) {
+        if (self && confirmed)
+            self->closeWithoutAsking(documents);
     });
-
-    if (!canceled) {
-        m_editorContainer.forEachEditor(
-            true, [&](const int, const int editorId, EditorTabWidget* tabWidget, EditorNS::Editor*) {
-                closeTab(tabWidget, editorId, true, true);
-                return true;
-            });
-    }
 }
 
 void DocumentController::closeAllExceptCurrent()
 {
     EditorNS::Editor* keepOpen = m_window.currentEditor();
-    bool canceled = false;
-    m_editorContainer.forEachEditor(
-        [&](const int, const int editorId, EditorTabWidget* tabWidget, EditorNS::Editor* editor) {
-            if (keepOpen == editor)
-                return true;
-            if (closeTab(tabWidget, editorId, false, false) == MainWindow::tabCloseResult_Canceled) {
-                canceled = true;
-                return false;
-            }
-            return true;
-        });
-
-    if (!canceled) {
-        m_editorContainer.forEachEditor(
-            true, [&](const int, const int editorId, EditorTabWidget* tabWidget, EditorNS::Editor* editor) {
-                if (keepOpen != editor)
-                    closeTab(tabWidget, editorId, true, true);
-                return true;
-            });
-    }
+    const OpenDocuments documents =
+        openDocuments([keepOpen](EditorTabWidget*, int, EditorNS::Editor* editor) { return editor != keepOpen; });
+    QPointer<DocumentController> self = this;
+    confirmClosing(documents).then([self, documents](bool confirmed) {
+        if (self && confirmed)
+            self->closeWithoutAsking(documents);
+    });
 }
 
 void DocumentController::closeLeft()
 {
-    EditorTabWidget* tabWidget = m_editorContainer.currentTabWidget();
-    const int currentEditorId = tabWidget->currentIndex();
-    for (int i = currentEditorId - 1; i >= 0; --i) {
-        if (closeTab(tabWidget, i, false, false) == MainWindow::tabCloseResult_Canceled)
-            return;
-    }
-    for (int i = currentEditorId - 1; i >= 0; --i)
-        closeTab(tabWidget, i, true, true);
+    EditorTabWidget* current = m_editorContainer.currentTabWidget();
+    const int currentEditorId = current->currentIndex();
+    const OpenDocuments inTabOrder =
+        openDocuments([current, currentEditorId](EditorTabWidget* tabWidget, int id, EditorNS::Editor*) {
+            return tabWidget == current && id < currentEditorId;
+        });
+    // Ask from the current tab outwards, as before.
+    auto documents = std::make_shared<QList<OpenDocument>>(*inTabOrder);
+    std::reverse(documents->begin(), documents->end());
+
+    QPointer<DocumentController> self = this;
+    confirmClosing(documents).then([self, documents](bool confirmed) {
+        if (self && confirmed)
+            self->closeWithoutAsking(documents);
+    });
 }
 
 void DocumentController::closeRight()
 {
-    EditorTabWidget* tabWidget = m_editorContainer.currentTabWidget();
-    const int currentEditorId = tabWidget->currentIndex();
-    for (int i = currentEditorId + 1; i < tabWidget->count(); ++i) {
-        if (closeTab(tabWidget, i, false, false) == MainWindow::tabCloseResult_Canceled)
-            return;
-    }
-    for (int i = tabWidget->count() - 1; i > currentEditorId; --i)
-        closeTab(tabWidget, i, true, true);
+    EditorTabWidget* current = m_editorContainer.currentTabWidget();
+    const int currentEditorId = current->currentIndex();
+    const OpenDocuments documents =
+        openDocuments([current, currentEditorId](EditorTabWidget* tabWidget, int id, EditorNS::Editor*) {
+            return tabWidget == current && id > currentEditorId;
+        });
+    QPointer<DocumentController> self = this;
+    confirmClosing(documents).then([self, documents](bool confirmed) {
+        if (self && confirmed)
+            self->closeWithoutAsking(documents);
+    });
 }
 
 void DocumentController::saveAll()
 {
-    m_editorContainer.forEachEditor(
-        [&](const int, const int editorId, EditorTabWidget* tabWidget, EditorNS::Editor* editor) {
-            if (editor->isClean())
-                return true;
-            tabWidget->setCurrentIndex(editorId);
-            return save(tabWidget, editorId) != DocEngine::saveFileResult_Canceled;
-        });
+    saveUnsaved(openDocuments([](EditorTabWidget*, int, EditorNS::Editor*) { return true; }));
 }
 
 void DocumentController::fileOnDiskChanged(EditorTabWidget* tabWidget, int tab, bool removed)
@@ -571,18 +676,23 @@ void DocumentController::reloadCurrentDocument()
 void DocumentController::renameCurrentDocument()
 {
     EditorTabWidget* tabWidget = m_editorContainer.currentTabWidget();
-    const QUrl oldFilename = tabWidget->currentEditor()->filePath();
-    const int result = saveAs(tabWidget, tabWidget->currentIndex(), false);
-    if (result != DocEngine::saveFileResult_Saved || oldFilename.isEmpty() ||
-        QFileInfo(oldFilename.toLocalFile()) == QFileInfo(tabWidget->currentEditor()->filePath().toLocalFile())) {
-        return;
-    }
+    QPointer<EditorNS::Editor> editor = tabWidget->currentEditor();
+    const QUrl oldFilename = editor->filePath();
+    QPointer<DocumentController> self = this;
 
-    const QString filename = oldFilename.toLocalFile();
-    if (QFile::exists(filename) && !QFile::remove(filename)) {
-        QMessageBox::warning(
-            &m_window, QApplication::applicationName(), QString("Error: unable to remove file %1").arg(filename));
-    }
+    saveAs(tabWidget, tabWidget->currentIndex(), false).then([self, editor, oldFilename](int result) {
+        if (!self || !editor || result != DocEngine::saveFileResult_Saved || oldFilename.isEmpty() ||
+            QFileInfo(oldFilename.toLocalFile()) == QFileInfo(editor->filePath().toLocalFile())) {
+            return;
+        }
+
+        const QString filename = oldFilename.toLocalFile();
+        if (QFile::exists(filename) && !QFile::remove(filename)) {
+            QMessageBox::warning(&self->m_window,
+                QApplication::applicationName(),
+                QString("Error: unable to remove file %1").arg(filename));
+        }
+    });
 }
 
 void DocumentController::clearRecentFiles()
