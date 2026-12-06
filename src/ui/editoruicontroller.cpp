@@ -422,8 +422,8 @@ void EditorUiController::beginEndSelect()
     if (!m_beginSelectPositionSet) {
         m_beginSelectPositionSet = true;
         editor->cursorPositionP().then([self](const QPair<int, int>& position) {
-            if (self)
-                self->m_beginSelectPosition = position;
+            if (EditorUiController* controller = self.data())
+                controller->m_beginSelectPosition = position;
         });
         return;
     }

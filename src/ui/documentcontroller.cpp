@@ -350,10 +350,10 @@ QtPromise::QPromise<int> DocumentController::closeTab(EditorTabWidget* tabWidget
     QPointer<DocumentController> self = this;
     QPointer<EditorTabWidget> guardedTabWidget = tabWidget;
     QPointer<EditorNS::Editor> editor = tabWidget->editor(tab);
-    const bool isLastTab = m_editorContainer.count() == 1 && tabWidget->count() == 1;
+    const bool closesLastTab = m_editorContainer.count() == 1 && tabWidget->count() == 1;
 
     // Only the text of an untitled document matters: if it is empty, the tab closes without asking.
-    const bool needsText = editor->filePath().isEmpty() && (isLastTab || !force);
+    const bool needsText = editor->filePath().isEmpty() && (closesLastTab || !force);
     auto isEmptyUntitled = needsText ? editor->valueP().then([](const QString& text) { return text.isEmpty(); })
                                      : QtPromise::QPromise<bool>::resolve(false);
 

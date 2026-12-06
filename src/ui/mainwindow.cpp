@@ -560,12 +560,13 @@ void MainWindow::startPreparingToClose()
 
     // Only save tabs to cache if the closing window is the last one in the process.
     m_documentController->prepareToClose().then([self](bool canClose) {
-        if (!self)
+        MainWindow* window = self.data();
+        if (window == nullptr)
             return;
 
-        self->m_closeState = canClose ? CloseState::Ready : CloseState::Open;
-        if (canClose && !self->close())
-            self->m_closeState = CloseState::Open;
+        window->m_closeState = canClose ? CloseState::Ready : CloseState::Open;
+        if (canClose && !window->close())
+            window->m_closeState = CloseState::Open;
     });
 }
 

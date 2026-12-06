@@ -448,7 +448,7 @@ private:
     QVBoxLayout* m_layout;
     CustomQWebView* m_webView;
     JsToCppProxy* m_jsToCppProxy;
-    /** Child-owned tracker that bounds every promise- and future-based bridge request. */
+    /** Child-owned tracker that bounds every bridge request. */
     AsyncRequestTracker* m_asyncRequestTracker = nullptr;
     QUrl m_filePath = QUrl();
     QString m_tabName;
