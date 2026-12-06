@@ -1,14 +1,14 @@
 #include "include/singleapplication.h"
 
-#ifndef USE_DBUS
+#include "include/dbusactivation.h"
 #include "include/localcommunication.h"
 #include "include/localsockethelpers.h"
 
+#include <QDBusConnection>
 #include <QDataStream>
 #include <QDir>
 #include <QLocalSocket>
 #include <QRegularExpression>
-#endif
 
 #if defined(Q_OS_WIN)
 #include <QLibrary>
@@ -25,55 +25,14 @@ SingleApplication::SingleApplication(int& argc, char** argv)
 {
 }
 
-#ifdef USE_DBUS
-
-#include <QtCore/QCoreApplication>
-#include <QtDBus/QtDBus>
-#define SERVICE_NAME "com.notepadqq.Notepadqq"
-
-void SingleApplication::startServer()
+DBusActivation* SingleApplication::dbusActivation()
 {
-    if (!QDBusConnection::sessionBus().isConnected()) {
-        qDebug() << "Cannot connect to the D-Bus session bus.\n"
-                    "To start it, run:\n"
-                    "\teval `dbus-launch --auto-syntax`\n";
-        Q_ASSERT(true);
+    if (m_dbusActivation == nullptr) {
+        m_dbusActivation = new DBusActivation(QDBusConnection::sessionBus(), DBusActivation::kServiceName, this);
+        connect(m_dbusActivation, &DBusActivation::receivedArguments, this, &SingleApplication::receivedArguments);
     }
-
-    if (!QDBusConnection::sessionBus().registerService(SERVICE_NAME)) {
-        qDebug() << qPrintable(QDBusConnection::sessionBus().lastError().message());
-        Q_ASSERT(true);
-    }
-
-    bool ok = QDBusConnection::sessionBus().registerObject("/", this, QDBusConnection::ExportScriptableSlots);
-    qDebug() << "Started and object registered: " << ok;
+    return m_dbusActivation;
 }
-
-bool SingleApplication::attachToOtherInstance()
-{
-    QDBusInterface iface(SERVICE_NAME, "/", "", QDBusConnection::sessionBus());
-    if (!iface.isValid())
-        return false;
-
-    QDBusReply<void> reply = iface.call("receive", QDir::currentPath(), QApplication::arguments());
-    if (reply.isValid())
-        return true;
-
-    qDebug() << "Call to SingleApplication::receive() failed: " << reply.error().message();
-    return false;
-}
-
-void SingleApplication::receive(const QString& workingDirectory, const QStringList& arguments)
-{
-    if (arguments.isEmpty()) {
-        qWarning() << "Invalid DBus message with empty arguments parameter received.";
-        return;
-    }
-
-    emit receivedArguments(workingDirectory, arguments);
-}
-
-#else // ifdef USE_DBUS
 
 /* ========= PROTOCOLS ===========
  *
@@ -104,6 +63,9 @@ QLocalSocket* SingleApplication::alreadyRunningInstance()
 
 void SingleApplication::startServer()
 {
+    if (dbusActivation()->registerInstance())
+        return;
+
     if (m_localServer == nullptr) {
         m_localServer = new QLocalServer(this);
         connect(m_localServer, &QLocalServer::newConnection, this, &SingleApplication::newConnection);
@@ -198,6 +160,10 @@ bool SingleApplication::sendCommandLineArguments(QLocalSocket* socket)
 
 bool SingleApplication::attachToOtherInstance()
 {
+    if (dbusActivation()->sendToRunningInstance(QDir::currentPath(), QApplication::arguments()))
+        return true;
+
+    // An instance without a session bus, or one of an older version, listens on the local socket.
     // See if there are other instances open, and send them the arguments.
     QLocalSocket* sck = alreadyRunningInstance();
     if (sck != nullptr) {
@@ -208,5 +174,3 @@ bool SingleApplication::attachToOtherInstance()
 
     return false;
 }
-
-#endif // ifdef USE_DBUS
