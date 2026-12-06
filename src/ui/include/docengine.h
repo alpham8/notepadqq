@@ -360,19 +360,11 @@ private:
     static DecodedText decodeText(const QByteArray& contents, QTextCodec* codec, bool contentHasBOM);
 
     /**
-     * @brief getAvailableSudoProgram Queries the system to find a supported graphical sudo tool.
-     * @return Empty string if none found. Else either 'kdesu', 'gksu', or 'pkexec'.
+     * @brief Finds pkexec, the polkit tool that runs a command as root after asking for authorization. KDE and GNOME
+     *        authorize saving as root through polkit as well.
+     * @return Absolute path of pkexec, or an empty string where it is missing or not used (macOS, Windows).
      */
-    QString getAvailableSudoProgram() const;
-
-    /**
-     * @brief Attempts to save the contents of editor to outFileName using a graphical sudo program.
-     * @param sudoProgram Name of the sudo tool to use. Only 'kdesu', 'gksu' and 'pkexec' supported.
-     * @param outFileName Target location of file
-     * @param content Text to save, from contentOf().
-     * @return True if successful.
-     */
-    bool trySudoSave(QString sudoProgram, QUrl outFileName, const DecodedText& content);
+    static QString findPkexec();
 
     /** A save whose text has arrived from the editor page and is about to be written. */
     struct PendingSave {
@@ -381,14 +373,56 @@ private:
         QUrl outFileName;                    ///< Local file to write.
         bool copy = false;                   ///< Whether only a copy is saved; see saveDocument().
         DecodedText content;                 ///< Text to write.
+        int historyGeneration = 0;           ///< History generation of the editor before the text was taken.
     };
+
+    /** What the user chose after writing a file failed. */
+    enum class WriteErrorChoice { Abort, Retry, RetryAsRoot };
+
+    /** How copying a file as root ended. */
+    enum class RootCopy { Copied, Dismissed, Failed };
 
     /**
      * @brief Writes a document whose text has arrived, asking the user what to do if writing fails.
      * @param save The document and its text.
-     * @return A saveFileResult.
+     * @return Settles with a saveFileResult; never rejected. Saving as root settles once pkexec has finished.
      */
-    int writeSavedDocument(const PendingSave& save);
+    QtPromise::QPromise<int> writeSavedDocument(const PendingSave& save);
+
+    /**
+     * @brief Tells the user that a file could not be written and asks how to go on.
+     * @param file The file that failed; its name and error are shown.
+     * @param canRetryAsRoot Whether to offer "Retry as Root", i.e. whether pkexec is available.
+     * @return The user's choice; closing the dialog counts as Abort.
+     */
+    WriteErrorChoice askAfterWriteError(const QFileDevice& file, bool canRetryAsRoot);
+
+    /**
+     * @brief Saves a document through pkexec, without waiting for it in the GUI thread. The text is written to a
+     *        private temporary file first, which root then copies over the target.
+     * @param pkexec Path of pkexec, from findPkexec().
+     * @param save The document and its text.
+     * @return Settles with saveFileResult_Saved once the file is written, with saveFileResult_Canceled if the user
+     *         dismissed the authentication or is not authorized, and otherwise asks again what to do.
+     */
+    QtPromise::QPromise<int> saveAsRoot(const QString& pkexec, const PendingSave& save);
+
+    /**
+     * @brief Copies a prepared file over the target as root. Only this single copy runs privileged.
+     * @param pkexec Path of pkexec, from findPkexec().
+     * @param source File the user owns, with the text to save.
+     * @param target File to overwrite.
+     * @return Settles once pkexec has finished; never rejected.
+     */
+    static QtPromise::QPromise<RootCopy> copyAsRoot(
+        const QString& pkexec, const QString& source, const QString& target);
+
+    /**
+     * @brief Updates the editor after its text was written: file name, language, the disk watch and documentSaved().
+     *        The document is marked clean only if it has not changed since its text was taken.
+     * @param save The document that was written.
+     */
+    void finishSavedDocument(const PendingSave& save);
 
 signals:
     /**

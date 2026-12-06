@@ -1,6 +1,5 @@
 #include "include/docengine.h"
 
-#include "include/Sessions/persistentcache.h"
 #include "include/globals.h"
 #include "include/iconprovider.h"
 #include "include/mainwindow.h"
@@ -8,10 +7,14 @@
 #include "include/nqqsettings.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QFileInfo>
 #include <QMessageBox>
+#include <QProcess>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QStandardPaths>
+#include <QTemporaryFile>
 #include <QTextCodec>
 
 #include <algorithm>
@@ -851,59 +854,89 @@ void DocEngine::unmonitorDocument(const QString& fileName)
     }
 }
 
-QString DocEngine::getAvailableSudoProgram() const
+namespace {
+
+/** pkexec exits with this code when the user dismissed the authentication dialog. */
+constexpr int kPkexecDismissed = 126;
+
+/** pkexec exits with this code when the user is not authorized or the authentication failed. */
+constexpr int kPkexecNotAuthorized = 127;
+
+} // namespace
+
+QString DocEngine::findPkexec()
 {
-    // NOTE: Don't rely on `which` for this information.  Some slower hard
-    // drives were exceeding the 10ms execution limit and failing to
-    // find any sudo program at all.
 #if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
-    const QStringList sudoPrograms{"gksu", "kdesu", "pkexec"};
-    QString envPath = QString::fromLocal8Bit(qgetenv("PATH"));
-    if (!envPath.isEmpty()) {
-        QStringList pathList = envPath.split(':', Qt::SkipEmptyParts);
-        for (const auto& path : pathList) {
-            QDir dir(path);
-            for (const auto& executable : sudoPrograms) {
-                if (dir.exists(executable)) {
-                    return dir.absoluteFilePath(executable);
-                }
-            }
-        }
-    }
-#endif
+    return QStandardPaths::findExecutable(QStringLiteral("pkexec"));
+#else
     return QString();
+#endif
 }
 
-bool DocEngine::trySudoSave(QString sudoProgram, QUrl outFileName, const DecodedText& content)
+QtPromise::QPromise<DocEngine::RootCopy> DocEngine::copyAsRoot(
+    const QString& pkexec, const QString& source, const QString& target)
 {
-    if (sudoProgram.isEmpty())
-        return false;
+    const QString cp = QStandardPaths::findExecutable(QStringLiteral("cp"));
+    if (cp.isEmpty())
+        return QtPromise::QPromise<RootCopy>::resolve(RootCopy::Failed);
 
-    QString filePath =
-        PersistentCache::createValidCacheName(PersistentCache::cacheDirPath(), outFileName.fileName()).toLocalFile();
+    // Copy onto the target itself: a directory at the target path must not take the file in.
+#if defined(Q_OS_LINUX)
+    const QStringList arguments{cp, QStringLiteral("--no-target-directory"), QStringLiteral("--"), source, target};
+#else
+    const QStringList arguments{cp, QStringLiteral("--"), source, target};
+#endif
 
-    QFile file(filePath);
-    if (!writeFromString(&file, content))
-        return false;
+    return QtPromise::QPromise<RootCopy>([pkexec, arguments](const QtPromise::QPromiseResolve<RootCopy>& resolve,
+                                             const QtPromise::QPromiseReject<RootCopy>&) {
+        // Without a parent the copy completes even if Notepadqq closes meanwhile; the process deletes itself.
+        auto* process = new QProcess();
+        QObject::connect(
+            process, &QProcess::finished, process, [process, resolve](int exitCode, QProcess::ExitStatus status) {
+                process->deleteLater();
+                if (status == QProcess::NormalExit && exitCode == 0)
+                    resolve(RootCopy::Copied);
+                else if (status == QProcess::NormalExit &&
+                         (exitCode == kPkexecDismissed || exitCode == kPkexecNotAuthorized))
+                    resolve(RootCopy::Dismissed);
+                else
+                    resolve(RootCopy::Failed);
+            });
+        QObject::connect(process, &QProcess::errorOccurred, process, [process, resolve](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart) {
+                process->deleteLater();
+                resolve(RootCopy::Failed);
+            }
+        });
+        process->start(pkexec, arguments);
+    });
+}
 
-    QString sudoBinaryName = QFileInfo(sudoProgram).baseName();
-    QStringList arguments;
-    if (sudoBinaryName == "kdesu") {
-        arguments = QStringList({"--noignorebutton", "-n", "-c"});
-    } else if (sudoBinaryName == "gksu") {
-        arguments = QStringList({"-S",
-            "-m",
-            tr("Notepadqq asks permission to overwrite the following file:\n\n%1").arg(outFileName.toLocalFile())});
-    }
-    arguments.append({"cp", filePath, outFileName.toLocalFile()});
+QtPromise::QPromise<int> DocEngine::saveAsRoot(const QString& pkexec, const PendingSave& save)
+{
+    // The text goes into a private file of the user's own first; root only copies it. The file is removed once the
+    // last continuation that holds it is gone.
+    auto source = std::make_shared<QTemporaryFile>(QDir::tempPath() + QStringLiteral("/notepadqq-save-XXXXXX"));
+    if (!writeFromString(source.get(), save.content))
+        return writeSavedDocument(save);
 
-    QProcess p;
-    p.start(sudoProgram, arguments);
+    QPointer<DocEngine> self = this;
+    return copyAsRoot(pkexec, source->fileName(), save.outFileName.toLocalFile())
+        .then([self, save, source](RootCopy outcome) {
+            if (!self || !save.editor || !save.tabWidget)
+                return QtPromise::QPromise<int>::resolve(DocEngine::saveFileResult_Canceled);
 
-    p.waitForFinished(-1);
-    file.remove();
-
-    return p.exitCode() == 0;
+            if (outcome == RootCopy::Copied) {
+                self->finishSavedDocument(save);
+                return QtPromise::QPromise<int>::resolve(DocEngine::saveFileResult_Saved);
+            } else if (outcome == RootCopy::Dismissed) {
+                if (!save.copy)
+                    self->monitorDocument(save.editor);
+                return QtPromise::QPromise<int>::resolve(DocEngine::saveFileResult_Canceled);
+            } else {
+                return self->writeSavedDocument(save);
+            }
+        });
 }
 
 QtPromise::QPromise<int> DocEngine::saveDocument(EditorTabWidget* tabWidget, int tab, QUrl outFileName, bool copy)
@@ -925,16 +958,24 @@ QtPromise::QPromise<int> DocEngine::saveDocument(EditorTabWidget* tabWidget, int
         return QtPromise::QPromise<int>::resolve(DocEngine::saveFileResult_Canceled);
     }
 
-    // The text lives in the editor page: ask for it once, then write it as often as the user retries.
+    // The text lives in the editor page: ask for it once, then write it as often as the user retries. The history
+    // generation is taken first: an edit in between leaves the document dirty after saving, never clean.
     QPointer<DocEngine> self = this;
-    const PendingSave pending{tabWidget, editor, outFileName, copy, DecodedText()};
-    return contentOf(editor)
-        .then([self, pending](const DecodedText& content) {
+    QPointer<Editor> guardedEditor = editor;
+    const PendingSave pending{tabWidget, editor, outFileName, copy, DecodedText(), 0};
+    auto generation = std::make_shared<int>(0);
+    return editor->getHistoryGeneration()
+        .then([guardedEditor, generation](int value) {
+            *generation = value;
+            return guardedEditor ? contentOf(guardedEditor) : QtPromise::QPromise<DecodedText>::reject(0);
+        })
+        .then([self, pending, generation](const DecodedText& content) {
             if (!self || !pending.editor || !pending.tabWidget)
-                return int(DocEngine::saveFileResult_Canceled);
+                return QtPromise::QPromise<int>::resolve(DocEngine::saveFileResult_Canceled);
 
             PendingSave save = pending;
             save.content = content;
+            save.historyGeneration = *generation;
             return self->writeSavedDocument(save);
         })
         .fail([self, pending]() {
@@ -954,54 +995,59 @@ QtPromise::QPromise<int> DocEngine::saveDocument(EditorTabWidget* tabWidget, int
         });
 }
 
-int DocEngine::writeSavedDocument(const PendingSave& save)
+DocEngine::WriteErrorChoice DocEngine::askAfterWriteError(const QFileDevice& file, bool canRetryAsRoot)
+{
+    QMessageBox msgBox;
+    msgBox.setWindowTitle(QCoreApplication::applicationName());
+    msgBox.setText(tr("Error trying to write to \"%1\"").arg(file.fileName()));
+    msgBox.setDetailedText(file.errorString());
+    msgBox.addButton(tr("Abort"), QMessageBox::RejectRole);
+    auto retry = msgBox.addButton(tr("Retry"), QMessageBox::AcceptRole);
+    auto retryRoot = canRetryAsRoot ? msgBox.addButton(tr("Retry as Root"), QMessageBox::AcceptRole) : nullptr;
+
+    msgBox.exec();
+    auto clicked = msgBox.clickedButton();
+
+    if (clicked == retry) {
+        return WriteErrorChoice::Retry;
+    } else if (clicked != nullptr && clicked == retryRoot) {
+        return WriteErrorChoice::RetryAsRoot;
+    } else {
+        return WriteErrorChoice::Abort;
+    }
+}
+
+QtPromise::QPromise<int> DocEngine::writeSavedDocument(const PendingSave& save)
+{
+    // QSaveFile replaces the file only once all data is written, so a failed save keeps the old content.
+    // The fallback writes directly when the directory does not allow creating the temporary file.
+    QSaveFile file(save.outFileName.toLocalFile());
+    file.setDirectWriteFallback(true);
+
+    while (!writeFromString(&file, save.content)) {
+        const QString pkexec = findPkexec();
+        const WriteErrorChoice choice = askAfterWriteError(file, !pkexec.isEmpty());
+
+        // The dialog runs its own event loop, so the tab may have been closed meanwhile.
+        if (!save.editor || !save.tabWidget)
+            return QtPromise::QPromise<int>::resolve(DocEngine::saveFileResult_Canceled);
+
+        if (choice == WriteErrorChoice::Abort) {
+            monitorDocument(save.editor);
+            return QtPromise::QPromise<int>::resolve(DocEngine::saveFileResult_Canceled);
+        } else if (choice == WriteErrorChoice::RetryAsRoot) {
+            return saveAsRoot(pkexec, save);
+        }
+    }
+
+    finishSavedDocument(save);
+    return QtPromise::QPromise<int>::resolve(DocEngine::saveFileResult_Saved);
+}
+
+void DocEngine::finishSavedDocument(const PendingSave& save)
 {
     Editor* editor = save.editor;
     const QUrl& outFileName = save.outFileName;
-
-    // QSaveFile replaces the file only once all data is written, so a failed save keeps the old content.
-    // The fallback writes directly when the directory does not allow creating the temporary file.
-    QSaveFile file(outFileName.toLocalFile());
-    file.setDirectWriteFallback(true);
-
-    do {
-        if (writeFromString(&file, save.content)) {
-            break;
-        } else {
-            QString sudoProgram = getAvailableSudoProgram();
-
-            // Handle error
-            QMessageBox msgBox;
-            msgBox.setWindowTitle(QCoreApplication::applicationName());
-            msgBox.setText(tr("Error trying to write to \"%1\"").arg(file.fileName()));
-            msgBox.setDetailedText(file.errorString());
-            auto abort = msgBox.addButton(tr("Abort"), QMessageBox::RejectRole);
-            auto retry = msgBox.addButton(tr("Retry"), QMessageBox::AcceptRole);
-            auto retryRoot =
-                sudoProgram.isEmpty() ? nullptr : msgBox.addButton(tr("Retry as Root"), QMessageBox::AcceptRole);
-
-            msgBox.exec();
-            auto clicked = msgBox.clickedButton();
-
-            // The dialog runs its own event loop, so the tab may have been closed meanwhile.
-            if (!save.editor || !save.tabWidget)
-                return DocEngine::saveFileResult_Canceled;
-
-            if (clicked == abort) {
-                monitorDocument(editor);
-                return DocEngine::saveFileResult_Canceled;
-            } else if (clicked == retry) {
-                continue;
-            } else if (clicked == retryRoot) {
-                if (trySudoSave(sudoProgram, outFileName, save.content))
-                    break;
-                else {
-                    continue;
-                }
-            }
-        }
-
-    } while (1);
 
     // Update the file name if necessary.
     if (!save.copy) {
@@ -1009,7 +1055,13 @@ int DocEngine::writeSavedDocument(const PendingSave& save)
             editor->setFilePath(outFileName);
             editor->setLanguageFromFilePath();
         }
-        editor->markClean();
+        // Text typed after the text was taken is not in the file, so it must keep the document dirty.
+        QPointer<Editor> guarded = editor;
+        const int savedGeneration = save.historyGeneration;
+        editor->getHistoryGeneration().then([guarded, savedGeneration](int generation) {
+            if (guarded && generation == savedGeneration)
+                guarded->markClean();
+        });
         editor->setFileOnDiskChanged(false);
     }
 
@@ -1028,8 +1080,6 @@ int DocEngine::writeSavedDocument(const PendingSave& save)
     if (!save.copy) {
         emit documentSaved(save.tabWidget, save.tabWidget->indexOf(editor));
     }
-
-    return DocEngine::saveFileResult_Saved;
 }
 
 void DocEngine::documentChanged(QString fileName)
