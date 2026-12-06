@@ -12,7 +12,6 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QTextCodec>
-#include <QTextStream>
 
 #include <algorithm>
 
@@ -727,37 +726,6 @@ QPair<int, int> DocEngine::findOpenEditorByUrl(const QUrl& filename) const
     return QPair<int, int>(-1, -1);
 }
 
-QByteArray DocEngine::getBomForCodec(QTextCodec* /*codec*/)
-{
-    QByteArray bom;
-    int tmpSize;
-    int aSize; // Size of the "a" character
-
-    QTextStream stream(&bom);
-    // TODO Needs to be fixed.
-    // https://stackoverflow.com/questions/69652985/qsimplescada-is-not-compiling-class-qtextstream-has-no-member-named-setcodec
-    // stream.setCodec(codec);
-    stream.setGenerateByteOrderMark(true);
-
-    // Write an 'a' so that the BOM gets written.
-    stream << "a";
-    stream.flush();
-    tmpSize = bom.size();
-
-    // Write another 'a' so that we can see how much
-    // the byte array grows and then get the size of an 'a'
-    stream << "a";
-    stream.flush();
-
-    // Get the size of the 'a' character
-    aSize = bom.size() - tmpSize;
-
-    // Resize the byte array to remove the two 'a' chars
-    bom.resize(bom.size() - 2 * aSize);
-
-    return bom;
-}
-
 bool DocEngine::writeFromString(QIODevice* io, const DecodedText& write)
 {
     if (!io->open(QIODevice::WriteOnly))
@@ -779,7 +747,7 @@ bool DocEngine::writeFromString(QIODevice* io, const DecodedText& write)
         // we prepend it to the output of our QIODevice.
 
         if (write.codec->mibEnum() == MIB_UTF_8) { // UTF-8
-            manualBom = getBomForCodec(write.codec);
+            manualBom = QByteArray("\xEF\xBB\xBF", 3);
         }
     }
 
