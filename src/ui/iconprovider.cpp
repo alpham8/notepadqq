@@ -9,8 +9,6 @@ IconProvider::IconProvider() {}
 
 QIcon IconProvider::fromTheme(const QString& name)
 {
-    // FIXME Cache the icons
-
     QString basePath = ":/icons/notepadqq/%1/%2.%3";
 
     if (QIcon::hasThemeIcon(name)) {

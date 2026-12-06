@@ -81,7 +81,6 @@ struct DocResult {
     };
     DocType docType = TypeNone;
 
-    // TODO: Only a workaround- we need some easy way to address Editors in the future.
     QPointer<EditorNS::Editor> editor; // Only used when docType==TypeDocument
     QString fileName;                  // Is a file path when docType==TypeFile and a file name when TypeDocument
     QVector<MatchResult> results;

@@ -82,8 +82,6 @@ QJsonObject RuntimeSupport::getJSONStub(qint64 objectId, QString stubType)
 
 qint64 RuntimeSupport::findStubId(Stubs::Stub* stub)
 {
-    // FIXME This runs in O(n) time. Consider using a reverse hash too.
-
     QHashIterator<qint64, QSharedPointer<Stubs::Stub>> i(m_pointers);
 
     while (i.hasNext()) {

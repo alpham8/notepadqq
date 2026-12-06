@@ -119,7 +119,7 @@ QList<QString> Notepadqq::translations()
     QDir dir(":/translations");
     QStringList fileNames = dir.entryList(QStringList("notepadqq_*.qm"));
 
-    // FIXME this can be removed if we create a .qm file for English too, which should exist for consistency purposes
+    // English is the language of the source strings, so it has no .qm file.
     out.append("en");
 
     for (int i = 0; i < fileNames.size(); ++i) {

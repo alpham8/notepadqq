@@ -847,12 +847,6 @@ void MainWindow::runCommand()
 
 void MainWindow::on_actionPrint_triggered()
 {
-    // TODO If ghostscript is available on the system, we could
-    //        - show a QPrintDialog to the user
-    //        - generate the pdf file
-    //        - print the pdf via ghostscript
-    //      https://stackoverflow.com/questions/2599925/how-to-print-pdf-on-default-network-printer-using-ghostscript-gswin32c-exe-she
-
     QPageSetupDialog dlg;
     if (dlg.exec() == QDialog::Accepted) {
         currentEditor()->printToPdf(dlg.printer()->pageLayout()).then([this](QByteArray data) {
