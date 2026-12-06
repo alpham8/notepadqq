@@ -15,9 +15,11 @@
 #include "include/notepadqq.h"
 #include "include/topeditorcontainer.h"
 
+#include <QAbstractButton>
 #include <QAbstractEventDispatcher>
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -26,14 +28,17 @@
 #include <QLocalSocket>
 #include <QMessageBox>
 #include <QPointer>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QString>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
 #include <QtTest>
 
+#include <algorithm>
 #include <memory>
 
 #include <optional>
@@ -70,6 +75,9 @@ private Q_SLOTS:
     void searchingOpenDocumentsRunsWithoutNestedEventLoop();
     void selectAllInSearchDialogRunsWithoutNestedEventLoop();
     void extensionRepliesKeepRequestOrder();
+    void savingAsRootDoesNotBlockTheWindow();
+    void dismissingRootAuthenticationCancelsSave();
+    void editingWhileSavingAsRootKeepsDocumentDirty();
 
 private:
     /**
@@ -831,6 +839,211 @@ void NotepadqqTest::extensionRepliesKeepRequestOrder()
     const QJsonObject flagReply = QJsonDocument::fromJson(lines[2].toUtf8()).object();
     QCOMPARE(flagReply.value("err").toInt(), 0);
     QCOMPARE(flagReply.value("result").toBool(true), false);
+}
+
+// Writes a stand-in for pkexec into the directory: the tests must never reach the real one, which would ask for a
+// password on the desktop. @p body runs with the command line pkexec got.
+static QString writeFakePkexec(const QTemporaryDir& directory, const QByteArray& body)
+{
+    const QString path = directory.filePath("pkexec");
+    QFile script(path);
+    if (!script.open(QIODevice::WriteOnly))
+        return QString();
+    script.write("#!/bin/sh\n" + body);
+    script.close();
+    script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    return path;
+}
+
+// The body of a pkexec stand-in that succeeds: it records its arguments, takes a second like a password dialog would,
+// makes the target writable as root could write it, and runs the command.
+static QByteArray copyingPkexecBody(const QTemporaryDir& directory)
+{
+    return "printf '%s\\n' \"$@\" > '" + directory.filePath("arguments").toUtf8() +
+           "'\n"
+           "sleep 1\n"
+           "for target; do :; done\n"
+           "chmod u+w \"$target\"\n"
+           "exec \"$@\"\n";
+}
+
+// Answers the message boxes of a save: the first one with "Retry as Root", every further one with "Abort". Their texts
+// are recorded, so a test can check that no further box came up.
+static void answerWriteErrors(QTimer& timer, QStringList& texts)
+{
+    QObject::connect(&timer, &QTimer::timeout, &timer, [&texts] {
+        auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (box == nullptr || !box->isVisible())
+            return;
+        texts.append(box->text());
+        const QString answer = texts.size() == 1 ? "Retry as Root" : "Abort";
+        for (QAbstractButton* button : box->buttons()) {
+            if (button->text() == answer) {
+                button->click();
+                return;
+            }
+        }
+        box->reject();
+    });
+    timer.start(10);
+}
+
+// A read-only file opened in a window, with new text typed into it, ready to be saved as root.
+struct ProtectedDocument {
+    std::unique_ptr<MainWindow> window;
+    EditorNS::Editor* editor = nullptr;
+    QUrl url;
+};
+
+// Opens a read-only file, types new text and puts a pkexec stand-in first in PATH. @p pkexecBody is its script.
+static ProtectedDocument openProtectedDocument(
+    const QTemporaryDir& directory, const QTemporaryDir& binDirectory, const QByteArray& pkexecBody)
+{
+    ProtectedDocument document;
+    const QString pkexec = writeFakePkexec(binDirectory, pkexecBody);
+    qputenv("PATH", binDirectory.path().toLocal8Bit() + ':' + qgetenv("PATH"));
+    if (pkexec.isEmpty() || QStandardPaths::findExecutable("pkexec") != pkexec)
+        return document;
+
+    document.url = writeTextFile(directory, "protected.txt", "old text\n");
+    if (document.url.isEmpty() || !QFile::setPermissions(document.url.toLocalFile(), QFile::ReadOwner))
+        return document;
+
+    document.window = std::make_unique<MainWindow>(QStringList());
+    document.window->setAttribute(Qt::WA_DeleteOnClose, false);
+    document.editor = openFile(document.window.get(), document.url);
+    if (document.editor == nullptr)
+        return document;
+    auto typing = document.editor->setValue("new text\n");
+    if (!QTest::qWaitFor([&typing] { return !typing.isPending(); }, kEditorPageTimeoutMs) || !typing.isFulfilled())
+        document.editor = nullptr;
+    return document;
+}
+
+// Starts saving a document of its window, as File > Save does for a file that already has a name.
+static QtPromise::QPromise<int> saveDocumentOf(const ProtectedDocument& document)
+{
+    EditorTabWidget* tabWidget = document.window->topEditorContainer()->currentTabWidget();
+    return document.window->getDocEngine()->saveDocument(tabWidget, tabWidget->indexOf(document.editor));
+}
+
+// Ensures saving as root runs pkexec without blocking the window, and copies with a command line that a directory at
+// the target cannot redirect. Before the fix the GUI thread waited for pkexec with waitForFinished(-1), so the window
+// froze while the password dialog was open, and cp was called without --no-target-directory.
+void NotepadqqTest::savingAsRootDoesNotBlockTheWindow()
+{
+#if !defined(Q_OS_LINUX)
+    QSKIP("Checks the GNU cp command line that Notepadqq uses on Linux");
+#else
+    QTemporaryDir directory;
+    QTemporaryDir binDirectory;
+    QVERIFY(directory.isValid() && binDirectory.isValid());
+    const QByteArray path = qgetenv("PATH");
+    const auto restorePath = qScopeGuard([&path] { qputenv("PATH", path); });
+    const ProtectedDocument document = openProtectedDocument(directory, binDirectory, copyingPkexecBody(binDirectory));
+    QVERIFY(document.editor != nullptr);
+
+    QStringList boxes;
+    QTimer answerer;
+    answerWriteErrors(answerer, boxes);
+    // A timer ticking every 50 ms shows whether the event loop kept running while pkexec took its second.
+    QElapsedTimer clock;
+    qint64 lastTick = 0;
+    qint64 longestGap = 0;
+    QTimer ticker;
+    connect(&ticker, &QTimer::timeout, this, [&] {
+        longestGap = std::max(longestGap, clock.elapsed() - lastTick);
+        lastTick = clock.elapsed();
+    });
+    clock.start();
+    ticker.start(50);
+
+    const std::optional<int> result = answerOf(saveDocumentOf(document));
+    ticker.stop();
+
+    QCOMPARE(result.value_or(-1), static_cast<int>(DocEngine::saveFileResult_Saved));
+    QCOMPARE(fileText(document.url.toLocalFile()), QString("new text\n"));
+    QCOMPARE(boxes.size(), 1);
+    QVERIFY2(longestGap < 700, qPrintable(QString("The event loop stood still for %1 ms").arg(longestGap)));
+
+    // pkexec got: cp --no-target-directory -- <prepared file> <target>
+    const QStringList arguments = fileText(binDirectory.filePath("arguments")).split('\n', Qt::SkipEmptyParts);
+    QCOMPARE(arguments.size(), 5);
+    QVERIFY(arguments.at(0).endsWith("/cp"));
+    QCOMPARE(arguments.mid(1, 2), QStringList({"--no-target-directory", "--"}));
+    QCOMPARE(arguments.at(4), document.url.toLocalFile());
+    QTRY_VERIFY_WITH_TIMEOUT(isCleanOf(document.editor), kEditorPageTimeoutMs);
+#endif
+}
+
+// Ensures dismissing the authentication dialog cancels the save quietly. pkexec exits with 126 then; before the fix
+// that counted as a failed write, and the error dialog came up again.
+void NotepadqqTest::dismissingRootAuthenticationCancelsSave()
+{
+#if !defined(Q_OS_UNIX) || defined(Q_OS_MACOS)
+    QSKIP("Notepadqq uses pkexec only on Unix systems other than macOS");
+#else
+    QTemporaryDir directory;
+    QTemporaryDir binDirectory;
+    QVERIFY(directory.isValid() && binDirectory.isValid());
+    const QByteArray path = qgetenv("PATH");
+    const auto restorePath = qScopeGuard([&path] { qputenv("PATH", path); });
+    const ProtectedDocument document = openProtectedDocument(directory, binDirectory, "exit 126\n");
+    QVERIFY(document.editor != nullptr);
+
+    QStringList boxes;
+    QTimer answerer;
+    answerWriteErrors(answerer, boxes);
+
+    const std::optional<int> result = answerOf(saveDocumentOf(document));
+
+    QCOMPARE(result.value_or(-1), static_cast<int>(DocEngine::saveFileResult_Canceled));
+    QCOMPARE(boxes.size(), 1);
+    QCOMPARE(fileText(document.url.toLocalFile()), QString("old text\n"));
+    QVERIFY(!isCleanOf(document.editor));
+#endif
+}
+
+// Ensures text typed while the password dialog is open keeps the document dirty. Saving as root no longer blocks the
+// window, so the user can type meanwhile; that text is not in the file and must not be marked as saved.
+void NotepadqqTest::editingWhileSavingAsRootKeepsDocumentDirty()
+{
+#if !defined(Q_OS_UNIX) || defined(Q_OS_MACOS)
+    QSKIP("Notepadqq uses pkexec only on Unix systems other than macOS");
+#else
+    QTemporaryDir directory;
+    QTemporaryDir binDirectory;
+    QVERIFY(directory.isValid() && binDirectory.isValid());
+    const QByteArray path = qgetenv("PATH");
+    const auto restorePath = qScopeGuard([&path] { qputenv("PATH", path); });
+    const ProtectedDocument document = openProtectedDocument(directory, binDirectory, copyingPkexecBody(binDirectory));
+    QVERIFY(document.editor != nullptr);
+
+    QStringList boxes;
+    QTimer answerer;
+    answerWriteErrors(answerer, boxes);
+    // Types as soon as pkexec runs, i.e. while the password dialog would be open; pkexec writes its arguments first.
+    QPointer<EditorNS::Editor> editor = document.editor;
+    const QString pkexecStarted = binDirectory.filePath("arguments");
+    QTimer typist;
+    connect(&typist, &QTimer::timeout, this, [&typist, editor, pkexecStarted] {
+        if (!QFile::exists(pkexecStarted))
+            return;
+        typist.stop();
+        if (editor)
+            editor->setValue("newer text\n");
+    });
+    typist.start(20);
+
+    const std::optional<int> result = answerOf(saveDocumentOf(document));
+
+    QCOMPARE(result.value_or(-1), static_cast<int>(DocEngine::saveFileResult_Saved));
+    QCOMPARE(fileText(document.url.toLocalFile()), QString("new text\n"));
+    // The page answers in order: once this generation arrives, the check after saving has been answered as well.
+    QVERIFY(answerOf(document.editor->getHistoryGeneration()).has_value());
+    QVERIFY(!isCleanOf(document.editor));
+    QCOMPARE(valueOf(document.editor), QString("newer text\n"));
+#endif
 }
 
 QTEST_MAIN(NotepadqqTest)
