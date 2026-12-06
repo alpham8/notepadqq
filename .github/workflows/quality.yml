@@ -43,12 +43,14 @@ jobs:
           - os: ubuntu-24.04
             preset: ci
             packages_file: .github/ci/ubuntu-24.04-packages.txt
+            cmake_args: -DNQQ_WARNINGS_AS_ERRORS=ON
           - os: ubuntu-24.04
             preset: release
             packages_file: .github/ci/ubuntu-24.04-packages.txt
           - os: ubuntu-24.04-arm
             preset: ci
             packages_file: .github/ci/ubuntu-24.04-packages.txt
+            cmake_args: -DNQQ_WARNINGS_AS_ERRORS=ON
           - os: ubuntu-24.04-arm
             preset: release
             packages_file: .github/ci/ubuntu-24.04-packages.txt
@@ -85,7 +87,7 @@ jobs:
 
       - name: Configure
         shell: bash
-        run: cmake --preset ${{ matrix.preset }}
+        run: cmake --preset ${{ matrix.preset }} ${{ matrix.cmake_args }}
 
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }} --parallel
