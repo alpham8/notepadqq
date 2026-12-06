@@ -15,6 +15,8 @@
 #include <QXmlStreamReader>
 #include <QtTest>
 
+#include <memory>
+
 class NotepadqqTest : public QObject {
     Q_OBJECT
 
@@ -176,10 +178,11 @@ void NotepadqqTest::sessionSaveFailureKeepsPreviousSession()
     const QString sessionPath = directory.filePath("session.xml");
     const QString cachePath = directory.filePath("tabCache");
 
-    auto* window = new MainWindow(QStringList());
+    // unique_ptr also deletes the window when a QVERIFY returns early; a leaked window crashes Qt at exit.
+    auto window = std::make_unique<MainWindow>(QStringList());
     window->setAttribute(Qt::WA_DeleteOnClose, false);
 
-    setUnsavedText(window, "first unsaved text");
+    setUnsavedText(window.get(), "first unsaved text");
     QVERIFY(Sessions::saveSession(window->getDocEngine(), window->topEditorContainer(), sessionPath, cachePath));
     const QStringList firstCacheFiles = cacheFilePathsIn(sessionPath);
     QCOMPARE(firstCacheFiles.size(), 1);
@@ -188,15 +191,14 @@ void NotepadqqTest::sessionSaveFailureKeepsPreviousSession()
     QVERIFY(QFile::setPermissions(sessionPath, QFile::ReadOwner));
     if (QFileInfo(sessionPath).isWritable()) {
         QFile::setPermissions(sessionPath, QFile::ReadOwner | QFile::WriteOwner);
-        delete window;
         QSKIP("File permissions are not enforced for this user (root?)");
     }
 
-    setUnsavedText(window, "second unsaved text");
+    setUnsavedText(window.get(), "second unsaved text");
     const bool secondSaveSucceeded =
         Sessions::saveSession(window->getDocEngine(), window->topEditorContainer(), sessionPath, cachePath);
     QFile::setPermissions(sessionPath, QFile::ReadOwner | QFile::WriteOwner);
-    delete window;
+    window.reset();
 
     QVERIFY(!secondSaveSucceeded);
     QCOMPARE(cacheFilePathsIn(sessionPath), firstCacheFiles);
@@ -211,14 +213,14 @@ void NotepadqqTest::sessionSaveKeepsOnlyCurrentCacheFiles()
     const QString sessionPath = directory.filePath("session.xml");
     const QString cachePath = directory.filePath("tabCache");
 
-    auto* window = new MainWindow(QStringList());
+    auto window = std::make_unique<MainWindow>(QStringList());
     window->setAttribute(Qt::WA_DeleteOnClose, false);
 
-    setUnsavedText(window, "first unsaved text");
+    setUnsavedText(window.get(), "first unsaved text");
     QVERIFY(Sessions::saveSession(window->getDocEngine(), window->topEditorContainer(), sessionPath, cachePath));
-    setUnsavedText(window, "second unsaved text");
+    setUnsavedText(window.get(), "second unsaved text");
     QVERIFY(Sessions::saveSession(window->getDocEngine(), window->topEditorContainer(), sessionPath, cachePath));
-    delete window;
+    window.reset();
 
     const QStringList cacheFiles = cacheFilePathsIn(sessionPath);
     QCOMPARE(cacheFiles.size(), 1);
@@ -235,14 +237,14 @@ void NotepadqqTest::sessionSaveKeepsSessionFileInsideCacheDirectory()
     const QString cachePath = directory.filePath("window_1");
     const QString sessionPath = cachePath + "/window.xml";
 
-    auto* window = new MainWindow(QStringList());
+    auto window = std::make_unique<MainWindow>(QStringList());
     window->setAttribute(Qt::WA_DeleteOnClose, false);
 
-    setUnsavedText(window, "first unsaved text");
+    setUnsavedText(window.get(), "first unsaved text");
     QVERIFY(Sessions::saveSession(window->getDocEngine(), window->topEditorContainer(), sessionPath, cachePath));
-    setUnsavedText(window, "second unsaved text");
+    setUnsavedText(window.get(), "second unsaved text");
     QVERIFY(Sessions::saveSession(window->getDocEngine(), window->topEditorContainer(), sessionPath, cachePath));
-    delete window;
+    window.reset();
 
     QVERIFY(QFileInfo::exists(sessionPath));
     const QStringList cacheFiles = cacheFilePathsIn(sessionPath);
@@ -270,19 +272,18 @@ void NotepadqqTest::sessionRestoresUnsavedTextFromCache()
     const QString sessionPath = directory.filePath("session.xml");
     const QString cachePath = directory.filePath("tabCache");
 
-    auto* window = new MainWindow(QStringList());
+    auto window = std::make_unique<MainWindow>(QStringList());
     window->setAttribute(Qt::WA_DeleteOnClose, false);
-    setUnsavedText(window, "restored unsaved text");
+    setUnsavedText(window.get(), "restored unsaved text");
     QVERIFY(Sessions::saveSession(window->getDocEngine(), window->topEditorContainer(), sessionPath, cachePath));
-    delete window;
+    window.reset();
 
-    auto* restored = new MainWindow(QStringList());
+    const auto restored = std::make_unique<MainWindow>(QStringList());
     restored->setAttribute(Qt::WA_DeleteOnClose, false);
     Sessions::loadSession(restored->getDocEngine(), restored->topEditorContainer(), sessionPath);
 
     // Session tabs load in the background, so wait until the cached text shows up.
-    QTRY_VERIFY_WITH_TIMEOUT(windowShowsText(restored, "restored unsaved text"), 10000);
-    delete restored;
+    QTRY_VERIFY_WITH_TIMEOUT(windowShowsText(restored.get(), "restored unsaved text"), 10000);
 }
 
 QTEST_MAIN(NotepadqqTest)
