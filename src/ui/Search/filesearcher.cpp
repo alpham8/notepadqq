@@ -13,7 +13,7 @@
  * @brief matchesWholeWord Returns true if the substring at data.mid(index,matchLength) is a whole word.
  *                         This means it's preceded and followed by either a whitespace, symbol or punctuation.
  */
-bool matchesWholeWord(int index, int matchLength, const QString& data)
+bool matchesWholeWord(qsizetype index, qsizetype matchLength, const QString& data)
 {
     QChar boundary;
 
@@ -79,13 +79,13 @@ DocResult FileSearcher::searchPlainText(const SearchConfig& config, const QStrin
     DocResult results;
 
     const Qt::CaseSensitivity caseSense = config.matchCase ? Qt::CaseSensitive : Qt::CaseInsensitive;
-    const std::vector<int> linePosition = SearchHelpers::linePositions(content);
+    const std::vector<qsizetype> linePosition = SearchHelpers::linePositions(content);
     const QString searchString = (config.searchMode == SearchConfig::ModePlainTextSpecialChars)
                                      ? SearchString::unescape(config.searchString)
                                      : config.searchString;
 
-    const int matchLength = searchString.length();
-    int offset = 0;
+    const qsizetype matchLength = searchString.length();
+    qsizetype offset = 0;
 
     while ((offset = content.indexOf(searchString, offset, caseSense)) != -1) {
         if (config.matchWord && !matchesWholeWord(offset, matchLength, content)) {
@@ -96,9 +96,9 @@ DocResult FileSearcher::searchPlainText(const SearchConfig& config, const QStrin
         // std::upper_bound returns an iterator to the first item greater than 'offset'. This is the line after the
         // match. Subtract 1 to get the line the match is on.
         const auto it = std::upper_bound(linePosition.begin(), linePosition.end(), offset);
-        const int line = std::distance(linePosition.begin(), it);
-        const int lineStart = linePosition[line - 1];
-        const int lineEnd = linePosition[line];
+        const qsizetype line = std::distance(linePosition.begin(), it);
+        const qsizetype lineStart = linePosition[line - 1];
+        const qsizetype lineEnd = linePosition[line];
 
         MatchResult result;
         result.lineNumber = line;
@@ -119,8 +119,8 @@ DocResult FileSearcher::searchRegExp(const QRegularExpression& regex, const QStr
 {
     DocResult results;
 
-    int offset = 0;
-    std::vector<int> linePosition = SearchHelpers::linePositions(content);
+    qsizetype offset = 0;
+    std::vector<qsizetype> linePosition = SearchHelpers::linePositions(content);
 
     QRegularExpressionMatch match;
     for (;;) {
@@ -131,9 +131,9 @@ DocResult FileSearcher::searchRegExp(const QRegularExpression& regex, const QStr
 
         offset = match.capturedStart();
         const auto it = std::upper_bound(linePosition.begin(), linePosition.end(), offset);
-        const int line = std::distance(linePosition.begin(), it);
-        const int lineStart = linePosition[line - 1];
-        const int lineEnd = linePosition[line];
+        const qsizetype line = std::distance(linePosition.begin(), it);
+        const qsizetype lineStart = linePosition[line - 1];
+        const qsizetype lineEnd = linePosition[line];
 
         MatchResult result;
         result.lineNumber = line;
@@ -146,7 +146,7 @@ DocResult FileSearcher::searchRegExp(const QRegularExpression& regex, const QStr
 
         // Advance at least by one to avoit infinite loops when capturing
         // empty expressions.
-        offset += std::max(1, result.matchLength);
+        offset += std::max<qsizetype>(1, result.matchLength);
     }
 
     results.regexCaptureGroupCount = regex.captureCount();
@@ -179,11 +179,11 @@ void FileSearcher::run()
     while (it.hasNext())
         fileList << it.next();
 
-    const int listSize = fileList.size();
+    const qsizetype listSize = fileList.size();
     emit resultProgress(0, listSize);
 
     // Start the actual search
-    int count = 0;
+    qsizetype count = 0;
     for (const auto& fileName : fileList) {
         if (isInterruptionRequested())
             break;

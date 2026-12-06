@@ -294,7 +294,7 @@ public:
 
     QtPromise::QPromise<QString> getCurrentWord();
 
-    void setSelection(int fromLine, int fromCol, int toLine, int toCol);
+    void setSelection(qsizetype fromLine, qsizetype fromCol, qsizetype toLine, qsizetype toCol);
 
     QtPromise::QPromise<int> lineCount();
 

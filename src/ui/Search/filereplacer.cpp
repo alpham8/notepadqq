@@ -15,7 +15,7 @@ FileReplacer::FileReplacer(const SearchResult& results, const QString& replaceme
 void FileReplacer::replaceAll(const DocResult& doc, QString& content, const QString& replacement)
 {
     struct BackReference {
-        int pos;
+        qsizetype pos;
         int num;
     };
 
@@ -28,8 +28,8 @@ void FileReplacer::replaceAll(const DocResult& doc, QString& content, const QStr
     // Leave any references to non-existing capture groups alone.
     // Only supports numbered references of up to 9. No named or relative references.
     if (doc.regexCaptureGroupCount > 0) {
-        const int alen = replacement.length();
-        int idx = 0;
+        const qsizetype alen = replacement.length();
+        qsizetype idx = 0;
         while ((idx = replacement.indexOf('\\', idx)) != -1) {
             if (idx == alen - 1)
                 break;
@@ -84,7 +84,7 @@ void FileReplacer::replaceAll(const DocResult& doc, QString& content, const QStr
 
 void FileReplacer::run()
 {
-    int count = 0;
+    qsizetype count = 0;
 
     for (const DocResult& docResult : m_searchResult.results) {
         if (isInterruptionRequested())

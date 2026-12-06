@@ -54,7 +54,7 @@ signals:
      * @brief resultProgress Emitted periodically. 'current' is the number of successful replacements done,
      *                       'total' is the total number of replacements to be done.
      */
-    void resultProgress(int current, int total);
+    void resultProgress(qsizetype current, qsizetype total);
     void resultReady();
 
 private:

@@ -49,7 +49,7 @@ public:
     bool resolve(unsigned int id, const QVariant& data);
 
     /** Returns the number of requests that have not yet been settled. */
-    int pendingCount() const;
+    qsizetype pendingCount() const;
 
     /** Removes all pending entries before rejecting them with std::runtime_error. */
     void rejectAll();

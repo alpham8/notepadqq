@@ -7,7 +7,7 @@
 
 class SearchHelpers {
 public:
-    static std::vector<int> linePositions(const QString& data);
+    static std::vector<qsizetype> linePositions(const QString& data);
 
     enum class SearchMode { PlainText = 1, SpecialChars = 2, Regex = 3 };
 

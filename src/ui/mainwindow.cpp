@@ -260,7 +260,7 @@ void MainWindow::changeEvent(QEvent* e)
     if (e->type() == QEvent::ActivationChange) {
         if (isActiveWindow()) {
             if (m_instances.length() > 0 && m_instances.last() != this) {
-                int pos = m_instances.indexOf(this);
+                const qsizetype pos = m_instances.indexOf(this);
                 if (pos > -1) {
                     // Move this instance at the end of the list
                     m_instances.move(pos, m_instances.length() - 1);
@@ -887,7 +887,7 @@ QtPromise::QPromise<QString> MainWindow::currentWordOrSelection()
 
 void MainWindow::currentWordOnlineSearch(const QString& searchUrl)
 {
-    currentWordOrSelection().then([=, this](QString term) {
+    currentWordOrSelection().then([=](QString term) {
         if (!term.isNull() && !term.isEmpty()) {
             QUrl phpHelp = QUrl(searchUrl.arg(QString(QUrl::toPercentEncoding(term))));
             QDesktopServices::openUrl(phpHelp);
@@ -949,7 +949,7 @@ void MainWindow::on_actionOpen_file_triggered()
 
 void MainWindow::on_actionOpen_in_another_window_triggered()
 {
-    currentWordOrSelections().then([=, this](QStringList terms) {
+    currentWordOrSelections().then([=](QStringList terms) {
         if (!terms.isEmpty()) {
             terms.prepend(QApplication::arguments().first());
 

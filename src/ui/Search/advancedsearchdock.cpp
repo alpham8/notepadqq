@@ -738,8 +738,8 @@ AdvancedSearchDock::AdvancedSearchDock(MainWindow* mainWindow)
     // Connect right-hand side buttons
     connect(m_btnClose, &QAbstractButton::clicked, dockWidget, &QDockWidget::close);
     connect(m_btnDockUndock, &QPushButton::clicked, this, [this]() {
-        if (QDockWidget* dockWidget = m_dockWidget.data()) {
-            dockWidget->setFloating(!dockWidget->isFloating());
+        if (QDockWidget* dock = m_dockWidget.data()) {
+            dock->setFloating(!dock->isFloating());
         }
     });
 
@@ -954,7 +954,7 @@ void AdvancedSearchDock::showReplaceDialog(const SearchResult& filteredResults, 
     QMessageBox* msgBox = new QMessageBox(QApplication::activeWindow());
 
     connect(w, &FileReplacer::resultReady, msgBox, &QMessageBox::close);
-    connect(w, &FileReplacer::resultProgress, msgBox, [msgBox](int curr, int total) {
+    connect(w, &FileReplacer::resultProgress, msgBox, [msgBox](qsizetype curr, qsizetype total) {
         msgBox->setInformativeText(tr("Matches in %1 of %2 files replaced.").arg(curr).arg(total));
     });
     connect(msgBox, &QMessageBox::buttonClicked, w, &FileReplacer::cancel);
@@ -974,11 +974,11 @@ void AdvancedSearchDock::showReplaceDialog(const SearchResult& filteredResults, 
 
     if (!success) {
         const QVector<QString>& errors = w->getErrors();
-        const int numErrors = errors.size();
-        const int maxCount = std::min(numErrors, 8);
+        const qsizetype numErrors = errors.size();
+        const qsizetype maxCount = std::min<qsizetype>(numErrors, 8);
         QString errorString = tr("Replacing was unsuccessful for %1 file(s):\n").arg(numErrors);
 
-        for (int i = 0; i < maxCount; i++) {
+        for (qsizetype i = 0; i < maxCount; i++) {
             errorString += "\"" + errors[i] + "\"\n";
         }
         if (numErrors > 8)

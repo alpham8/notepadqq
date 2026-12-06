@@ -57,7 +57,7 @@ bool AsyncRequestTracker::resolve(unsigned int id, const QVariant& data)
     return true;
 }
 
-int AsyncRequestTracker::pendingCount() const
+qsizetype AsyncRequestTracker::pendingCount() const
 { return m_pendingRequests.size(); }
 
 void AsyncRequestTracker::rejectAll()

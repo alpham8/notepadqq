@@ -24,10 +24,10 @@ enum Enum { Continue, Break };
  * promises can be returned in order to resp. break or continue the loop.
  * @return A promise which is fulfilled when the loop terminates.
  */
-QtPromise::QPromise<PForResult::Enum> pFor(int start,
-    int end,
+QtPromise::QPromise<PForResult::Enum> pFor(qsizetype start,
+    qsizetype end,
     std::function<QtPromise::QPromise<PForResult::Enum>(
-        int i, QtPromise::QPromise<PForResult::Enum> _break, QtPromise::QPromise<PForResult::Enum> _continue)>
+        qsizetype i, QtPromise::QPromise<PForResult::Enum> _break, QtPromise::QPromise<PForResult::Enum> _continue)>
         iteration);
 
 #endif // GLOBALS_H

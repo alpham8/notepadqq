@@ -27,19 +27,20 @@ QString MatchResult::getMatchString() const
 
 QString MatchResult::getPreMatchString(bool fullText) const
 {
-    const int pos = positionInLine;
+    const qsizetype pos = positionInLine;
 
     // Cut off part of the text if it is too long and the caller did not request full text
     if (!fullText && pos > CUTOFF_LENGTH)
-        return "..." + matchLineString.mid(std::max(0, pos - CUTOFF_LENGTH), std::min(CUTOFF_LENGTH, pos));
+        return "..." + matchLineString.mid(
+                           std::max<qsizetype>(0, pos - CUTOFF_LENGTH), std::min<qsizetype>(CUTOFF_LENGTH, pos));
     else
         return matchLineString.left(pos);
 }
 
 QString MatchResult::getPostMatchString(bool fullText) const
 {
-    const int end = matchLineString.length();
-    const int pos = positionInLine + matchLength;
+    const qsizetype end = matchLineString.length();
+    const qsizetype pos = positionInLine + matchLength;
 
     if (!fullText && end - pos > CUTOFF_LENGTH)
         return matchLineString.mid(pos, CUTOFF_LENGTH) + "...";

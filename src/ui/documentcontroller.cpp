@@ -533,7 +533,7 @@ void DocumentController::documentLoaded(
         const QUrl newUrl = editor->filePath();
         QList<QVariant> recentDocs = m_settings.General.getRecentDocuments();
         recentDocs.insert(0, QVariant(newUrl));
-        for (int i = recentDocs.count() - 1; i >= 1; --i) {
+        for (qsizetype i = recentDocs.count() - 1; i >= 1; --i) {
             if (newUrl == recentDocs[i].toUrl())
                 recentDocs.removeAt(i);
         }

@@ -308,7 +308,7 @@ void CppCorrectnessTest::deferredCallbackIsDiscardedWhenContextIsDestroyed()
 void CppCorrectnessTest::localSocketProbeDoesNotLeakFailedConnection()
 {
     QObject owner;
-    const int before = owner.findChildren<QLocalSocket*>().size();
+    const qsizetype before = owner.findChildren<QLocalSocket*>().size();
     QVERIFY(LocalSocketHelpers::probe(
                 &owner, QStringLiteral("nqq-nonexistent-socket"), [](QLocalSocket*) { return false; }) == nullptr);
     QCOMPARE(owner.findChildren<QLocalSocket*>().size(), before);
@@ -1000,19 +1000,19 @@ void CppCorrectnessTest::statsPostAbortsStalledReplies()
 void CppCorrectnessTest::linePositions_data()
 {
     QTest::addColumn<QString>("data");
-    QTest::addColumn<std::vector<int>>("expected");
+    QTest::addColumn<std::vector<qsizetype>>("expected");
 
-    QTest::newRow("empty") << "" << std::vector<int>({0, 0});
-    QTest::newRow("no-line-break") << "abc" << std::vector<int>({0, 3});
-    QTest::newRow("terminal-lf") << "abc\n" << std::vector<int>({0, 4, 4});
-    QTest::newRow("terminal-cr") << "abc\r" << std::vector<int>({0, 4, 4});
-    QTest::newRow("crlf") << "a\r\nb" << std::vector<int>({0, 3, 4});
+    QTest::newRow("empty") << "" << std::vector<qsizetype>({0, 0});
+    QTest::newRow("no-line-break") << "abc" << std::vector<qsizetype>({0, 3});
+    QTest::newRow("terminal-lf") << "abc\n" << std::vector<qsizetype>({0, 4, 4});
+    QTest::newRow("terminal-cr") << "abc\r" << std::vector<qsizetype>({0, 4, 4});
+    QTest::newRow("crlf") << "a\r\nb" << std::vector<qsizetype>({0, 3, 4});
 }
 
 void CppCorrectnessTest::linePositions()
 {
     QFETCH(QString, data);
-    QFETCH(std::vector<int>, expected);
+    QFETCH(std::vector<qsizetype>, expected);
 
     QCOMPARE(SearchHelpers::linePositions(data), expected);
 }

@@ -433,10 +433,10 @@ QList<std::pair<Editor*, QtPromise::QPromise<Editor*>>> DocEngine::loadDocuments
 
                 resolve(editor);
             });
-        }).then([](Editor* editor) {
-            if (editor)
-                editor->isLoading = false;
-            return editor;
+        }).then([](Editor* loadedEditor) {
+            if (loadedEditor)
+                loadedEditor->isLoading = false;
+            return loadedEditor;
         });
 
         loadedEditors.append(std::make_pair(editor.data(), continuationP));
@@ -467,7 +467,7 @@ QtPromise::QPromise<void> DocEngine::loadDocuments(const DocEngine::DocumentLoad
     // the first one in the list.
     auto isFirstDocument = std::make_shared<bool>(true);
 
-    return pFor(0, fileNames.count(), [=, this](int i, auto _break, auto _continue) {
+    return pFor(0, fileNames.count(), [=, this](qsizetype i, auto _break, auto _continue) {
         const QUrl& url = fileNames[i];
 
         if (url.isEmpty())
@@ -1145,7 +1145,8 @@ DocEngine::DecodedText DocEngine::decodeText(const QByteArray& contents)
 DocEngine::DecodedText DocEngine::decodeText(const QByteArray& contents, QTextCodec* codec, bool contentHasBOM)
 {
     QTextCodec::ConverterState state;
-    const QString text = codec->toUnicode(contents.constData(), contents.size(), &state);
+    // QTextCodec only takes an int length.
+    const QString text = codec->toUnicode(contents.constData(), static_cast<int>(contents.size()), &state);
 
     DecodedText ret;
     ret.bom = contentHasBOM;

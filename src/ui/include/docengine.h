@@ -48,9 +48,9 @@ public:
             this->urls << url;
             return *this;
         }
-        DocumentLoader& setUrls(const QList<QUrl>& urls)
+        DocumentLoader& setUrls(const QList<QUrl>& newUrls)
         {
-            this->urls = urls;
+            this->urls = newUrls;
             return *this;
         }
 

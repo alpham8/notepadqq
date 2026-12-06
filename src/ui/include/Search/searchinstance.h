@@ -78,7 +78,7 @@ signals:
     void itemInteracted(const DocResult& doc, const MatchResult* result, SearchUserInteraction type);
 
 private:
-    void onSearchProgress(int processed, int total);
+    void onSearchProgress(qsizetype processed, qsizetype total);
     void onSearchCompleted();
 
     bool m_isSearchInProgress = true; // Search is started in the constructor so it can default to true

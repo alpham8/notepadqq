@@ -83,7 +83,7 @@ RunPreferences::RunPreferences(QWidget* parent, Qt::WindowFlags f)
     m_commands->setHorizontalHeaderLabels((QStringList() << tr("Text") << tr("Command")));
     m_commands->setSelectionMode(QAbstractItemView::SingleSelection);
     m_commands->setItemDelegate(delegate);
-    m_commands->setRowCount(cmdData.size() + 1);
+    m_commands->setRowCount(static_cast<int>(cmdData.size()) + 1);
 
     int workRow = 0;
     QMapIterator<QString, QString> it(cmdData);
