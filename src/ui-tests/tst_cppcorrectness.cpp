@@ -6,6 +6,7 @@
 #include "include/Search/filesearcher.h"
 #include "include/Search/searchhelpers.h"
 #include "include/commandlineopenruntime.h"
+#include "include/dbusactivation.h"
 #include "include/docengine.h"
 #include "include/documentcontroller.h"
 #include "include/editoruicontroller.h"
@@ -16,6 +17,7 @@
 #include "include/statsruntime.h"
 #include "include/uithemepalette.h"
 
+#include <QDBusConnection>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -32,6 +34,7 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QTimer>
 #include <QtTest>
 
@@ -230,6 +233,10 @@ private Q_SLOTS:
     void statsPostAbortsStalledReplies();
     void statsReportLeavesOutExtensionNames();
     void statsRequestDeclaresJson();
+    void dbusActivationHandsCommandLineToRunningInstance();
+    void dbusActivationFindsNoRunningInstance();
+    void dbusActivationLetsOnlyOneInstanceRegister();
+    void dbusActivationIgnoresEmptyCommandLine();
     void localSocketProbeDoesNotLeakFailedConnection();
     void localSocketDeletesAcceptedPeerAfterDisconnect();
     void localCommunicationRoundTripsMessage();
@@ -1053,6 +1060,135 @@ void CppCorrectnessTest::statsRequestDeclaresJson()
 
     QCOMPARE(request.header(QNetworkRequest::ContentTypeHeader).toString(), QStringLiteral("application/json"));
     QCOMPARE(request.url(), QUrl(QStringLiteral("https://example.invalid/post")));
+}
+
+// A bus name for one D-Bus test, unique to this process, so that no test reaches a real Notepadqq on the session bus.
+static QString testServiceName(const QString& test)
+{ return QStringLiteral("com.notepadqq.NotepadqqTest.p%1.%2").arg(QCoreApplication::applicationPid()).arg(test); }
+
+// A connection of its own to the session bus; the tests use two, one per simulated process.
+static QDBusConnection testConnection(const QString& name)
+{ return QDBusConnection::connectToBus(QDBusConnection::SessionBus, name); }
+
+// Plays the running Notepadqq: a DBusActivation on a thread of its own. sendToRunningInstance() waits without an event
+// loop, so in a single test process only a second thread can answer, just as another process would.
+class RunningInstance {
+public:
+    RunningInstance(const QDBusConnection& connection, const QString& serviceName)
+        : activation(new DBusActivation(connection, serviceName))
+    {
+    }
+
+    ~RunningInstance()
+    {
+        // The instance belongs to its thread once started; it has to be deleted there.
+        if (!thread.isRunning()) {
+            delete activation;
+            return;
+        }
+        QMetaObject::invokeMethod(activation, [this] { delete activation; }, Qt::BlockingQueuedConnection);
+        thread.quit();
+        thread.wait();
+    }
+
+    // Registers the instance and starts answering calls on its thread.
+    bool start()
+    {
+        if (!activation->registerInstance())
+            return false;
+        activation->moveToThread(&thread);
+        thread.start();
+        return true;
+    }
+
+    DBusActivation* activation;
+    QThread thread;
+};
+
+// Ensures a newly started process hands its command line to the running instance over the session bus and does not
+// need the local socket. Before, the D-Bus path existed but was never compiled.
+void CppCorrectnessTest::dbusActivationHandsCommandLineToRunningInstance()
+{
+    if (!QDBusConnection::sessionBus().isConnected())
+        QSKIP("No D-Bus session bus");
+    const QString serviceName = testServiceName("Handover");
+    QDBusConnection primaryConnection = testConnection("nqq-test-handover-primary");
+    QDBusConnection clientConnection = testConnection("nqq-test-handover-client");
+
+    QStringList receivedDirectories;
+    QList<QStringList> receivedCommandLines;
+    {
+        RunningInstance running(primaryConnection, serviceName);
+        // The signal is emitted on the instance's thread; queue it to this one, where the lists live.
+        connect(
+            running.activation,
+            &DBusActivation::receivedArguments,
+            this,
+            [&](const QString& workingDirectory, const QStringList& arguments) {
+                receivedDirectories.append(workingDirectory);
+                receivedCommandLines.append(arguments);
+            },
+            Qt::QueuedConnection);
+        QVERIFY(running.start());
+
+        DBusActivation client(clientConnection, serviceName);
+        QVERIFY(client.sendToRunningInstance("/home/user/projects", {"notepadqq", "notes.txt"}));
+        QTRY_COMPARE(receivedCommandLines.size(), 1);
+    }
+
+    QCOMPARE(receivedDirectories, QStringList({"/home/user/projects"}));
+    QCOMPARE(receivedCommandLines.first(), QStringList({"notepadqq", "notes.txt"}));
+    QDBusConnection::disconnectFromBus("nqq-test-handover-primary");
+    QDBusConnection::disconnectFromBus("nqq-test-handover-client");
+}
+
+// Ensures a process finds out at once that no instance runs, so that it becomes the running instance itself.
+void CppCorrectnessTest::dbusActivationFindsNoRunningInstance()
+{
+    if (!QDBusConnection::sessionBus().isConnected())
+        QSKIP("No D-Bus session bus");
+    QDBusConnection clientConnection = testConnection("nqq-test-none-client");
+
+    DBusActivation client(clientConnection, testServiceName("Nobody"));
+    QElapsedTimer elapsed;
+    elapsed.start();
+
+    QVERIFY(!client.sendToRunningInstance("/tmp", {"notepadqq"}));
+    // The bus answers at once that the name has no owner; the five seconds for a busy instance do not apply.
+    QVERIFY(elapsed.elapsed() < 2000);
+    QDBusConnection::disconnectFromBus("nqq-test-none-client");
+}
+
+// Ensures only one process can become the running instance; the second one falls back to handing over its command
+// line.
+void CppCorrectnessTest::dbusActivationLetsOnlyOneInstanceRegister()
+{
+    if (!QDBusConnection::sessionBus().isConnected())
+        QSKIP("No D-Bus session bus");
+    const QString serviceName = testServiceName("Twice");
+    QDBusConnection firstConnection = testConnection("nqq-test-twice-first");
+    QDBusConnection secondConnection = testConnection("nqq-test-twice-second");
+
+    DBusActivation first(firstConnection, serviceName);
+    DBusActivation second(secondConnection, serviceName);
+
+    QVERIFY(first.registerInstance());
+    QVERIFY(!second.registerInstance());
+    QDBusConnection::disconnectFromBus("nqq-test-twice-first");
+    QDBusConnection::disconnectFromBus("nqq-test-twice-second");
+}
+
+// Ensures a call without a command line, which no Notepadqq process sends, opens nothing.
+void CppCorrectnessTest::dbusActivationIgnoresEmptyCommandLine()
+{
+    DBusActivation activation(QDBusConnection(QStringLiteral("nqq-test-not-connected")), testServiceName("Empty"));
+    int received = 0;
+    connect(&activation, &DBusActivation::receivedArguments, this, [&received] { ++received; });
+
+    QTest::ignoreMessage(QtWarningMsg, "Ignored a D-Bus activation without a command line.");
+    activation.receive("/tmp", {});
+
+    QCOMPARE(received, 0);
 }
 
 void CppCorrectnessTest::linePositions_data()

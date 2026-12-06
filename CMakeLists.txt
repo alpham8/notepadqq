@@ -69,6 +69,7 @@ set(NQQ_APP_SOURCES
     src/ui/EditorNS/bannerindentationdetected.cpp
     src/ui/frmindentationmode.cpp
     src/ui/singleapplication.cpp
+    src/ui/dbusactivation.cpp
     src/ui/localcommunication.cpp
     src/ui/Search/frmsearchreplace.cpp
     src/ui/Search/searchstring.cpp
@@ -129,6 +130,7 @@ set(NQQ_APP_HEADERS
     src/ui/include/EditorNS/languageservice.h
     src/ui/include/frmindentationmode.h
     src/ui/include/singleapplication.h
+    src/ui/include/dbusactivation.h
     src/ui/include/localcommunication.h
     src/ui/include/Search/frmsearchreplace.h
     src/ui/include/Search/advancedsearchdock.h
@@ -454,6 +456,8 @@ if(NQQ_BUILD_TESTS)
         src/ui/Search/searchobjects.cpp
         src/ui/Search/searchstring.cpp
         src/ui/statsruntime.cpp
+        src/ui/dbusactivation.cpp
+        src/ui/include/dbusactivation.h
         src/ui/localsockethelpers.cpp
         src/ui/include/localsockethelpers.h
         src/ui/localcommunication.cpp

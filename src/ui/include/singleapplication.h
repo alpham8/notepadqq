@@ -2,18 +2,24 @@
 #define SINGLEAPPLICATION_H
 
 #include <QApplication>
-#ifndef USE_DBUS
 #include <QLocalServer>
-#endif
+
+class DBusActivation;
+
 /**
- * @brief QApplication subclass which, using local sockets, makes sure only
- *        one instance of the application is running at the same time.
+ * @brief QApplication subclass which makes sure only one instance of the application is running at the same time.
+ *        A newly started process hands its command line to the running instance and exits. On a D-Bus session bus
+ *        this goes through DBusActivation; without one, through a local socket.
  */
 class SingleApplication : public QApplication {
     Q_OBJECT
 public:
     explicit SingleApplication(int& argc, char** argv);
 
+    /**
+     * @brief Makes this process the instance that receives the command lines of processes started later: over the
+     *        D-Bus session bus if one is available, through a local socket otherwise.
+     */
     void startServer();
 
     /**
@@ -26,11 +32,14 @@ public:
 signals:
     void receivedArguments(const QString& workingDirectory, const QStringList& arguments);
 
-#ifdef USE_DBUS
-public slots:
-    Q_SCRIPTABLE void receive(const QString& workingDirectory, const QStringList& arguments);
-#else
 private:
+    /**
+     * @brief Returns the D-Bus side of the single instance, created on first use: connecting to the session bus is
+     *        I/O, which the constructor must not do.
+     */
+    DBusActivation* dbusActivation();
+
+    DBusActivation* m_dbusActivation = nullptr;
     QLocalServer* m_localServer = nullptr;
 
     bool sendCommandLineArguments(QLocalSocket* socket);
@@ -49,7 +58,6 @@ private:
      */
     void processClientMessages(QLocalSocket* connection, bool& expectingArguments);
     QString socketNameForUser();
-#endif
 };
 
 #endif // SINGLEAPPLICATION_H
