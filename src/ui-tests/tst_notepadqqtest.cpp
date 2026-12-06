@@ -13,6 +13,8 @@
 #include <QTextCodec>
 #include <QtTest>
 
+#include <memory>
+
 class NotepadqqTest : public QObject {
     Q_OBJECT
 
@@ -66,16 +68,17 @@ static EditorUiController* editorUiController(MainWindow* window)
 // Ensures accepted close disconnects container and direct-editor callbacks before deferred deletion.
 void NotepadqqTest::acceptedCloseDisconnectsEditorUiController()
 {
-    auto* window = new MainWindow(QStringList());
+    // unique_ptr also deletes the window when a QVERIFY returns early; a leaked window crashes Qt at exit.
+    const auto window = std::make_unique<MainWindow>(QStringList());
     window->setAttribute(Qt::WA_DeleteOnClose, false);
 
-    QPointer<EditorUiController> controller = editorUiController(window);
+    QPointer<EditorUiController> controller = editorUiController(window.get());
     QVERIFY(controller);
     EditorNS::Editor* editor = window->currentEditor();
     EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
     const int tab = tabWidget->currentIndex();
     QCloseEvent closeEvent;
-    QCoreApplication::sendEvent(window, &closeEvent);
+    QCoreApplication::sendEvent(window.get(), &closeEvent);
     QVERIFY(closeEvent.isAccepted());
     QVERIFY(controller);
 
@@ -94,22 +97,20 @@ void NotepadqqTest::acceptedCloseDisconnectsEditorUiController()
         Q_ARG(QString, QStringLiteral("plaintext")),
         Q_ARG(QString, QStringLiteral("Plain Text"))));
     QCOMPARE(window->windowTitle(), sentinelTitle);
-
-    delete window;
 }
 
 // Ensures direct deletion tears down the controller before MainWindow's QObject destruction phase.
 void NotepadqqTest::directWindowDeletionDestroysEditorUiControllerFirst()
 {
-    auto* window = new MainWindow(QStringList());
-    EditorUiController* controller = editorUiController(window);
+    auto window = std::make_unique<MainWindow>(QStringList());
+    EditorUiController* controller = editorUiController(window.get());
     QVERIFY(controller);
 
     QStringList destructionOrder;
     connect(controller, &QObject::destroyed, this, [&destructionOrder] { destructionOrder.append("controller"); });
-    connect(window, &QObject::destroyed, this, [&destructionOrder] { destructionOrder.append("window"); });
+    connect(window.get(), &QObject::destroyed, this, [&destructionOrder] { destructionOrder.append("window"); });
 
-    delete window;
+    window.reset();
 
     QCOMPARE(destructionOrder, QStringList({"controller", "window"}));
 }
