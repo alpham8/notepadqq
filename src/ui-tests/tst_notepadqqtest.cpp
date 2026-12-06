@@ -25,11 +25,13 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QString>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolButton>
+#include <QWheelEvent>
 #include <QXmlStreamReader>
 #include <QtTest>
 
@@ -54,6 +56,8 @@ private Q_SLOTS:
     void acceptedCloseDisconnectsEditorUiController();
     void acceptedCloseKeepsTabWidgetDestroyedObservers();
     void directWindowDeletionDestroysEditorUiControllerFirst();
+    void ctrlWheelZoomsInFineSteps_data();
+    void ctrlWheelZoomsInFineSteps();
     void advancedSearchDockOwnsAllItsWidgets();
     void advancedSearchDockTogglesReplaceOptions();
     void openingFileReplacesUntouchedNewTab();
@@ -1090,6 +1094,51 @@ void NotepadqqTest::advancedSearchDockTogglesReplaceOptions()
     QVERIFY(replaceText->isVisibleTo(dock));
     toggle->setChecked(false);
     QVERIFY(!replaceText->isVisibleTo(dock));
+}
+
+void NotepadqqTest::ctrlWheelZoomsInFineSteps_data()
+{
+    QTest::addColumn<int>("angleDelta");
+    QTest::addColumn<int>("eventCount");
+    QTest::addColumn<bool>("isCtrlPressed");
+    QTest::addColumn<double>("expectedZoomChange");
+
+    // Touchpads and high-resolution wheels split one notch (120) into several small events. Before the fix
+    // angleDelta().y() / 120 was an integer division, so each of these events changed the zoom by 0.
+    QTest::newRow("touchpad steps") << 15 << 8 << true << 0.1;
+    QTest::newRow("mouse wheel notch") << 120 << 1 << true << 0.1;
+    QTest::newRow("zoom out") << -120 << 2 << true << -0.2;
+    QTest::newRow("without Ctrl") << 120 << 1 << false << 0.0;
+}
+
+// Ensures Ctrl + wheel zooms by 0.1 per notch, however the notch is split into events.
+void NotepadqqTest::ctrlWheelZoomsInFineSteps()
+{
+    QFETCH(int, angleDelta);
+    QFETCH(int, eventCount);
+    QFETCH(bool, isCtrlPressed);
+    QFETCH(double, expectedZoomChange);
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    EditorUiController* controller = editorUiController(window.get());
+    QVERIFY(controller);
+    // Leave the default zoom behind for the following tests, even if a check fails.
+    const auto restoreZoom = qScopeGuard([controller] { controller->restoreDefaultZoom(); });
+
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    const int tab = tabWidget->currentIndex();
+    const qreal zoomBefore = tabWidget->editor(tab)->zoomFactor();
+    const Qt::KeyboardModifiers modifiers = isCtrlPressed ? Qt::ControlModifier : Qt::NoModifier;
+
+    for (int i = 0; i < eventCount; ++i) {
+        const QPointF position(10, 10);
+        QWheelEvent event(
+            position, position, QPoint(), QPoint(0, angleDelta), Qt::NoButton, modifiers, Qt::NoScrollPhase, false);
+        controller->handleMouseWheel(tabWidget, tab, &event);
+    }
+
+    QVERIFY2(qAbs(tabWidget->editor(tab)->zoomFactor() - (zoomBefore + expectedZoomChange)) < 1e-6,
+        qPrintable(QString("zoom went from %1 to %2").arg(zoomBefore).arg(tabWidget->editor(tab)->zoomFactor())));
 }
 
 QTEST_MAIN(NotepadqqTest)
