@@ -92,6 +92,24 @@ void NotepadqqTest::cleanupTestCase()
 void NotepadqqTest::editorPathIsHtml()
 { QVERIFY(Notepadqq::editorPath().endsWith(".html")); }
 
+// How long a test waits for an editor page: a fresh page can take a long time to load (QtWebEngine 6.4, sanitizers),
+// and the editor itself lets requests wait two minutes for it.
+constexpr int kEditorPageTimeoutMs = 120000;
+
+// Waits for the editor page's answer to a query; empty if it did not answer in time.
+template <typename T> static std::optional<T> answerOf(QtPromise::QPromise<T> query)
+{
+    auto result = std::make_shared<std::optional<T>>();
+    query.then([result](const T& value) { *result = value; });
+    if (!QTest::qWaitFor([&result] { return result->has_value(); }, kEditorPageTimeoutMs))
+        return std::nullopt;
+    return *result;
+}
+
+// Reads the editor's text through the promise API, waiting as long as a slow editor page needs.
+static QString valueOf(EditorNS::Editor* editor)
+{ return answerOf(editor->valueP()).value_or(QString()); }
+
 // Returns the real editor UI controller owned directly by the window.
 static EditorUiController* editorUiController(MainWindow* window)
 {
@@ -115,7 +133,7 @@ void NotepadqqTest::acceptedCloseDisconnectsEditorUiController()
     const int tab = tabWidget->currentIndex();
     // Closing saves the session first, which asks the editor pages for their state; the first close request is
     // declined and the window closes itself once that is done.
-    QTRY_VERIFY_WITH_TIMEOUT(window->close(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(window->close(), kEditorPageTimeoutMs);
     QVERIFY(controller);
 
     const QString sentinelTitle("closed-window-sentinel");
@@ -161,24 +179,6 @@ static QUrl writeTextFile(const QTemporaryDir& directory, const QString& name, c
         return QUrl();
     return QUrl::fromLocalFile(file.fileName());
 }
-
-// How long a test waits for an editor page: a fresh page can take a long time to load (QtWebEngine 6.4, sanitizers),
-// and the editor itself lets requests wait two minutes for it.
-constexpr int kEditorPageTimeoutMs = 120000;
-
-// Waits for the editor page's answer to a query; empty if it did not answer in time.
-template <typename T> static std::optional<T> answerOf(QtPromise::QPromise<T> query)
-{
-    auto result = std::make_shared<std::optional<T>>();
-    query.then([result](const T& value) { *result = value; });
-    if (!QTest::qWaitFor([&result] { return result->has_value(); }, kEditorPageTimeoutMs))
-        return std::nullopt;
-    return *result;
-}
-
-// Reads the editor's text through the promise API, waiting as long as a slow editor page needs.
-static QString valueOf(EditorNS::Editor* editor)
-{ return answerOf(editor->valueP()).value_or(QString()); }
 
 // Reads whether the document is clean without the blocking isClean().
 static bool isCleanOf(EditorNS::Editor* editor)
