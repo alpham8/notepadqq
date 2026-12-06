@@ -191,6 +191,11 @@ public:
     void goToLine();
 
 private:
+    /**
+     * @brief Sets the window title if it changed.
+     * @param title New title; the application name if null.
+     */
+    void setWindowTitle(const QString& title);
     /// Synchronizes individual symbol preferences with the Show All Characters action.
     bool updateSymbols(bool visible);
 

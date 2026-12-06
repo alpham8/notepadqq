@@ -48,6 +48,7 @@ private Q_SLOTS:
     void sessionSaveRunsWithoutNestedEventLoop();
     void closingTabWhileSessionSavesIsSafe();
     void autosaveWritesAndRemovesBackup();
+    void switchingTabsUpdatesTitleWithoutNestedEventLoop();
 
 private:
     QTemporaryDir m_settingsDirectory;
@@ -493,6 +494,36 @@ void NotepadqqTest::autosaveWritesAndRemovesBackup()
 
     BackupService::disableAutosave();
     QTRY_VERIFY_WITH_TIMEOUT(!QDir(backupPath).exists(), kEditorPageTimeoutMs);
+}
+
+// Ensures switching tabs does not run a nested event loop for the window title, and the title still marks a document
+// with unsaved changes. Before the fix the title asked the editor page with the blocking isClean().
+void NotepadqqTest::switchingTabsUpdatesTitleWithoutNestedEventLoop()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QUrl url = writeTextFile(directory, "titled.txt", "text\n");
+    QVERIFY(!url.isEmpty());
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    auto loading = window->getDocEngine()->getDocumentLoader().setUrl(url).setTabWidget(tabWidget).execute();
+    QTRY_VERIFY_WITH_TIMEOUT(!loading.isPending(), kEditorPageTimeoutMs);
+    EditorNS::Editor* fileEditor = tabWidget->editor(tabWidget->findOpenEditorByUrl(url));
+    auto typing = fileEditor->setValue("changed\n");
+    QTRY_VERIFY_WITH_TIMEOUT(typing.isFulfilled(), kEditorPageTimeoutMs);
+
+    window->getDocEngine()->addNewDocument("other", true, tabWidget);
+    QTRY_VERIFY_WITH_TIMEOUT(!window->windowTitle().startsWith("titled.txt"), kEditorPageTimeoutMs);
+
+    // A zero timer only fires when an event loop runs, so it shows whether switching ran one.
+    bool timerFired = false;
+    QTimer::singleShot(0, this, [&timerFired] { timerFired = true; });
+    tabWidget->setCurrentWidget(fileEditor);
+    QVERIFY(!timerFired);
+
+    QTRY_VERIFY_WITH_TIMEOUT(window->windowTitle().startsWith("titled.txt*"), kEditorPageTimeoutMs);
 }
 
 QTEST_MAIN(NotepadqqTest)
