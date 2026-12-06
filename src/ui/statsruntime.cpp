@@ -5,6 +5,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QTimer>
+#include <QUrl>
 
 namespace StatsRuntime {
 
@@ -18,6 +19,24 @@ QNetworkAccessManager* manager()
 }
 
 } // namespace
+
+QJsonObject reportBody(const Report& report)
+{
+    QJsonObject body;
+    body["version"] = report.version;
+    body["qt_version"] = report.qtVersion;
+    body["os"] = report.os;
+    body["os_version"] = report.osVersion;
+    body["extension_count"] = report.extensionCount;
+    return body;
+}
+
+QNetworkRequest reportRequest(const QUrl& endpoint)
+{
+    QNetworkRequest request(endpoint);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    return request;
+}
 
 bool isTransmissionDue(qint64 lastSeconds, qint64 nowSeconds)
 { return (nowSeconds - lastSeconds) >= 7 * 24 * 60 * 60; }

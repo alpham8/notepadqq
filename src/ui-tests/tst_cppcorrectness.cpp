@@ -15,6 +15,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QIODevice>
+#include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QNetworkAccessManager>
@@ -214,6 +215,8 @@ private Q_SLOTS:
     void statsTransmissionDueUsesSeconds();
     void statsPostDeletesFinishedReplies();
     void statsPostAbortsStalledReplies();
+    void statsReportLeavesOutExtensionNames();
+    void statsRequestDeclaresJson();
     void localSocketProbeDoesNotLeakFailedConnection();
     void localSocketDeletesAcceptedPeerAfterDisconnect();
     void extensionOwnsRuntimeProcessForImmediateDestruction();
@@ -620,6 +623,36 @@ void CppCorrectnessTest::statsPostAbortsStalledReplies()
     QPointer<QNetworkReply> reply = StatsRuntime::post(&manager, request, QByteArrayLiteral("{}"), 20ms);
     QVERIFY(reply);
     QTRY_VERIFY_WITH_TIMEOUT(reply.isNull(), 2000);
+}
+
+// Ensures a statistics report carries only the number of extensions. Before the fix it also sent their names, and the
+// name of a private extension can be unique to its user, which contradicts "anonymous statistics".
+void CppCorrectnessTest::statsReportLeavesOutExtensionNames()
+{
+    StatsRuntime::Report report;
+    report.version = QStringLiteral("2.1.0");
+    report.qtVersion = QStringLiteral("6.4.2");
+    report.os = QStringLiteral("ubuntu");
+    report.osVersion = QStringLiteral("24.04");
+    report.extensionCount = 3;
+
+    const QJsonObject body = StatsRuntime::reportBody(report);
+
+    QStringList keys = body.keys();
+    keys.sort();
+    QCOMPARE(keys, QStringList({"extension_count", "os", "os_version", "qt_version", "version"}));
+    QCOMPARE(body.value("extension_count").toInt(), 3);
+    QCOMPARE(body.value("version").toString(), QStringLiteral("2.1.0"));
+}
+
+// Ensures the report is posted as JSON. Before the fix the request declared application/javascript, i.e. executable
+// code, for a JSON body.
+void CppCorrectnessTest::statsRequestDeclaresJson()
+{
+    const QNetworkRequest request = StatsRuntime::reportRequest(QUrl(QStringLiteral("https://example.invalid/post")));
+
+    QCOMPARE(request.header(QNetworkRequest::ContentTypeHeader).toString(), QStringLiteral("application/json"));
+    QCOMPARE(request.url(), QUrl(QStringLiteral("https://example.invalid/post")));
 }
 
 void CppCorrectnessTest::linePositions_data()

@@ -53,42 +53,24 @@ void Stats::check()
     }
     settings.General.setLastStatisticTransmissionTime(currentUnixTimestamp());
 
-    QJsonObject data;
-    data["version"] = QString(POINTVERSION);
+    StatsRuntime::Report report;
+    report.version = QString(POINTVERSION);
 #ifndef BUILD_SNAP
-    data["qt_version"] = QString(qVersion());
+    report.qtVersion = QString(qVersion());
 #else
-    data["qt_version"] = QString(qVersion()) + " (Snap)";
+    report.qtVersion = QString(qVersion()) + " (Snap)";
 #endif
+    report.os = QSysInfo::productType();
+    report.osVersion = QSysInfo::productVersion();
+    report.extensionCount = Extensions::ExtensionsLoader::loadedExtensions().count();
 
-#if QT_VERSION >= 0x050400
-    data["os"] = QSysInfo::productType();
-    data["os_version"] = QSysInfo::productVersion();
-#endif
-
-    auto extensions = Extensions::ExtensionsLoader::loadedExtensions();
-    QJsonArray exts;
-    for (const auto& ext : extensions.values()) {
-        exts.append(ext->name());
-    }
-
-    data["extensions"] = QString(QJsonDocument(exts).toJson(QJsonDocument::Compact));
-    data["extension_count"] = extensions.count();
-
-    Stats::remoteApiSend(data);
+    Stats::remoteApiSend(StatsRuntime::reportBody(report));
 }
 
 void Stats::remoteApiSend(const QJsonObject& data)
 {
-    QUrl url("https://notepadqq.com/api/stat/post.php");
-    QNetworkRequest request(url);
-
-    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/javascript");
-
-    QJsonDocument doc;
-    doc.setObject(data);
-
-    StatsRuntime::post(request, doc.toJson(QJsonDocument::Compact));
+    const QNetworkRequest request = StatsRuntime::reportRequest(QUrl("https://notepadqq.com/api/stat/post.php"));
+    StatsRuntime::post(request, QJsonDocument(data).toJson(QJsonDocument::Compact));
 }
 
 void Stats::askUserPermission()
