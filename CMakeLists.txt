@@ -407,6 +407,8 @@ if(NQQ_BUILD_TESTS)
         src/ui/include/EditorNS/asyncrequesttracker.h
         src/ui/Search/filesearcher.cpp
         src/ui/include/Search/filesearcher.h
+        src/ui/Search/filereplacer.cpp
+        src/ui/include/Search/filereplacer.h
         src/ui/Search/searchhelpers.cpp
         src/ui/Search/searchobjects.cpp
         src/ui/Search/searchstring.cpp

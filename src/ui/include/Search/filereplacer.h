@@ -22,9 +22,10 @@ public:
     FileReplacer(const SearchResult& results, const QString& replacement);
 
     /**
-     * @brief cancel Orders the FileSearcher to stop searching at the earliest convenience.
+     * @brief cancel Orders the FileReplacer to stop replacing at the earliest convenience. Safe to call from any
+     *        thread: it uses QThread's interruption flag, which is atomic.
      */
-    void cancel() { m_wantToStop = true; }
+    void cancel() { requestInterruption(); }
 
     /**
      * @brief hasErrors Returns true if any errors have been encountered during the execution of the thread.
@@ -59,8 +60,6 @@ signals:
 private:
     SearchResult m_searchResult;
     QString m_replacement;
-
-    bool m_wantToStop = false;
     QVector<QString> m_failedFiles;
 };
 

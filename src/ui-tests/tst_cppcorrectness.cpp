@@ -2,6 +2,7 @@
 #include "include/EditorNS/defer.h"
 #include "include/EditorNS/editor.h"
 #include "include/Extensions/extension.h"
+#include "include/Search/filereplacer.h"
 #include "include/Search/filesearcher.h"
 #include "include/Search/searchhelpers.h"
 #include "include/commandlineopenruntime.h"
@@ -26,6 +27,7 @@
 #include <QTimer>
 #include <QtTest>
 
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <memory>
@@ -190,7 +192,20 @@ DocEngine::DecodedText DocEngine::readToString(QFile* file)
     }
 
     decoded.text = QString::fromUtf8(file->readAll());
+    file->close(); // Like the real implementation, so the same QFile can be written afterwards.
     return decoded;
+}
+
+// Writes UTF-8 without the codec and BOM handling of the real DocEngine, which these tests do not need.
+bool DocEngine::writeFromString(QIODevice* io, const DecodedText& write)
+{
+    if (!io->open(QIODevice::WriteOnly))
+        return false;
+
+    const QByteArray data = write.text.toUtf8();
+    const bool isWritten = io->write(data) == data.size();
+    io->close();
+    return isWritten;
 }
 
 class CppCorrectnessTest : public QObject {
@@ -210,6 +225,7 @@ private Q_SLOTS:
     void editorQueuesOneWayMessagesUntilReadyTransitionCompletes();
     void deferredCallbackIsDiscardedWhenContextIsDestroyed();
     void cancellationRequestsInterruptionAndStopsFilesystemSearch();
+    void fileReplacerStopsAfterCancelFromAnotherThread();
     void searchPlainText_handlesContentEndingInLf();
     void statsTransmissionDueUsesSeconds();
     void statsPostDeletesFinishedReplies();
@@ -582,6 +598,67 @@ void CppCorrectnessTest::cancellationRequestsInterruptionAndStopsFilesystemSearc
     QVERIFY(searcher->wait(2000));
     QVERIFY(searcher->getResult().results.size() < 200);
     delete searcher;
+}
+
+// Ensures cancel(), called from the GUI thread while the replacer runs, stops it before the next file. cancel()
+// used to set a plain bool that the worker thread read without synchronization, a data race; it now uses
+// QThread's interruption flag like FileSearcher.
+void CppCorrectnessTest::fileReplacerStopsAfterCancelFromAnotherThread()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+
+    constexpr int fileCount = 30;
+    SearchConfig config;
+    config.searchString = QStringLiteral("foo");
+    SearchResult searchResult;
+    for (int i = 0; i < fileCount; ++i) {
+        const QString path = directory.filePath(QStringLiteral("file-%1.txt").arg(i));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("foo\n");
+        DocResult matches = FileSearcher::searchPlainText(config, QStringLiteral("foo\n"));
+        matches.docType = DocResult::TypeFile;
+        matches.fileName = path;
+        searchResult.results.append(matches);
+    }
+
+    FileReplacer replacer(searchResult, QStringLiteral("bar"));
+
+    // resultProgress() is emitted from the worker thread after every 10th file. A direct connection holds the
+    // worker there until the GUI thread has called cancel(), so the cancellation lands while the thread runs.
+    std::promise<void> progressReported;
+    std::future<void> progressFuture = progressReported.get_future();
+    std::promise<void> cancelled;
+    std::shared_future<void> cancelledFuture = cancelled.get_future().share();
+    std::atomic<bool> isFirstProgress{true};
+    connect(
+        &replacer,
+        &FileReplacer::resultProgress,
+        &replacer,
+        [&](int, int) {
+            if (!isFirstProgress.exchange(false))
+                return;
+            progressReported.set_value();
+            cancelledFuture.wait();
+        },
+        Qt::DirectConnection);
+
+    replacer.start();
+    QCOMPARE(progressFuture.wait_for(10s), std::future_status::ready);
+    replacer.cancel();
+    cancelled.set_value();
+    QVERIFY(replacer.wait(10000));
+
+    // Files 1-10 were processed (the 10th after the progress signal); the remaining 20 must be untouched. Only
+    // untouched files are counted, so the check does not depend on the replacement itself.
+    int untouchedFiles = 0;
+    for (int i = 0; i < fileCount; ++i) {
+        QFile file(directory.filePath(QStringLiteral("file-%1.txt").arg(i)));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        untouchedFiles += file.readAll() == "foo\n" ? 1 : 0;
+    }
+    QCOMPARE(untouchedFiles, fileCount - 10);
 }
 
 void CppCorrectnessTest::searchPlainText_handlesContentEndingInLf()
