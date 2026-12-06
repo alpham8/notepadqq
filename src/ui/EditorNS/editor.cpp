@@ -333,6 +333,11 @@ QtPromise::QPromise<void> Editor::setValue(const QString& value)
     return asyncSendMessageWithResultP("C_CMD_SET_VALUE", value).then([]() {});
 }
 
+QtPromise::QPromise<QString> Editor::valueP()
+{
+    return asyncSendMessageWithResultP("C_FUN_GET_VALUE").then([](QVariant v) { return v.toString(); });
+}
+
 QString Editor::value()
 { return asyncSendMessageWithResult("C_FUN_GET_VALUE").get().toString(); }
 

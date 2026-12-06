@@ -221,6 +221,15 @@ public:
     bool write(QUrl outFileName, Editor* editor);
 
     /**
+     * @brief Writes text that was taken from an editor beforehand, so that the editor page need not be asked
+     *        again. Used for session caches, whose editors may be closed by the time the files are written.
+     * @param outFileName Local file to create or overwrite.
+     * @param content Text with the document's line endings already applied, plus its codec and BOM setting.
+     * @return true if the file was written completely.
+     */
+    bool write(QUrl outFileName, const DecodedText& content);
+
+    /**
      * @brief getNewDocumentName
      * @return Returns a QString with a fitting name for a new document tab.
      */

@@ -6,6 +6,7 @@
 #include <QString>
 #include <QStringList>
 #include <QUrl>
+#include <QtPromise>
 
 class DocEngine;
 class EditorTabWidget;
@@ -53,8 +54,12 @@ public:
     /// Shows the folder picker and opens its non-hidden, non-backup files.
     void openFolder();
 
-    /// Saves cached session data or checks all documents before the window closes.
-    bool prepareToClose();
+    /**
+     * @brief Saves cached session data or checks all documents before the window closes.
+     * @return Settles with true once the window may close, or with false if the user chose to keep it open.
+     *         Saving the session asks every editor page for its state, so this settles a little later.
+     */
+    QtPromise::QPromise<bool> prepareToClose();
 
     /// Closes one tab using the requested removal and prompting policy.
     int closeTab(EditorTabWidget* tabWidget, int tab, bool remove, bool force);
@@ -120,8 +125,11 @@ public:
     QUrl stringToUrl(const QString& fileName, const QString& workingDirectory = QString()) const;
 
 private:
-    /// Persists the current tabs to the recovery cache, allowing retry or ignore on failure.
-    bool saveTabsToCache();
+    /**
+     * @brief Persists the current tabs to the recovery cache, allowing retry or ignore on failure.
+     * @return Settles with true if the tabs were saved or the user chose to go on without them, false to abort.
+     */
+    QtPromise::QPromise<bool> saveTabsToCache();
 
     /// Confirms every dirty tab can be finalized without removing it.
     bool finalizeAllTabs();

@@ -208,7 +208,21 @@ private slots:
     void on_actionToggle_To_Former_Tab_triggered();
 
 private:
+    /** Where the window is in closing; see closeEvent(). */
+    enum class CloseState {
+        Open,      ///< Not closing.
+        Preparing, ///< Saving the session or checking the documents; further close requests wait for it.
+        Ready,     ///< Prepared; the next close request is accepted.
+    };
+
+    /**
+     * @brief Starts saving the session or checking the documents before the window closes. Closes the window once
+     *        that is done, or leaves it open if the user chose so.
+     */
+    void startPreparingToClose();
+
     static QList<MainWindow*> m_instances;
+    CloseState m_closeState = CloseState::Open;
 
     Ui::MainWindow* ui;
     QToolBar* m_mainToolBar = nullptr;

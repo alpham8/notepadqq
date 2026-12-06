@@ -8,10 +8,13 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLatin1StringView>
+#include <QPointer>
 #include <QTextCodec>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
 
+#include <map>
+#include <memory>
 #include <vector>
 
 /* Session XML structure:
@@ -252,14 +255,108 @@ void SessionWriter::addTabData(const TabData& td)
     m_writer.writeEndElement();
 }
 
-namespace Sessions {
+namespace {
 
-bool saveSession(DocEngine* docEngine, TopEditorContainer* editorContainer, QString sessionPath, QString cacheDirPath)
+/** State of one editor, taken from its editor page before a session is written. */
+struct EditorSnapshot {
+    QPointer<Editor> editor; ///< The editor the snapshot was taken from; null once it is closed.
+    bool isClean = true;
+    IndentationMode indentation;
+    QPair<int, int> cursorPosition;
+    QPair<int, int> scrollPosition;
+    DocEngine::DecodedText content; ///< Text with the document's line endings; only taken for unsaved documents.
+};
+
+/** Snapshots of the editors of one window, by editor. */
+using EditorSnapshots = std::map<const Editor*, EditorSnapshot>;
+
+/** Where a session goes: the session file, and the directory for unsaved documents (none if empty). */
+struct SessionFiles {
+    QString sessionPath;
+    QString cacheDirPath;
+};
+
+/**
+ * @brief Asks one editor page for everything a session needs, without waiting.
+ * @param editor Editor to ask; may be closed while its page answers.
+ * @param withContent Whether to take the text of an unsaved document, for the session cache.
+ * @return Settles with the snapshot; rejected if the page does not answer in time or the editor is closed first.
+ */
+QtPromise::QPromise<EditorSnapshot> takeSnapshot(Editor* editor, bool withContent)
 {
-    if (editorContainer == nullptr) {
-        return false;
-    }
+    QPointer<Editor> guarded = editor;
+    auto snapshot = std::make_shared<EditorSnapshot>();
+    snapshot->editor = editor;
+    snapshot->content.codec = editor->codec();
+    snapshot->content.bom = editor->bom();
+    const QString lineEnding = editor->endOfLineSequence();
 
+    return editor->isCleanP()
+        .then([guarded, snapshot](bool isClean) {
+            snapshot->isClean = isClean;
+            return guarded ? guarded->indentationModeP() : QtPromise::QPromise<IndentationMode>::reject(0);
+        })
+        .then([guarded, snapshot](const IndentationMode& indentation) {
+            snapshot->indentation = indentation;
+            return guarded ? guarded->cursorPositionP() : QtPromise::QPromise<QPair<int, int>>::reject(0);
+        })
+        .then([guarded, snapshot](const QPair<int, int>& cursorPosition) {
+            snapshot->cursorPosition = cursorPosition;
+            return guarded ? guarded->scrollPositionP() : QtPromise::QPromise<QPair<int, int>>::reject(0);
+        })
+        .then([guarded, snapshot, withContent](const QPair<int, int>& scrollPosition) {
+            snapshot->scrollPosition = scrollPosition;
+            if (!withContent || snapshot->isClean)
+                return QtPromise::QPromise<QString>::resolve(QString());
+            return guarded ? guarded->valueP() : QtPromise::QPromise<QString>::reject(0);
+        })
+        .then([snapshot, lineEnding](QString text) {
+            snapshot->content.text = text.replace("\n", lineEnding);
+            return *snapshot;
+        });
+}
+
+/**
+ * @brief Takes snapshots of all editors of a window. The pages are asked all at once.
+ * @param editorContainer Window whose editors to ask.
+ * @param withContent Whether to take the text of unsaved documents.
+ * @return Settles with the snapshots of the editors that still exist; a tab closed meanwhile drops out. Rejected if
+ *         a page that still exists did not answer, because its unsaved text could not be kept then.
+ */
+QtPromise::QPromise<std::shared_ptr<EditorSnapshots>> takeSnapshots(
+    TopEditorContainer* editorContainer, bool withContent)
+{
+    auto snapshots = std::make_shared<EditorSnapshots>();
+    QVector<QtPromise::QPromise<void>> pending;
+
+    editorContainer->forEachEditor([&](const int, const int, EditorTabWidget*, Editor* editor) {
+        QPointer<Editor> guarded = editor;
+        pending.append(takeSnapshot(editor, withContent)
+                .then([snapshots, editor](const EditorSnapshot& snapshot) { (*snapshots)[editor] = snapshot; })
+                .fail([guarded]() {
+                    return guarded ? QtPromise::QPromise<void>::reject(0) : QtPromise::QPromise<void>::resolve();
+                }));
+        return true;
+    });
+
+    return QtPromise::all(pending).then([snapshots]() { return snapshots; });
+}
+
+/**
+ * @brief Writes the session file and the cache of unsaved documents from snapshots taken beforehand.
+ * @param docEngine Writes the cached documents.
+ * @param editorContainer Window whose views and tabs are saved; tabs without a snapshot are left out.
+ * @param snapshots State of the editors, from takeSnapshots().
+ * @param files Session file and cache directory.
+ * @return Whether the save has been successful.
+ */
+bool writeSession(DocEngine* docEngine,
+    TopEditorContainer* editorContainer,
+    const EditorSnapshots& snapshots,
+    const SessionFiles& files)
+{
+    const QString& sessionPath = files.sessionPath;
+    const QString& cacheDirPath = files.cacheDirPath;
     const bool cacheModifiedFiles = !cacheDirPath.isEmpty();
 
     QDir cacheDir;
@@ -297,10 +394,15 @@ bool saveSession(DocEngine* docEngine, TopEditorContainer* editorContainer, QStr
 
         for (int j = 0; j < tabCount; j++) {
             auto editor = tabWidget->editor(j);
-            bool isClean = true;
-            editor->isCleanP().wait().tap([&](bool _isClean) { isClean = _isClean; });
+            const auto snapshotEntry = snapshots.find(editor);
+            // A tab opened while the editor pages answered is saved with the next session.
+            if (snapshotEntry == snapshots.end() || snapshotEntry->second.editor != editor)
+                continue;
+
+            const EditorSnapshot& snapshot = snapshotEntry->second;
+            bool isClean = snapshot.isClean;
             bool isOrphan = editor->filePath().isEmpty();
-            IndentationMode indentInfo = editor->indentationMode();
+            IndentationMode indentInfo = snapshot.indentation;
 
             if (isOrphan && !cacheModifiedFiles)
                 continue; // Don't save temporary files if we're not caching tabs
@@ -313,7 +415,7 @@ bool saveSession(DocEngine* docEngine, TopEditorContainer* editorContainer, QStr
 
                 td.cacheFilePath = cacheFilePath.toLocalFile();
 
-                if (!docEngine->write(cacheFilePath, editor)) {
+                if (!docEngine->write(cacheFilePath, snapshot.content)) {
                     return false;
                 }
             } else if (isOrphan) {
@@ -325,8 +427,8 @@ bool saveSession(DocEngine* docEngine, TopEditorContainer* editorContainer, QStr
             td.filePath = !isOrphan ? editor->filePath().toLocalFile() : "";
 
             // Finally save other misc information about the tab.
-            const auto& cursorPos = editor->cursorPosition();
-            const auto& scrollPos = editor->scrollPosition();
+            const auto& cursorPos = snapshot.cursorPosition;
+            const auto& scrollPos = snapshot.scrollPosition;
             td.cursorX = cursorPos.first;
             td.cursorY = cursorPos.second;
             td.scrollX = scrollPos.first;
@@ -368,6 +470,30 @@ bool saveSession(DocEngine* docEngine, TopEditorContainer* editorContainer, QStr
         sessionWriter.addViewData(view);
 
     return true;
+}
+
+} // namespace
+
+namespace Sessions {
+
+QtPromise::QPromise<bool> saveSession(
+    DocEngine* docEngine, TopEditorContainer* editorContainer, QString sessionPath, QString cacheDirPath)
+{
+    if (editorContainer == nullptr)
+        return QtPromise::QPromise<bool>::resolve(false);
+
+    QPointer<DocEngine> guardedDocEngine = docEngine;
+    QPointer<TopEditorContainer> guardedContainer = editorContainer;
+    const SessionFiles files{sessionPath, cacheDirPath};
+
+    return takeSnapshots(editorContainer, !cacheDirPath.isEmpty())
+        .then([guardedDocEngine, guardedContainer, files](const std::shared_ptr<EditorSnapshots>& snapshots) {
+            // The window may have been closed while its editor pages answered.
+            if (!guardedDocEngine || !guardedContainer)
+                return false;
+            return writeSession(guardedDocEngine, guardedContainer, *snapshots, files);
+        })
+        .fail([]() { return false; });
 }
 
 void loadSession(DocEngine* docEngine, TopEditorContainer* editorContainer, QString sessionPath)

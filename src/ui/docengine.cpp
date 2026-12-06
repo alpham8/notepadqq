@@ -721,6 +721,15 @@ bool DocEngine::write(QUrl outFileName, Editor* editor)
     return result;
 }
 
+bool DocEngine::write(QUrl outFileName, const DecodedText& content)
+{
+    QFile file(outFileName.toLocalFile());
+    const bool result = writeFromString(&file, content);
+    file.close();
+
+    return result;
+}
+
 void DocEngine::reinterpretEncoding(Editor* editor, QTextCodec* codec, bool bom)
 {
     QPair<int, int> scrollPosition = editor->scrollPosition();

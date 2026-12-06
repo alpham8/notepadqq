@@ -186,6 +186,13 @@ public:
     Q_INVOKABLE QString value();
 
     /**
+     * @brief Asks the editor page for its text without waiting for the answer.
+     * @return Settles with the text, lines separated by "\n"; rejected if the page does not answer in time or the
+     *         editor is destroyed first.
+     */
+    QtPromise::QPromise<QString> valueP();
+
+    /**
      * @brief Set custom indentation settings which may be different
      *        from the default tab settings associated with the current
      *        language.

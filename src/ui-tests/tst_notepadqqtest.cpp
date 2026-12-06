@@ -1,6 +1,9 @@
 #include "include/EditorNS/editor.h"
 #include "include/Search/advancedsearchdock.h"
 #include "include/Search/searchobjects.h"
+#include "include/Sessions/backupservice.h"
+#include "include/Sessions/persistentcache.h"
+#include "include/Sessions/sessions.h"
 #include "include/docengine.h"
 #include "include/editoruicontroller.h"
 #include "include/mainwindow.h"
@@ -8,8 +11,9 @@
 #include "include/topeditorcontainer.h"
 
 #include <QAbstractEventDispatcher>
-#include <QCloseEvent>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QPointer>
 #include <QSettings>
 #include <QString>
@@ -41,6 +45,9 @@ private Q_SLOTS:
     void reloadingFileKeepsCursor();
     void openingSearchResultSelectsMatch();
     void closingWindowWhileOpeningSearchResultIsSafe();
+    void sessionSaveRunsWithoutNestedEventLoop();
+    void closingTabWhileSessionSavesIsSafe();
+    void autosaveWritesAndRemovesBackup();
 
 private:
     QTemporaryDir m_settingsDirectory;
@@ -88,9 +95,9 @@ void NotepadqqTest::acceptedCloseDisconnectsEditorUiController()
     EditorNS::Editor* editor = window->currentEditor();
     EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
     const int tab = tabWidget->currentIndex();
-    QCloseEvent closeEvent;
-    QCoreApplication::sendEvent(window, &closeEvent);
-    QVERIFY(closeEvent.isAccepted());
+    // Closing saves the session first, which asks the editor pages for their state; the first close request is
+    // declined and the window closes itself once that is done.
+    QTRY_VERIFY_WITH_TIMEOUT(window->close(), 10000);
     QVERIFY(controller);
 
     const QString sentinelTitle("closed-window-sentinel");
@@ -370,6 +377,105 @@ void NotepadqqTest::closingWindowWhileOpeningSearchResultIsSafe()
     // Let everything that was still pending for the deleted window run.
     QTest::qWait(500);
     QVERIFY(!window);
+}
+
+// Reads a whole text file; empty if it cannot be read.
+static QString fileText(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return QString();
+    return QString::fromUtf8(file.readAll());
+}
+
+// Waits for a promise of the session save and returns its result; false if it did not settle in time.
+static bool savedResult(QtPromise::QPromise<bool> saving)
+{
+    auto result = std::make_shared<std::optional<bool>>();
+    saving.then([result](bool saved) { *result = saved; });
+    QTest::qWaitFor([&result] { return result->has_value(); }, 10000);
+    return result->value_or(false);
+}
+
+// Ensures saving a session returns at once instead of running a nested event loop per editor, and still writes the
+// unsaved text of a tab into the session cache.
+void NotepadqqTest::sessionSaveRunsWithoutNestedEventLoop()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString sessionPath = directory.filePath("session.xml");
+    const QString cachePath = directory.filePath("cache");
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    auto typing = window->currentEditor()->setValue("unsaved text");
+    QTRY_VERIFY_WITH_TIMEOUT(typing.isFulfilled(), 10000);
+
+    // A zero timer only fires when an event loop runs, so it shows whether the call ran one.
+    bool timerFired = false;
+    QTimer::singleShot(0, this, [&timerFired] { timerFired = true; });
+    auto saving = Sessions::saveSession(window->getDocEngine(), window->topEditorContainer(), sessionPath, cachePath);
+    QVERIFY(!timerFired);
+
+    QVERIFY(savedResult(saving));
+    QVERIFY(QFileInfo::exists(sessionPath));
+    const QStringList cacheFiles = QDir(cachePath).entryList(QDir::Files);
+    QCOMPARE(cacheFiles.size(), 1);
+    QCOMPARE(fileText(QDir(cachePath).filePath(cacheFiles.first())), QString("unsaved text"));
+}
+
+// Ensures closing a tab while the session is being saved neither crashes nor fails the save: the closed tab drops out
+// of the session, the other one is kept.
+void NotepadqqTest::closingTabWhileSessionSavesIsSafe()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString sessionPath = directory.filePath("session.xml");
+    const QString cachePath = directory.filePath("cache");
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    auto keptText = window->currentEditor()->setValue("kept text");
+    const int closedTab = window->getDocEngine()->addNewDocument("closed while saving", false, tabWidget);
+    QPointer<EditorNS::Editor> closedEditor = tabWidget->editor(closedTab);
+    auto closedText = closedEditor->setValue("closed text");
+    QTRY_VERIFY_WITH_TIMEOUT(keptText.isFulfilled() && closedText.isFulfilled(), 10000);
+
+    auto saving = Sessions::saveSession(window->getDocEngine(), window->topEditorContainer(), sessionPath, cachePath);
+    // The editor pages have not answered yet; close one of the tabs now.
+    tabWidget->closeEditorTab(tabWidget->indexOf(closedEditor));
+
+    QVERIFY(savedResult(saving));
+    QTRY_VERIFY(closedEditor.isNull());
+    const QStringList cacheFiles = QDir(cachePath).entryList(QDir::Files);
+    QCOMPARE(cacheFiles.size(), 1);
+    QCOMPARE(fileText(QDir(cachePath).filePath(cacheFiles.first())), QString("kept text"));
+}
+
+// Ensures the autosave, which now collects the editor states without waiting, still writes a backup of a window with
+// unsaved text, and that switching it off removes the backup again.
+void NotepadqqTest::autosaveWritesAndRemovesBackup()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    auto typing = window->currentEditor()->setValue("autosaved text");
+    QTRY_VERIFY_WITH_TIMEOUT(typing.isFulfilled(), 10000);
+
+    const QString backupPath = PersistentCache::backupDirPath();
+    const auto backupSessions = [&backupPath] {
+        QStringList sessions;
+        for (const QString& windowDir : QDir(backupPath).entryList(QStringList("window_*"), QDir::Dirs))
+            if (QFileInfo::exists(QDir(backupPath).filePath(windowDir + "/window.xml")))
+                sessions.append(windowDir);
+        return sessions;
+    };
+
+    BackupService::enableAutosave(1);
+    QTRY_VERIFY_WITH_TIMEOUT(!backupSessions().isEmpty(), 10000);
+
+    BackupService::disableAutosave();
+    QTRY_VERIFY_WITH_TIMEOUT(!QDir(backupPath).exists(), 10000);
 }
 
 QTEST_MAIN(NotepadqqTest)

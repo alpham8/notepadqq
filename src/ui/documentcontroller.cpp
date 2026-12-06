@@ -199,27 +199,32 @@ void DocumentController::openFolder()
     m_docEngine.getDocumentLoader().setUrls(fileNames).setTabWidget(m_editorContainer.currentTabWidget()).execute();
 }
 
-bool DocumentController::saveTabsToCache()
+QtPromise::QPromise<bool> DocumentController::saveTabsToCache()
 {
-    while (!Sessions::saveSession(
-        &m_docEngine, &m_editorContainer, PersistentCache::cacheSessionPath(), PersistentCache::cacheDirPath())) {
-        QMessageBox msgBox;
-        msgBox.setWindowTitle(QCoreApplication::applicationName());
-        msgBox.setText(m_window.tr("Error while trying to save this session. Please ensure the following directory is "
-                                   "accessible:\n\n") +
-                       PersistentCache::cacheDirPath() + "\n\n" +
-                       m_window.tr("By choosing \"ignore\" your session won't be saved."));
-        msgBox.setStandardButtons(QMessageBox::Abort | QMessageBox::Retry | QMessageBox::Ignore);
-        msgBox.setDefaultButton(QMessageBox::Retry);
-        msgBox.setIcon(QMessageBox::Critical);
+    QPointer<DocumentController> self = this;
+    return Sessions::saveSession(
+        &m_docEngine, &m_editorContainer, PersistentCache::cacheSessionPath(), PersistentCache::cacheDirPath())
+        .then([self](bool saved) {
+            if (saved || !self)
+                return QtPromise::QPromise<bool>::resolve(saved);
 
-        const int result = msgBox.exec();
-        if (result == QMessageBox::Abort)
-            return false;
-        if (result == QMessageBox::Ignore)
-            return true;
-    }
-    return true;
+            QMessageBox msgBox;
+            msgBox.setWindowTitle(QCoreApplication::applicationName());
+            msgBox.setText(
+                self->m_window.tr("Error while trying to save this session. Please ensure the following directory is "
+                                  "accessible:\n\n") +
+                PersistentCache::cacheDirPath() + "\n\n" +
+                self->m_window.tr("By choosing \"ignore\" your session won't be saved."));
+            msgBox.setStandardButtons(QMessageBox::Abort | QMessageBox::Retry | QMessageBox::Ignore);
+            msgBox.setDefaultButton(QMessageBox::Retry);
+            msgBox.setIcon(QMessageBox::Critical);
+
+            const int result = msgBox.exec();
+            // The dialog runs its own event loop, so the window may have been closed meanwhile.
+            if (result == QMessageBox::Retry && self)
+                return self->saveTabsToCache();
+            return QtPromise::QPromise<bool>::resolve(result == QMessageBox::Ignore);
+        });
 }
 
 bool DocumentController::finalizeAllTabs()
@@ -236,10 +241,11 @@ bool DocumentController::finalizeAllTabs()
     return true;
 }
 
-bool DocumentController::prepareToClose()
+QtPromise::QPromise<bool> DocumentController::prepareToClose()
 {
-    return MainWindow::m_instances.size() == 1 && m_settings.General.getRememberTabsOnExit() ? saveTabsToCache()
-                                                                                             : finalizeAllTabs();
+    if (MainWindow::m_instances.size() == 1 && m_settings.General.getRememberTabsOnExit())
+        return saveTabsToCache();
+    return QtPromise::QPromise<bool>::resolve(finalizeAllTabs());
 }
 
 int DocumentController::askIfWantToSave(EditorTabWidget* tabWidget, int tab, int reason)
@@ -683,11 +689,16 @@ void DocumentController::saveSession()
         return;
 
     m_settings.General.setLastSelectedSessionDir(QFileInfo(filePath).dir().absolutePath());
-    if (Sessions::saveSession(&m_docEngine, &m_editorContainer, filePath)) {
+    QPointer<DocumentController> self = this;
+    Sessions::saveSession(&m_docEngine, &m_editorContainer, filePath).then([self](bool saved) {
+        if (saved || !self)
+            return;
+
         QMessageBox msgBox;
         msgBox.setWindowTitle(QCoreApplication::applicationName());
-        msgBox.setText(m_window.tr("Error while trying to save this session. Please try a different file name."));
+        msgBox.setText(self->m_window.tr("Error while trying to save this session. Please try a different file name."));
         msgBox.setStandardButtons(QMessageBox::Ok);
         msgBox.setIcon(QMessageBox::Critical);
-    }
+        msgBox.exec();
+    });
 }

@@ -533,9 +533,12 @@ void MainWindow::closeEvent(QCloseEvent* event)
 {
     QMainWindow::closeEvent(event);
 
-    // Only save tabs to cache if the closing window is the last one in the process.
-    if (!m_documentController->prepareToClose()) {
+    // Saving the session asks every editor page for its state, which takes a moment. Until that is done the window
+    // stays open; it closes itself afterwards.
+    if (m_closeState != CloseState::Ready) {
         event->ignore();
+        if (m_closeState == CloseState::Open)
+            startPreparingToClose();
         return;
     }
 
@@ -548,6 +551,22 @@ void MainWindow::closeEvent(QCloseEvent* event)
     disconnect(m_topEditorContainer, 0, this, 0);
     for (QObject* signalSource : findChildren<QObject*>())
         QObject::disconnect(signalSource, nullptr, m_editorUiController, nullptr);
+}
+
+void MainWindow::startPreparingToClose()
+{
+    m_closeState = CloseState::Preparing;
+    QPointer<MainWindow> self = this;
+
+    // Only save tabs to cache if the closing window is the last one in the process.
+    m_documentController->prepareToClose().then([self](bool canClose) {
+        if (!self)
+            return;
+
+        self->m_closeState = canClose ? CloseState::Ready : CloseState::Open;
+        if (canClose && !self->close())
+            self->m_closeState = CloseState::Open;
+    });
 }
 
 void MainWindow::on_actionExit_triggered()
