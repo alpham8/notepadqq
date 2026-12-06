@@ -293,8 +293,9 @@ static QStringList selectedTextsOf(EditorNS::Editor* editor)
 {
     auto texts = std::make_shared<std::optional<QStringList>>();
     editor->selectedTexts().then([texts](const QStringList& result) { *texts = result; });
-    QTest::qWaitFor([&texts] { return texts->has_value(); }, 5000);
-    return texts->value_or(QStringList());
+    if (!QTest::qWaitFor([&texts] { return texts->has_value(); }, 5000))
+        return QStringList();
+    return texts->value();
 }
 
 // Opens a search result the way a click in the search dock does: through the dock's itemInteracted() signal.
@@ -393,8 +394,9 @@ static bool savedResult(QtPromise::QPromise<bool> saving)
 {
     auto result = std::make_shared<std::optional<bool>>();
     saving.then([result](bool saved) { *result = saved; });
-    QTest::qWaitFor([&result] { return result->has_value(); }, 10000);
-    return result->value_or(false);
+    if (!QTest::qWaitFor([&result] { return result->has_value(); }, 10000))
+        return false;
+    return result->value();
 }
 
 // Ensures saving a session returns at once instead of running a nested event loop per editor, and still writes the
