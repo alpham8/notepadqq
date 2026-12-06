@@ -513,6 +513,16 @@ QPair<int, int> Editor::scrollPosition()
     return {scroll[0].toInt(), scroll[1].toInt()};
 }
 
+QtPromise::QPromise<QPair<int, int>> Editor::scrollPositionP()
+{
+    return asyncSendMessageWithResultP("C_FUN_GET_SCROLL_POS").then([](QVariant v) {
+        const QVariantList scroll = v.toList();
+        if (scroll.size() < 2)
+            return QPair<int, int>(0, 0);
+        return QPair<int, int>(scroll[0].toInt(), scroll[1].toInt());
+    });
+}
+
 void Editor::setScrollPosition(const int left, const int top)
 { asyncSendMessageWithResultP("C_CMD_SET_SCROLL_POS", QVariantList{left, top}); }
 

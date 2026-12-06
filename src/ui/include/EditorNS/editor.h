@@ -232,6 +232,13 @@ public:
      * @return a <left, top> pair.
      */
     QPair<int, int> scrollPosition();
+
+    /**
+     * @brief Asks the editor page for its scroll position without waiting for the answer.
+     * @return Settles with a <left, top> pair, or with <0, 0> if the page sent something else; rejected if the
+     *         page does not answer in time or the editor is destroyed first.
+     */
+    QtPromise::QPromise<QPair<int, int>> scrollPositionP();
     void setScrollPosition(const int left, const int top);
     void setScrollPosition(const QPair<int, int>& position);
     QString endOfLineSequence() const;
