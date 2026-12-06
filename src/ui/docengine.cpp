@@ -13,7 +13,6 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QTextCodec>
-#include <QTextStream>
 
 #include <algorithm>
 
@@ -807,37 +806,6 @@ QPair<int, int> DocEngine::findOpenEditorByUrl(const QUrl& filename) const
     return QPair<int, int>(-1, -1);
 }
 
-QByteArray DocEngine::getBomForCodec(QTextCodec* /*codec*/)
-{
-    QByteArray bom;
-    int tmpSize;
-    int aSize; // Size of the "a" character
-
-    QTextStream stream(&bom);
-    // TODO Needs to be fixed.
-    // https://stackoverflow.com/questions/69652985/qsimplescada-is-not-compiling-class-qtextstream-has-no-member-named-setcodec
-    // stream.setCodec(codec);
-    stream.setGenerateByteOrderMark(true);
-
-    // Write an 'a' so that the BOM gets written.
-    stream << "a";
-    stream.flush();
-    tmpSize = bom.size();
-
-    // Write another 'a' so that we can see how much
-    // the byte array grows and then get the size of an 'a'
-    stream << "a";
-    stream.flush();
-
-    // Get the size of the 'a' character
-    aSize = bom.size() - tmpSize;
-
-    // Resize the byte array to remove the two 'a' chars
-    bom.resize(bom.size() - 2 * aSize);
-
-    return bom;
-}
-
 namespace {
 
 /**
@@ -901,7 +869,7 @@ bool DocEngine::writeFromString(QIODevice* io, const DecodedText& write)
         // we prepend it to the output of our QIODevice.
 
         if (write.codec->mibEnum() == MIB_UTF_8) { // UTF-8
-            manualBom = getBomForCodec(write.codec);
+            manualBom = QByteArray("\xEF\xBB\xBF", 3);
         }
     }
 
@@ -967,25 +935,22 @@ QString DocEngine::getAvailableSudoProgram() const
     // NOTE: Don't rely on `which` for this information.  Some slower hard
     // drives were exceeding the 10ms execution limit and failing to
     // find any sudo program at all.
-    static QString sudoProgram;
 #ifdef __linux__
-    if (sudoProgram.isEmpty()) {
-        const QStringList sudoPrograms{"gksu", "kdesu", "pkexec"};
-        QString envPath = QString::fromLocal8Bit(qgetenv("PATH"));
-        if (!envPath.isEmpty()) {
-            QStringList pathList = envPath.split(':', Qt::SkipEmptyParts);
-            for (const auto& path : pathList) {
-                QDir dir(path);
-                for (const auto& executable : sudoPrograms) {
-                    if (dir.exists(executable)) {
-                        return dir.absoluteFilePath(executable);
-                    }
+    const QStringList sudoPrograms{"gksu", "kdesu", "pkexec"};
+    QString envPath = QString::fromLocal8Bit(qgetenv("PATH"));
+    if (!envPath.isEmpty()) {
+        QStringList pathList = envPath.split(':', Qt::SkipEmptyParts);
+        for (const auto& path : pathList) {
+            QDir dir(path);
+            for (const auto& executable : sudoPrograms) {
+                if (dir.exists(executable)) {
+                    return dir.absoluteFilePath(executable);
                 }
             }
         }
     }
 #endif
-    return sudoProgram;
+    return QString();
 }
 
 bool DocEngine::trySudoSave(QString sudoProgram, QUrl outFileName, Editor* editor)

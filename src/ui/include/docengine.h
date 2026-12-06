@@ -294,8 +294,6 @@ private:
      */
     static DecodedText decodeText(const QByteArray& contents, QTextCodec* codec, bool contentHasBOM);
 
-    static QByteArray getBomForCodec(QTextCodec* codec);
-
     /**
      * @brief getAvailableSudoProgram Queries the system to find a supported graphical sudo tool.
      * @return Empty string if none found. Else either 'kdesu', 'gksu', or 'pkexec'.

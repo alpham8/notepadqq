@@ -74,7 +74,6 @@
     <addaction name="actionSave_Session"/>
     <addaction name="separator"/>
     <addaction name="actionPrint"/>
-    <addaction name="actionPrint_Now"/>
     <addaction name="menuRecent_Files"/>
     <addaction name="separator"/>
     <addaction name="actionExit"/>
@@ -396,17 +395,6 @@
    </property>
    <property name="visible">
     <bool>true</bool>
-   </property>
-  </action>
-  <action name="actionPrint_Now">
-   <property name="enabled">
-    <bool>false</bool>
-   </property>
-   <property name="text">
-    <string>Pr&amp;int Now</string>
-   </property>
-   <property name="visible">
-    <bool>false</bool>
    </property>
   </action>
   <action name="actionOpen_All_Recent_Files">
@@ -878,11 +866,6 @@
   <action name="actionInterpret_As">
    <property name="text">
     <string>I&amp;nterpret as...</string>
-   </property>
-  </action>
-  <action name="actionLaunch_in_Chrome">
-   <property name="text">
-    <string>Launch in Chrome</string>
    </property>
   </action>
   <action name="actionOpen_a_New_Window">

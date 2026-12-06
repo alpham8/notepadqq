@@ -29,6 +29,7 @@
 #include <QSettings>
 #include <QString>
 #include <QTemporaryDir>
+#include <QTextCodec>
 #include <QTimer>
 #include <QToolButton>
 #include <QWebEnginePage>
@@ -58,6 +59,8 @@ private Q_SLOTS:
     void acceptedCloseDisconnectsEditorUiController();
     void acceptedCloseKeepsTabWidgetDestroyedObservers();
     void directWindowDeletionDestroysEditorUiControllerFirst();
+    void writeFromStringWritesUtf8BomOnRequest_data();
+    void writeFromStringWritesUtf8BomOnRequest();
     void editorFontKeepsNamesWithQuotes_data();
     void editorFontKeepsNamesWithQuotes();
     void ctrlWheelZoomsInFineSteps_data();
@@ -131,16 +134,17 @@ static EditorUiController* editorUiController(MainWindow* window)
 // Ensures accepted close disconnects container and direct-editor callbacks before deferred deletion.
 void NotepadqqTest::acceptedCloseDisconnectsEditorUiController()
 {
-    auto* window = new MainWindow(QStringList());
+    // unique_ptr also deletes the window when a QVERIFY returns early; a leaked window crashes Qt at exit.
+    const auto window = std::make_unique<MainWindow>(QStringList());
     window->setAttribute(Qt::WA_DeleteOnClose, false);
 
-    QPointer<EditorUiController> controller = editorUiController(window);
+    QPointer<EditorUiController> controller = editorUiController(window.get());
     QVERIFY(controller);
     EditorNS::Editor* editor = window->currentEditor();
     EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
     const int tab = tabWidget->currentIndex();
     QCloseEvent closeEvent;
-    QCoreApplication::sendEvent(window, &closeEvent);
+    QCoreApplication::sendEvent(window.get(), &closeEvent);
     QVERIFY(closeEvent.isAccepted());
     QVERIFY(controller);
 
@@ -159,8 +163,6 @@ void NotepadqqTest::acceptedCloseDisconnectsEditorUiController()
         Q_ARG(QString, QStringLiteral("plaintext")),
         Q_ARG(QString, QStringLiteral("Plain Text"))));
     QCOMPARE(window->windowTitle(), sentinelTitle);
-
-    delete window;
 }
 
 // Ensures the exit-time disconnect leaves destroyed() observers of tab widgets intact.
@@ -189,15 +191,15 @@ void NotepadqqTest::acceptedCloseKeepsTabWidgetDestroyedObservers()
 // Ensures direct deletion tears down the controller before MainWindow's QObject destruction phase.
 void NotepadqqTest::directWindowDeletionDestroysEditorUiControllerFirst()
 {
-    auto* window = new MainWindow(QStringList());
-    EditorUiController* controller = editorUiController(window);
+    auto window = std::make_unique<MainWindow>(QStringList());
+    EditorUiController* controller = editorUiController(window.get());
     QVERIFY(controller);
 
     QStringList destructionOrder;
     connect(controller, &QObject::destroyed, this, [&destructionOrder] { destructionOrder.append("controller"); });
-    connect(window, &QObject::destroyed, this, [&destructionOrder] { destructionOrder.append("window"); });
+    connect(window.get(), &QObject::destroyed, this, [&destructionOrder] { destructionOrder.append("window"); });
 
-    delete window;
+    window.reset();
 
     QCOMPARE(destructionOrder, QStringList({"controller", "window"}));
 }
@@ -1190,6 +1192,38 @@ void NotepadqqTest::editorFontKeepsNamesWithQuotes()
         "      ? tag.sheet.cssRules[0].style.fontFamily : ''; })()";
     // Loading the editor page can take far longer under the sanitizers; QTRY returns as soon as it matches.
     QTRY_VERIFY_WITH_TIMEOUT(evaluateInEditor(editor, script).contains(serialized), 60000);
+}
+
+void NotepadqqTest::writeFromStringWritesUtf8BomOnRequest_data()
+{
+    QTest::addColumn<QByteArray>("codecName");
+    QTest::addColumn<bool>("bom");
+    QTest::addColumn<QByteArray>("expected");
+
+    // "ä" followed by a line break, encoded in the codec of the row.
+    const QByteArray utf8Bom("\xEF\xBB\xBF");
+    QTest::newRow("UTF-8 with BOM") << QByteArray("UTF-8") << true << utf8Bom + "\xC3\xA4\n";
+    QTest::newRow("UTF-8 without BOM") << QByteArray("UTF-8") << false << QByteArray("\xC3\xA4\n");
+    // Only UTF-8 gets a BOM written by Notepadqq; a single-byte codec has none.
+    QTest::newRow("ISO-8859-1 with BOM") << QByteArray("ISO-8859-1") << true << QByteArray("\xE4\n");
+}
+
+// Ensures a document saved as "UTF-8 with BOM" starts with exactly the three BOM bytes, followed by the text.
+void NotepadqqTest::writeFromStringWritesUtf8BomOnRequest()
+{
+    QFETCH(QByteArray, codecName);
+    QFETCH(bool, bom);
+    QFETCH(QByteArray, expected);
+
+    DocEngine::DecodedText text;
+    text.text = QString::fromUtf8("\xC3\xA4\n");
+    text.codec = QTextCodec::codecForName(codecName);
+    text.bom = bom;
+    QVERIFY(text.codec != nullptr);
+
+    QBuffer buffer;
+    QVERIFY(DocEngine::writeFromString(&buffer, text));
+    QCOMPARE(buffer.data(), expected);
 }
 
 QTEST_MAIN(NotepadqqTest)
