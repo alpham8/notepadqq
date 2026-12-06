@@ -21,11 +21,15 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPointer>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QtPromise>
+
+#include <memory>
 
 /**
  * @brief addUniqueToList Adds the given item to the given list. Also removes duplicates from list.
@@ -604,6 +608,8 @@ void AdvancedSearchDock::startReplace()
     if (scope == SearchConfig::ScopeCurrentDocument || scope == SearchConfig::ScopeAllOpenDocuments) {
         // Since doc management is a mess we've got to go through all DocResults manually here.
         TopEditorContainer* tec = config.targetWindow->topEditorContainer();
+        auto unansweredDocuments = std::make_shared<QStringList>();
+        QVector<QtPromise::QPromise<void>> replacements;
 
         for (const DocResult& res : filteredResults.results) {
             Editor* ed = res.editor;
@@ -614,13 +620,28 @@ void AdvancedSearchDock::startReplace()
 
             // The text lives in the editor page; replace in it once the page has handed it over.
             QPointer<Editor> editor = ed;
-            ed->valueP().then([editor, res, replaceText](QString content) {
-                if (!editor)
-                    return;
-                FileReplacer::replaceAll(res, content, replaceText);
-                editor->setValue(content);
-            });
+            replacements.append(ed->valueP()
+                    .then([editor, res, replaceText](QString content) {
+                        if (!editor)
+                            return;
+                        FileReplacer::replaceAll(res, content, replaceText);
+                        editor->setValue(content);
+                    })
+                    .fail([editor, res, unansweredDocuments]() {
+                        if (editor)
+                            unansweredDocuments->append(res.fileName);
+                    }));
         }
+
+        QtPromise::all(replacements).then([unansweredDocuments]() {
+            if (!unansweredDocuments->isEmpty()) {
+                QMessageBox::warning(QApplication::activeWindow(),
+                    tr("Replacement Results"),
+                    tr("The editor did not hand over the text of these documents in time. "
+                       "They have not been modified:\n%1")
+                        .arg(unansweredDocuments->join('\n')));
+            }
+        });
         return;
     } else if (scope == SearchConfig::ScopeFileSystem) {
         showReplaceDialog(filteredResults, replaceText);
