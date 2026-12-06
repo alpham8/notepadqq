@@ -16,6 +16,12 @@ namespace EditorNS {
 
 namespace {
 
+// How long the editor page has to answer a request once it has been sent.
+constexpr std::chrono::seconds kEditorReplyTimeout{10};
+// How long a request may wait for the page to load. Loading normally takes well under a second, but can take
+// much longer on a busy system; this only bounds a page that never becomes ready.
+constexpr std::chrono::minutes kEditorReadyTimeout{2};
+
 QColor colorFromRgb(const QVariant& rgb)
 {
     const QVariantList channels = rgb.toList();
@@ -58,7 +64,7 @@ bool Editor::useMonaco()
 
 void Editor::fullConstructor(const Theme& theme)
 {
-    m_asyncRequestTracker = new AsyncRequestTracker(this, std::chrono::seconds(10));
+    m_asyncRequestTracker = new AsyncRequestTracker(this, kEditorReplyTimeout, kEditorReadyTimeout);
     m_jsToCppProxy = new JsToCppProxy(this);
     connect(m_jsToCppProxy, &JsToCppProxy::messageReceived, this, &Editor::on_proxyMessageReceived);
 

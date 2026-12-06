@@ -374,7 +374,12 @@ private:
     /** Callable that connects a bridge request to editor readiness and returns that connection. */
     using DeferAsyncRequest = std::function<QMetaObject::Connection(EmitAsyncRequest)>;
 
-    /** Registers before emitting, and cancels deferred emission if the promise times out first. */
+    /**
+     * Registers before emitting, and cancels deferred emission if the promise times out first.
+     *
+     * A request that has to wait for the editor page runs on the tracker's ready timeout; the reply timeout
+     * only starts once the request is actually sent, so a slowly loading page does not use it up.
+     */
     static QtPromise::QPromise<QVariant> registerPromiseAndSend(AsyncRequestTracker& tracker,
         unsigned int id,
         const QString& message,
@@ -388,11 +393,14 @@ private:
             return promise;
         }
 
+        tracker.waitForReady(id);
         auto connection = std::make_shared<QMetaObject::Connection>();
         *connection = deferRequest([connection, &tracker, id, emitRequest = std::move(emitRequest)]() mutable {
             QObject::disconnect(*connection);
-            if (tracker.isPending(id))
+            if (tracker.isPending(id)) {
+                tracker.startReplyTimeout(id);
                 emitRequest();
+            }
         });
         promise.fail([connection](const std::runtime_error&) {
             QObject::disconnect(*connection);
