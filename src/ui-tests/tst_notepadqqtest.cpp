@@ -159,7 +159,8 @@ void NotepadqqTest::editorFontKeepsNamesWithQuotes()
         "(function () { var tag = document.getElementById('userFont');"
         "  return tag && tag.sheet && tag.sheet.cssRules.length"
         "      ? tag.sheet.cssRules[0].style.fontFamily : ''; })()";
-    QTRY_VERIFY_WITH_TIMEOUT(evaluateInEditor(editor, script).contains(serialized), 10000);
+    // Loading the editor page can take far longer under the sanitizers; QTRY returns as soon as it matches.
+    QTRY_VERIFY_WITH_TIMEOUT(evaluateInEditor(editor, script).contains(serialized), 60000);
 }
 
 QTEST_MAIN(NotepadqqTest)
