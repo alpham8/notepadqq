@@ -690,8 +690,6 @@ QtPromise::QPromise<QByteArray> Editor::printToPdf(const QPageLayout& pageLayout
 
     return QtPromise::QPromise<QByteArray>([&](const QtPromise::QPromiseResolve<QByteArray>& resolve,
                                                const QtPromise::QPromiseReject<QByteArray>& reject) {
-
-#if QT_VERSION >= QT_VERSION_CHECK(5, 8, 0)
         QColor prevBackgroundColor = m_webView->page()->backgroundColor();
         QString prevStylesheet = m_webView->styleSheet();
 
@@ -718,10 +716,6 @@ QtPromise::QPromise<QByteArray> Editor::printToPdf(const QPageLayout& pageLayout
                 }
             },
             pageLayout);
-
-#else
-        reject(QByteArray());
-#endif
     });
 }
 

@@ -61,10 +61,8 @@ void Stats::check()
     data["qt_version"] = QString(qVersion()) + " (Snap)";
 #endif
 
-#if QT_VERSION >= 0x050400
     data["os"] = QSysInfo::productType();
     data["os_version"] = QSysInfo::productVersion();
-#endif
 
     auto extensions = Extensions::ExtensionsLoader::loadedExtensions();
     QJsonArray exts;
@@ -142,10 +140,4 @@ bool Stats::isTimeToSendStats()
 }
 
 qint64 Stats::currentUnixTimestamp()
-{
-#if QT_VERSION >= 0x050800
-    return QDateTime::currentDateTime().toSecsSinceEpoch();
-#else
-    return QDateTime::currentDateTime().toTime_t();
-#endif
-}
+{ return QDateTime::currentDateTime().toSecsSinceEpoch(); }
