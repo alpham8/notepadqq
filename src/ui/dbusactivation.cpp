@@ -41,25 +41,32 @@ bool DBusActivation::registerInstance()
 
 bool DBusActivation::sendToRunningInstance(const QString& workingDirectory, const QStringList& arguments)
 {
-    if (!m_connection.isConnected() || !isOwnedBySameUser())
+    if (!m_connection.isConnected())
         return false;
 
-    QDBusMessage call =
-        QDBusMessage::createMethodCall(m_serviceName, kObjectPath, kInterfaceName, QStringLiteral("receive"));
+    const QString owner = findOwnerOfSameUser();
+    if (owner.isEmpty())
+        return false;
+
+    QDBusMessage call = QDBusMessage::createMethodCall(owner, kObjectPath, kInterfaceName, QStringLiteral("receive"));
     call << workingDirectory << arguments;
 
     const QDBusMessage reply = m_connection.call(call, QDBus::Block, kCallTimeoutMs);
     return reply.type() == QDBusMessage::ReplyMessage;
 }
 
-bool DBusActivation::isOwnedBySameUser() const
+QString DBusActivation::findOwnerOfSameUser() const
 {
+    const QDBusReply<QString> owner = m_connection.interface()->serviceOwner(m_serviceName);
+    if (!owner.isValid())
+        return QString();
+
 #if defined(Q_OS_UNIX)
-    const QDBusReply<uint> ownerUid = m_connection.interface()->serviceUid(m_serviceName);
-    return ownerUid.isValid() && ownerUid.value() == ::getuid();
-#else
-    return true;
+    const QDBusReply<uint> ownerUid = m_connection.interface()->serviceUid(owner.value());
+    if (!ownerUid.isValid() || ownerUid.value() != ::getuid())
+        return QString();
 #endif
+    return owner.value();
 }
 
 void DBusActivation::receive(const QString& workingDirectory, const QStringList& arguments)
