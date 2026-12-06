@@ -132,7 +132,6 @@ void WindowUiController::loadIcons()
     m_ui.menuRecent_Files->setIcon(IconProvider::fromTheme("document-open-recent"));
     m_ui.actionExit->setIcon(IconProvider::fromTheme("application-exit"));
     m_ui.actionPrint->setIcon(IconProvider::fromTheme("document-print"));
-    m_ui.actionPrint_Now->setIcon(IconProvider::fromTheme("document-print"));
 
     // Edit and search menus
     m_ui.actionUndo->setIcon(IconProvider::fromTheme("edit-undo"));

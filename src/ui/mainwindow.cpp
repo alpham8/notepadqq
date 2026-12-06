@@ -871,19 +871,6 @@ void MainWindow::on_actionPrint_triggered()
     }
 }
 
-void MainWindow::on_actionPrint_Now_triggered()
-{ qWarning() << "Not implemented."; }
-/*
-void MainWindow::on_actionLaunch_in_Chrome_triggered()
-{
-    QUrl fileName = currentEditor()->fileName();
-    if (!fileName.isEmpty()) {
-        QStringList args;
-        args << fileName.toString(QUrl::None);
-        QProcess::startDetached("google-chrome", args);
-    }
-}
-*/
 QtPromise::QPromise<QStringList> MainWindow::currentWordOrSelections()
 { return m_editorUiController->currentWordOrSelections(); }
 
