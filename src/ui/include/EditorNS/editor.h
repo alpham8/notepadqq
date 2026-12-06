@@ -9,7 +9,7 @@
 #include <QCoreApplication>
 #include <QEventLoop>
 #include <QObject>
-#include <QPrinter>
+#include <QPageLayout>
 #include <QVBoxLayout>
 #include <QVariant>
 #include <QWheelEvent>
@@ -537,12 +537,6 @@ public slots:
     // [[deprecated]]
     std::shared_future<QVariant> asyncSendMessageWithResult(
         const QString msg, std::function<void(QVariant)> callback = nullptr);
-
-    /**
-     * @brief Print the editor. As of Qt 5.11, it produces low-quality, non-vector graphics with big dimension.
-     * @param printer
-     */
-    void print(std::shared_ptr<QPrinter> printer);
 
     /**
      * @brief Returns the content of the editor layed out in a pdf file that can be directly saved to disk.
