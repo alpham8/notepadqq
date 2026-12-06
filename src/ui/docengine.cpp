@@ -853,7 +853,7 @@ QString DocEngine::getAvailableSudoProgram() const
     // drives were exceeding the 10ms execution limit and failing to
     // find any sudo program at all.
     static QString sudoProgram;
-#ifdef __linux__
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
     if (sudoProgram.isEmpty()) {
         const QStringList sudoPrograms{"gksu", "kdesu", "pkexec"};
         QString envPath = QString::fromLocal8Bit(qgetenv("PATH"));
