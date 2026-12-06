@@ -265,7 +265,7 @@ void MainWindow::changeEvent(QEvent* e)
     if (e->type() == QEvent::ActivationChange) {
         if (isActiveWindow()) {
             if (m_instances.length() > 0 && m_instances.last() != this) {
-                int pos = m_instances.indexOf(this);
+                const qsizetype pos = m_instances.indexOf(this);
                 if (pos > -1) {
                     // Move this instance at the end of the list
                     m_instances.move(pos, m_instances.length() - 1);

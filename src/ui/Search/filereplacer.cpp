@@ -15,7 +15,7 @@ FileReplacer::FileReplacer(const SearchResult& results, const QString& replaceme
 void FileReplacer::replaceAll(const DocResult& doc, QString& content, const QString& replacement)
 {
     struct BackReference {
-        int pos;
+        qsizetype pos;
         int num;
     };
 
@@ -28,8 +28,8 @@ void FileReplacer::replaceAll(const DocResult& doc, QString& content, const QStr
     // Leave any references to non-existing capture groups alone.
     // Only supports numbered references of up to 9. No named or relative references.
     if (doc.regexCaptureGroupCount > 0) {
-        const int alen = replacement.length();
-        int idx = 0;
+        const qsizetype alen = replacement.length();
+        qsizetype idx = 0;
         while ((idx = replacement.indexOf('\\', idx)) != -1) {
             if (idx == alen - 1)
                 break;
@@ -52,13 +52,13 @@ void FileReplacer::replaceAll(const DocResult& doc, QString& content, const QStr
     // - the part before the match
     // - the replacement string, with the proper replacements for the backreferences
 
-    int newLength = 0; // length of the new string, with all the replacements
-    int lastEnd = 0;
+    qsizetype newLength = 0; // length of the new string, with all the replacements
+    qsizetype lastEnd = 0;
     QVector<QStringView> chunks;
     const QStringView copy = (content);
 
     for (const auto& result : doc.results) {
-        int len = result.positionInFile - lastEnd;
+        qsizetype len = result.positionInFile - lastEnd;
         if (len > 0) {
             chunks << copy.mid(lastEnd, len); // PERF: using .sliced() could be faster (see also below)
             newLength += len;
@@ -103,10 +103,10 @@ void FileReplacer::replaceAll(const DocResult& doc, QString& content, const QStr
 
     // 4. assemble the chunks together
     content.resize(newLength);
-    int i = 0;
+    qsizetype i = 0;
     QChar* uc = content.data();
     for (const auto& chunk : chunks) {
-        int len = chunk.length();
+        qsizetype len = chunk.length();
         memcpy(uc + i, chunk.toUtf8(), static_cast<ulong>(len) * sizeof(QChar));
         i += len;
     }
@@ -114,7 +114,7 @@ void FileReplacer::replaceAll(const DocResult& doc, QString& content, const QStr
 
 void FileReplacer::run()
 {
-    int count = 0;
+    qsizetype count = 0;
 
     for (const DocResult& docResult : m_searchResult.results) {
         if (m_wantToStop)

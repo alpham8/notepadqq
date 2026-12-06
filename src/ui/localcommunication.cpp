@@ -7,9 +7,9 @@ bool LocalCommunication::sendRaw(QByteArray data, QLocalSocket* socket)
 
     QByteArray header = QString::number(data.length()).rightJustified(numOfDigits(MAX_PKT_SIZE), '0').toUtf8();
 
-    int written = 0;
+    qint64 written = 0;
     while (written < header.length()) {
-        int bytes = socket->write(header);
+        const qint64 bytes = socket->write(header);
 
         if (bytes > -1)
             written += bytes;
@@ -19,7 +19,7 @@ bool LocalCommunication::sendRaw(QByteArray data, QLocalSocket* socket)
 
     written = 0;
     while (written < data.length()) {
-        int bytes = socket->write(data);
+        const qint64 bytes = socket->write(data);
 
         if (bytes > -1)
             written += bytes;
@@ -36,7 +36,7 @@ bool LocalCommunication::send(QString message, QLocalSocket* socket)
 QByteArray LocalCommunication::receiveRaw(QLocalSocket* socket)
 {
     QByteArray header;
-    int bytes = QString(numOfDigits(MAX_PKT_SIZE), '0').toUtf8().length();
+    const qsizetype bytes = QString(numOfDigits(MAX_PKT_SIZE), '0').toUtf8().length();
 
     while (header.length() < bytes) {
         header.append(socket->read(bytes - header.length()));

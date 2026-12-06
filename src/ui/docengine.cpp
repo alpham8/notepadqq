@@ -388,7 +388,7 @@ QtPromise::QPromise<void> DocEngine::loadDocuments(const DocEngine::DocumentLoad
     // the first one in the list.
     auto isFirstDocument = std::make_shared<bool>(true);
 
-    return pFor(0, fileNames.count(), [=, this](int i, auto _break, auto _continue) {
+    return pFor(0, fileNames.count(), [=, this](qsizetype i, auto _break, auto _continue) {
         const QUrl& url = fileNames[i];
 
         if (url.isEmpty())
@@ -730,8 +730,8 @@ QPair<int, int> DocEngine::findOpenEditorByUrl(const QUrl& filename) const
 QByteArray DocEngine::getBomForCodec(QTextCodec* /*codec*/)
 {
     QByteArray bom;
-    int tmpSize;
-    int aSize; // Size of the "a" character
+    qsizetype tmpSize;
+    qsizetype aSize; // Size of the "a" character
 
     QTextStream stream(&bom);
     // TODO Needs to be fixed.
@@ -1076,7 +1076,8 @@ DocEngine::DecodedText DocEngine::decodeText(const QByteArray& contents)
 DocEngine::DecodedText DocEngine::decodeText(const QByteArray& contents, QTextCodec* codec, bool contentHasBOM)
 {
     QTextCodec::ConverterState state;
-    const QString text = codec->toUnicode(contents.constData(), contents.size(), &state);
+    // QTextCodec only takes an int length.
+    const QString text = codec->toUnicode(contents.constData(), static_cast<int>(contents.size()), &state);
 
     DecodedText ret;
     ret.bom = contentHasBOM;

@@ -20,7 +20,7 @@
  */
 QString getFormattedLocationText(const DocResult& docResult, const QString& searchLocation)
 {
-    const int commonPathLength = searchLocation.length();
+    const qsizetype commonPathLength = searchLocation.length();
     const QString relativePath =
         docResult.fileName.startsWith(searchLocation) ? docResult.fileName.mid(commonPathLength) : docResult.fileName;
 
@@ -394,7 +394,7 @@ void SearchInstance::copySelectedLinesToClipboard() const
     QApplication::clipboard()->setText(cp);
 }
 
-void SearchInstance::onSearchProgress(int processed, int total)
+void SearchInstance::onSearchProgress(qsizetype processed, qsizetype total)
 {
     m_treeWidget->topLevelItem(0)->setText(
         0, QString(tr("Search in progress [%1/%2 finished]")).arg(processed).arg(total));

@@ -61,7 +61,7 @@ signals:
      * @brief resultProgress is emitted periodically. 'Processed' is the number of files already searched.
      *                       'Total' is the total number of files to be searched.
      */
-    void resultProgress(int processed, int total);
+    void resultProgress(qsizetype processed, qsizetype total);
     void resultReady();
 
 protected:

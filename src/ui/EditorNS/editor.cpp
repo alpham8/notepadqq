@@ -108,7 +108,7 @@ Editor* Editor::takeNewEditor()
     static_assert(std::is_same_v<decltype(m_editorBuffer), std::deque<std::unique_ptr<Editor>>>,
         "The preload buffer must exclusively own unattached editors");
     if (m_editorBuffer.size() < 2)
-        addEditorToBuffer(2 - m_editorBuffer.size());
+        addEditorToBuffer(2 - static_cast<int>(m_editorBuffer.size()));
 
     std::unique_ptr<Editor> editor = std::move(m_editorBuffer.front());
     m_editorBuffer.pop_front();
@@ -501,7 +501,7 @@ void Editor::setCursorPosition(const QPair<int, int>& position)
 void Editor::setCursorPosition(const Cursor& cursor)
 { setCursorPosition(cursor.line, cursor.column); }
 
-void Editor::setSelection(int fromLine, int fromCol, int toLine, int toCol)
+void Editor::setSelection(qsizetype fromLine, qsizetype fromCol, qsizetype toLine, qsizetype toCol)
 {
     QVariantList arg{fromLine, fromCol, toLine, toCol};
     asyncSendMessageWithResultP("C_CMD_SET_SELECTION", QVariant(arg));

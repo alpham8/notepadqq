@@ -1,15 +1,15 @@
 #include "include/Search/searchhelpers.h"
 
-std::vector<int> SearchHelpers::linePositions(const QString& data)
+std::vector<qsizetype> SearchHelpers::linePositions(const QString& data)
 {
-    const int dataSize = data.size();
-    std::vector<int> linePosition;
+    const qsizetype dataSize = data.size();
+    std::vector<qsizetype> linePosition;
 
     linePosition.push_back(0);
 
     // Finds line-breaks in the string. Doesn't check the last char so the loop
     // can be optimized.
-    for (int i = 0; i < dataSize - 1; i++) {
+    for (qsizetype i = 0; i < dataSize - 1; i++) {
         if (data[i] == '\r' && data[i + 1] == '\n') {
             linePosition.push_back(i + 2);
             i++;

@@ -238,7 +238,7 @@ private:
     void setCommand(const QString& cmdName, const QString& cmdRun)
     {
         _m_settings.beginGroup("Run");
-        const int pos = _m_settings.childGroups().size() + 1;
+        const qsizetype pos = _m_settings.childGroups().size() + 1;
         QString group = "c" + QString::number(pos);
         _m_settings.setValue(group + "/name", cmdName);
         _m_settings.setValue(group + "/command", cmdRun);

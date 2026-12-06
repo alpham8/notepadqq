@@ -24,11 +24,11 @@ QString SearchString::format(
 
 QString SearchString::unescape(const QString& data)
 {
-    const int dataLength = data.size();
+    const qsizetype dataLength = data.size();
     QString unescaped;
     unescaped.reserve(dataLength);
 
-    for (int i = 0; i < dataLength; i++) {
+    for (qsizetype i = 0; i < dataLength; i++) {
         QChar c = data[i];
         if (c == '\\' && i != dataLength) {
             i++;
