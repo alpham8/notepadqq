@@ -826,7 +826,7 @@ void MainWindow::runCommand()
     auto editor = currentEditor();
 
     QUrl url = currentEditor()->filePath();
-    editor->selectedTexts().then([=, this](QStringList selection) {
+    editor->selectedTexts().then([=](QStringList selection) {
         QString cmd = command;
         if (!url.isEmpty()) {
             cmd.replace("\%url\%", url.toString(QUrl::None));
@@ -898,7 +898,7 @@ QtPromise::QPromise<QString> MainWindow::currentWordOrSelection()
 
 void MainWindow::currentWordOnlineSearch(const QString& searchUrl)
 {
-    currentWordOrSelection().then([=, this](QString term) {
+    currentWordOrSelection().then([=](QString term) {
         if (!term.isNull() && !term.isEmpty()) {
             QUrl phpHelp = QUrl(searchUrl.arg(QString(QUrl::toPercentEncoding(term))));
             QDesktopServices::openUrl(phpHelp);
@@ -960,7 +960,7 @@ void MainWindow::on_actionOpen_file_triggered()
 
 void MainWindow::on_actionOpen_in_another_window_triggered()
 {
-    currentWordOrSelections().then([=, this](QStringList terms) {
+    currentWordOrSelections().then([=](QStringList terms) {
         if (!terms.isEmpty()) {
             terms.prepend(QApplication::arguments().first());
 
