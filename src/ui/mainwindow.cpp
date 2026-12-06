@@ -327,16 +327,16 @@ void MainWindow::on_actionOpen_triggered()
 void MainWindow::on_actionOpen_Folder_triggered()
 { m_documentController->openFolder(); }
 
-int MainWindow::closeTab(EditorTabWidget* tabWidget, int tab, bool remove, bool force)
+QtPromise::QPromise<int> MainWindow::closeTab(EditorTabWidget* tabWidget, int tab, bool remove, bool force)
 { return m_documentController->closeTab(tabWidget, tab, remove, force); }
 
-int MainWindow::closeTab(EditorTabWidget* tabWidget, int tab)
+QtPromise::QPromise<int> MainWindow::closeTab(EditorTabWidget* tabWidget, int tab)
 { return m_documentController->closeTab(tabWidget, tab); }
 
-int MainWindow::save(EditorTabWidget* tabWidget, int tab)
+QtPromise::QPromise<int> MainWindow::save(EditorTabWidget* tabWidget, int tab)
 { return m_documentController->save(tabWidget, tab); }
 
-int MainWindow::saveAs(EditorTabWidget* tabWidget, int tab, bool copy)
+QtPromise::QPromise<int> MainWindow::saveAs(EditorTabWidget* tabWidget, int tab, bool copy)
 { return m_documentController->saveAs(tabWidget, tab, copy); }
 
 Editor* MainWindow::currentEditor()
@@ -955,10 +955,12 @@ void MainWindow::on_actionMove_to_New_Window_triggered()
 
     EditorTabWidget* tabWidget = m_topEditorContainer->currentTabWidget();
     int tab = tabWidget->currentIndex();
-    if (closeTab(tabWidget, tab) != tabCloseResult_Canceled) {
-        MainWindow* b = new MainWindow(args, 0);
-        b->show();
-    }
+    closeTab(tabWidget, tab).then([args](int result) {
+        if (result != tabCloseResult_Canceled) {
+            MainWindow* b = new MainWindow(args, 0);
+            b->show();
+        }
+    });
 }
 
 void MainWindow::on_actionOpen_file_triggered()

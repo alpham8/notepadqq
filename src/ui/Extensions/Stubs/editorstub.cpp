@@ -30,7 +30,14 @@ NQQ_DEFINE_EXTENSION_METHOD(EditorStub, setValue, args)
 }
 
 NQQ_DEFINE_EXTENSION_METHOD(EditorStub, value, )
-{ return StubReturnValue(editor()->value()); }
+{
+    return StubReturnValue::later(editor()->valueP().then([](const QString& text) { return QJsonValue(text); }));
+}
+
+NQQ_DEFINE_EXTENSION_METHOD(EditorStub, isClean, )
+{
+    return StubReturnValue::later(editor()->isCleanP().then([](bool isClean) { return QJsonValue(isClean); }));
+}
 
 NQQ_DEFINE_EXTENSION_METHOD(EditorStub, setSelectionsText, args)
 {

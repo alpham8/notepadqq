@@ -27,6 +27,7 @@
 #include <QWheelEvent>
 
 #include <map>
+#include <memory>
 
 using EditorNS::Editor;
 
@@ -157,33 +158,29 @@ void EditorUiController::currentEditorChanged(EditorTabWidget* tabWidget, int ta
     editor->setFocus();
 }
 
+void EditorUiController::setWindowTitle(const QString& title)
+{
+    const QString newTitle = title.isNull() ? QApplication::applicationName() : title;
+    if (newTitle != m_window.windowTitle())
+        m_window.setWindowTitle(newTitle);
+}
+
 void EditorUiController::refreshCurrentEditor(Editor* editor)
 {
     m_window.m_sbFileFormatBtn->setText(editor->getLanguage()->name);
 
-    QString newTitle;
+    // The title of a document with a file shows whether it has unsaved changes; it is set once the editor page has
+    // answered, below.
     if (editor->filePath().isEmpty()) {
+        QString newTitle;
         EditorTabWidget* tabWidget = m_editorContainer.tabWidgetFromEditor(editor);
         if (tabWidget != nullptr) {
             const int tab = tabWidget->indexOf(editor);
             if (tab != -1)
                 newTitle = QString("%1 - %2").arg(tabWidget->tabText(tab)).arg(QApplication::applicationName());
         }
-    } else {
-        const QUrl url = editor->filePath();
-        const QString path =
-            url.toDisplayString(QUrl::RemovePassword | QUrl::RemoveUserInfo | QUrl::RemovePort | QUrl::RemoveAuthority |
-                                QUrl::RemoveQuery | QUrl::RemoveFragment | QUrl::PreferLocalFile |
-                                QUrl::RemoveFilename | QUrl::NormalizePathSegments | QUrl::StripTrailingSlash);
-        newTitle = QString("%1%2 (%3) - %4")
-                       .arg(Notepadqq::fileNameFromUrl(editor->filePath()))
-                       .arg(editor->isClean() ? "" : "*")
-                       .arg(path)
-                       .arg(QApplication::applicationName());
+        setWindowTitle(newTitle);
     }
-
-    if (newTitle != m_window.windowTitle())
-        m_window.setWindowTitle(newTitle.isNull() ? QApplication::applicationName() : newTitle);
 
     QPointer<Editor> guardedEditor = editor;
     QPointer<EditorUiController> guardedController = this;
@@ -191,6 +188,17 @@ void EditorUiController::refreshCurrentEditor(Editor* editor)
         if (!guardedController || !guardedEditor || guardedController->currentEditor() != guardedEditor)
             return;
         const QUrl fileName = guardedEditor->filePath();
+        if (!fileName.isEmpty()) {
+            const QString path = fileName.toDisplayString(
+                QUrl::RemovePassword | QUrl::RemoveUserInfo | QUrl::RemovePort | QUrl::RemoveAuthority |
+                QUrl::RemoveQuery | QUrl::RemoveFragment | QUrl::PreferLocalFile | QUrl::RemoveFilename |
+                QUrl::NormalizePathSegments | QUrl::StripTrailingSlash);
+            guardedController->setWindowTitle(QString("%1%2 (%3) - %4")
+                    .arg(Notepadqq::fileNameFromUrl(fileName))
+                    .arg(isClean ? "" : "*")
+                    .arg(path)
+                    .arg(QApplication::applicationName()));
+        }
         guardedController->m_ui.actionRename->setEnabled(!fileName.isEmpty());
         guardedController->m_ui.actionMove_to_New_Window->setEnabled(isClean);
         guardedController->m_ui.actionOpen_in_New_Window->setEnabled(isClean);
@@ -435,16 +443,26 @@ void EditorUiController::cutSelections()
 
 void EditorUiController::beginEndSelect()
 {
+    QPointer<EditorUiController> self = this;
+    QPointer<Editor> editor = currentEditor();
+
     if (!m_beginSelectPositionSet) {
-        m_beginSelectPosition = currentEditor()->cursorPosition();
         m_beginSelectPositionSet = true;
+        editor->cursorPositionP().then([self](const QPair<int, int>& position) {
+            if (self)
+                self->m_beginSelectPosition = position;
+        });
         return;
     }
 
-    const QPair<int, int> endSelectPosition = currentEditor()->cursorPosition();
-    currentEditor()->setSelection(
-        m_beginSelectPosition.first, m_beginSelectPosition.second, endSelectPosition.first, endSelectPosition.second);
     m_beginSelectPositionSet = false;
+    // The editor page answers in order, so the begin position has arrived by the time the end position does.
+    editor->cursorPositionP().then([self, editor](const QPair<int, int>& end) {
+        if (!self || !editor)
+            return;
+        const QPair<int, int>& begin = self->m_beginSelectPosition;
+        editor->setSelection(begin.first, begin.second, end.first, end.second);
+    });
 }
 
 void EditorUiController::deleteSelections()
@@ -552,8 +570,11 @@ void EditorUiController::convertCurrentEditorEncoding(QTextCodec* codec, bool bo
 
 void EditorUiController::reinterpretCurrentEditorEncoding(QTextCodec* codec, bool bom)
 {
-    m_docEngine.reinterpretEncoding(currentEditor(), codec, bom);
-    refreshCurrentEditor(currentEditor());
+    QPointer<EditorUiController> self = this;
+    m_docEngine.reinterpretEncoding(currentEditor(), codec, bom).then([self]() {
+        if (self)
+            self->refreshCurrentEditor(self->currentEditor());
+    });
 }
 
 void EditorUiController::chooseEncodingForConversion()
@@ -591,19 +612,28 @@ void EditorUiController::useDefaultIndentation()
 
 void EditorUiController::chooseCustomIndentation()
 {
-    Editor* editor = currentEditor();
-    auto* dialog = new frmIndentationMode(&m_window);
-    dialog->populateWidgets(editor->indentationMode());
-    if (dialog->exec() == QDialog::Accepted) {
-        const IndentationMode indentation = dialog->indentationMode();
-        editor->setCustomIndentationMode(indentation.useTabs, indentation.size);
-    }
+    QPointer<EditorUiController> self = this;
+    QPointer<Editor> editor = currentEditor();
+    editor->indentationModeP().then([self, editor](const IndentationMode& current) {
+        if (!self || !editor)
+            return;
 
-    if (editor->isUsingCustomIndentationMode())
-        m_ui.actionIndentation_Custom->setChecked(true);
-    else
-        m_ui.actionIndentation_Default_Settings->setChecked(true);
-    dialog->deleteLater();
+        auto* dialog = new frmIndentationMode(&self->m_window);
+        dialog->populateWidgets(current);
+        // The dialog runs its own event loop, so the editor may have been closed meanwhile.
+        if (dialog->exec() == QDialog::Accepted && self && editor) {
+            const IndentationMode indentation = dialog->indentationMode();
+            editor->setCustomIndentationMode(indentation.useTabs, indentation.size);
+        }
+        dialog->deleteLater();
+        if (!self || !editor)
+            return;
+
+        if (editor->isUsingCustomIndentationMode())
+            self->m_ui.actionIndentation_Custom->setChecked(true);
+        else
+            self->m_ui.actionIndentation_Default_Settings->setChecked(true);
+    });
 }
 
 void EditorUiController::chooseEncodingForInterpretation()
@@ -641,15 +671,20 @@ void EditorUiController::sendEditorCommand(const QString& command)
 void EditorUiController::goToLine()
 {
     QPointer<Editor> editor = currentEditor();
-    const int currentLine = editor->cursorPosition().first;
     QPointer<EditorUiController> guardedController = this;
-    editor->lineCount().then([guardedController, editor, currentLine](int lines) {
-        if (!guardedController || !editor)
-            return;
-        frmLineNumberChooser chooser(1, lines, currentLine + 1, &guardedController->m_window);
-        if (chooser.exec() == QDialog::Accepted) {
-            const int line = chooser.value();
-            editor->setSelection(line - 1, 0, line - 1, 0);
-        }
-    });
+    auto currentLine = std::make_shared<int>(0);
+    editor->cursorPositionP()
+        .then([editor, currentLine](const QPair<int, int>& cursor) {
+            *currentLine = cursor.first;
+            return editor ? editor->lineCount() : QtPromise::QPromise<int>::reject(0);
+        })
+        .then([guardedController, editor, currentLine](int lines) {
+            if (!guardedController || !editor)
+                return;
+            frmLineNumberChooser chooser(1, lines, *currentLine + 1, &guardedController->m_window);
+            if (chooser.exec() == QDialog::Accepted) {
+                const int line = chooser.value();
+                editor->setSelection(line - 1, 0, line - 1, 0);
+            }
+        });
 }

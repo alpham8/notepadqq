@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QSharedPointer>
+#include <QtPromise>
 
 namespace Extensions {
 
@@ -18,7 +19,13 @@ public:
     explicit RuntimeSupport(QObject* parent = 0);
     ~RuntimeSupport();
 
-    QJsonObject handleRequest(const QJsonObject& request);
+    /**
+     * @brief Calls the method of a stub that an extension asked for.
+     * @param request The request: objectId, method and args.
+     * @return Settles with the reply for the extension; at once for most methods, later for those that wait for an
+     *         editor page. Never rejected.
+     */
+    QtPromise::QPromise<QJsonObject> handleRequest(const QJsonObject& request);
     qint64 presentObject(QSharedPointer<Stubs::Stub> stub);
     QJsonObject getJSONStub(qint64 objectId, QString stubType);
     void emitEvent(Stubs::Stub* sender, QString event, const QJsonArray& args);

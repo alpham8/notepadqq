@@ -787,22 +787,17 @@ bool DocEngine::isUtf16Codec(const QTextCodec* codec)
     return mib == MIB_UTF_16LE || mib == MIB_UTF_16BE || mib == MIB_UTF_16;
 }
 
-bool DocEngine::write(QIODevice* io, Editor* editor)
+QtPromise::QPromise<DocEngine::DecodedText> DocEngine::contentOf(Editor* editor)
 {
-    DecodedText info;
-    info.text = editor->value().replace("\n", editor->endOfLineSequence());
+    DecodedText content;
+    content.codec = editor->codec();
+    content.bom = editor->bom();
+    const QString lineEnding = editor->endOfLineSequence();
 
-    info.codec = editor->codec();
-    info.bom = editor->bom();
-
-    return writeFromString(io, info);
-}
-
-bool DocEngine::write(QUrl outFileName, Editor* editor)
-{
-    QSaveFile file(outFileName.toLocalFile());
-    file.setDirectWriteFallback(true);
-    return write(&file, editor);
+    return editor->valueP().then([content, lineEnding](QString text) mutable {
+        content.text = text.replace("\n", lineEnding);
+        return content;
+    });
 }
 
 bool DocEngine::write(QUrl outFileName, const DecodedText& content)
@@ -812,19 +807,34 @@ bool DocEngine::write(QUrl outFileName, const DecodedText& content)
     return writeFromString(&file, content);
 }
 
-void DocEngine::reinterpretEncoding(Editor* editor, QTextCodec* codec, bool bom)
+QtPromise::QPromise<void> DocEngine::reinterpretEncoding(Editor* editor, QTextCodec* codec, bool bom)
 {
-    QPair<int, int> scrollPosition = editor->scrollPosition();
-    QPair<int, int> cursorPosition = editor->cursorPosition();
-
+    QPointer<Editor> guarded = editor;
     QTextCodec* oldCodec = editor->codec();
-    QByteArray data = oldCodec->fromUnicode(editor->value());
-    editor->setValue(codec->toUnicode(data));
-    editor->setCodec(codec);
-    editor->setBom(bom);
+    auto view = std::make_shared<ReloadState>();
 
-    editor->setScrollPosition(scrollPosition);
-    editor->setCursorPosition(cursorPosition);
+    return editor->scrollPositionP()
+        .then([guarded, view](const QPair<int, int>& scrollPosition) {
+            view->scrollPosition = scrollPosition;
+            return guarded ? guarded->cursorPositionP() : QtPromise::QPromise<QPair<int, int>>::reject(0);
+        })
+        .then([guarded, view](const QPair<int, int>& cursorPosition) {
+            view->cursorPosition = cursorPosition;
+            return guarded ? guarded->valueP() : QtPromise::QPromise<QString>::reject(0);
+        })
+        .then([guarded, view, oldCodec, codec, bom](const QString& text) {
+            if (!guarded)
+                return;
+
+            const QByteArray data = oldCodec->fromUnicode(text);
+            guarded->setValue(codec->toUnicode(data));
+            guarded->setCodec(codec);
+            guarded->setBom(bom);
+
+            guarded->setScrollPosition(view->scrollPosition);
+            guarded->setCursorPosition(view->cursorPosition);
+        })
+        .fail([]() {});
 }
 
 void DocEngine::monitorDocument(const QString& fileName)
@@ -864,7 +874,7 @@ QString DocEngine::getAvailableSudoProgram() const
     return QString();
 }
 
-bool DocEngine::trySudoSave(QString sudoProgram, QUrl outFileName, Editor* editor)
+bool DocEngine::trySudoSave(QString sudoProgram, QUrl outFileName, const DecodedText& content)
 {
     if (sudoProgram.isEmpty())
         return false;
@@ -873,7 +883,7 @@ bool DocEngine::trySudoSave(QString sudoProgram, QUrl outFileName, Editor* edito
         PersistentCache::createValidCacheName(PersistentCache::cacheDirPath(), outFileName.fileName()).toLocalFile();
 
     QFile file(filePath);
-    if (!write(&file, editor))
+    if (!writeFromString(&file, content))
         return false;
 
     QString sudoBinaryName = QFileInfo(sudoProgram).baseName();
@@ -896,7 +906,7 @@ bool DocEngine::trySudoSave(QString sudoProgram, QUrl outFileName, Editor* edito
     return p.exitCode() == 0;
 }
 
-int DocEngine::saveDocument(EditorTabWidget* tabWidget, int tab, QUrl outFileName, bool copy)
+QtPromise::QPromise<int> DocEngine::saveDocument(EditorTabWidget* tabWidget, int tab, QUrl outFileName, bool copy)
 {
     Editor* editor = tabWidget->editor(tab);
 
@@ -906,84 +916,121 @@ int DocEngine::saveDocument(EditorTabWidget* tabWidget, int tab, QUrl outFileNam
     if (outFileName.isEmpty())
         outFileName = editor->filePath();
 
-    if (outFileName.isLocalFile()) {
-        // QSaveFile replaces the file only once all data is written, so a failed save keeps the old content.
-        // The fallback writes directly when the directory does not allow creating the temporary file.
-        QSaveFile file(outFileName.toLocalFile());
-        file.setDirectWriteFallback(true);
-
-        do {
-            if (write(&file, editor)) {
-                break;
-            } else {
-                QString sudoProgram = getAvailableSudoProgram();
-
-                // Handle error
-                QMessageBox msgBox;
-                msgBox.setWindowTitle(QCoreApplication::applicationName());
-                msgBox.setText(tr("Error trying to write to \"%1\"").arg(file.fileName()));
-                msgBox.setDetailedText(file.errorString());
-                auto abort = msgBox.addButton(tr("Abort"), QMessageBox::RejectRole);
-                auto retry = msgBox.addButton(tr("Retry"), QMessageBox::AcceptRole);
-                auto retryRoot =
-                    sudoProgram.isEmpty() ? nullptr : msgBox.addButton(tr("Retry as Root"), QMessageBox::AcceptRole);
-
-                msgBox.exec();
-                auto clicked = msgBox.clickedButton();
-
-                if (clicked == abort) {
-                    monitorDocument(editor);
-                    return DocEngine::saveFileResult_Canceled;
-                } else if (clicked == retry) {
-                    continue;
-                } else if (clicked == retryRoot) {
-                    if (trySudoSave(sudoProgram, outFileName, editor))
-                        break;
-                    else {
-                        continue;
-                    }
-                }
-            }
-
-        } while (1);
-
-        // Update the file name if necessary.
-        if (!copy) {
-            if (editor->filePath() != outFileName) {
-                editor->setFilePath(outFileName);
-                editor->setLanguageFromFilePath();
-            }
-            editor->markClean();
-            editor->setFileOnDiskChanged(false);
-        }
-
-#ifdef Q_OS_MACOS
-        // On macOS we need to give it a little bit of time, otherwise we get the
-        // "document changed" banner as soon as the document is saved.
-        QPointer<Editor> monitoredEditor = editor;
-        QTimer::singleShot(100, this, [this, monitoredEditor] {
-            if (monitoredEditor)
-                monitorDocument(monitoredEditor);
-        });
-#else
-        monitorDocument(editor);
-#endif
-
-        if (!copy) {
-            emit documentSaved(tabWidget, tab);
-        }
-
-        return DocEngine::saveFileResult_Saved;
-
-    } else {
+    if (!outFileName.isLocalFile()) {
         // FIXME ERROR
         QMessageBox msgBox;
         msgBox.setWindowTitle(QCoreApplication::applicationName());
         msgBox.setText(tr("Protocol not supported for file \"%1\".").arg(outFileName.toDisplayString()));
         msgBox.exec();
 
-        return DocEngine::saveFileResult_Canceled;
+        return QtPromise::QPromise<int>::resolve(DocEngine::saveFileResult_Canceled);
     }
+
+    // The text lives in the editor page: ask for it once, then write it as often as the user retries.
+    QPointer<DocEngine> self = this;
+    const PendingSave pending{tabWidget, editor, outFileName, copy, DecodedText()};
+    return contentOf(editor)
+        .then([self, pending](const DecodedText& content) {
+            if (!self || !pending.editor || !pending.tabWidget)
+                return int(DocEngine::saveFileResult_Canceled);
+
+            PendingSave save = pending;
+            save.content = content;
+            return self->writeSavedDocument(save);
+        })
+        .fail([self, pending]() {
+            if (!self || !pending.editor)
+                return int(DocEngine::saveFileResult_Canceled);
+
+            QMessageBox msgBox;
+            msgBox.setWindowTitle(QCoreApplication::applicationName());
+            msgBox.setIcon(QMessageBox::Critical);
+            msgBox.setText(tr("Error trying to write to \"%1\"").arg(pending.outFileName.toLocalFile()));
+            msgBox.setDetailedText(tr("The editor did not hand over the text in time. Nothing was written."));
+            msgBox.exec();
+
+            if (!pending.copy && pending.editor)
+                self->monitorDocument(pending.editor);
+            return int(DocEngine::saveFileResult_Canceled);
+        });
+}
+
+int DocEngine::writeSavedDocument(const PendingSave& save)
+{
+    Editor* editor = save.editor;
+    const QUrl& outFileName = save.outFileName;
+
+    // QSaveFile replaces the file only once all data is written, so a failed save keeps the old content.
+    // The fallback writes directly when the directory does not allow creating the temporary file.
+    QSaveFile file(outFileName.toLocalFile());
+    file.setDirectWriteFallback(true);
+
+    do {
+        if (writeFromString(&file, save.content)) {
+            break;
+        } else {
+            QString sudoProgram = getAvailableSudoProgram();
+
+            // Handle error
+            QMessageBox msgBox;
+            msgBox.setWindowTitle(QCoreApplication::applicationName());
+            msgBox.setText(tr("Error trying to write to \"%1\"").arg(file.fileName()));
+            msgBox.setDetailedText(file.errorString());
+            auto abort = msgBox.addButton(tr("Abort"), QMessageBox::RejectRole);
+            auto retry = msgBox.addButton(tr("Retry"), QMessageBox::AcceptRole);
+            auto retryRoot =
+                sudoProgram.isEmpty() ? nullptr : msgBox.addButton(tr("Retry as Root"), QMessageBox::AcceptRole);
+
+            msgBox.exec();
+            auto clicked = msgBox.clickedButton();
+
+            // The dialog runs its own event loop, so the tab may have been closed meanwhile.
+            if (!save.editor || !save.tabWidget)
+                return DocEngine::saveFileResult_Canceled;
+
+            if (clicked == abort) {
+                monitorDocument(editor);
+                return DocEngine::saveFileResult_Canceled;
+            } else if (clicked == retry) {
+                continue;
+            } else if (clicked == retryRoot) {
+                if (trySudoSave(sudoProgram, outFileName, save.content))
+                    break;
+                else {
+                    continue;
+                }
+            }
+        }
+
+    } while (1);
+
+    // Update the file name if necessary.
+    if (!save.copy) {
+        if (editor->filePath() != outFileName) {
+            editor->setFilePath(outFileName);
+            editor->setLanguageFromFilePath();
+        }
+        editor->markClean();
+        editor->setFileOnDiskChanged(false);
+    }
+
+#ifdef Q_OS_MACOS
+    // On macOS we need to give it a little bit of time, otherwise we get the
+    // "document changed" banner as soon as the document is saved.
+    QPointer<Editor> monitoredEditor = editor;
+    QTimer::singleShot(100, this, [this, monitoredEditor] {
+        if (monitoredEditor)
+            monitorDocument(monitoredEditor);
+    });
+#else
+    monitorDocument(editor);
+#endif
+
+    if (!save.copy) {
+        emit documentSaved(save.tabWidget, save.tabWidget->indexOf(editor));
+    }
+
+    return DocEngine::saveFileResult_Saved;
 }
 
 void DocEngine::documentChanged(QString fileName)

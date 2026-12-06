@@ -5,6 +5,8 @@
 #include <QJsonDocument>
 #include <QLocalSocket>
 #include <QMessageBox>
+#include <QPointer>
+#include <QTextStream>
 
 namespace Extensions {
 
@@ -67,16 +69,40 @@ void ExtensionsServer::on_clientMessage(QLocalSocket* socket)
             break;
 
         QJsonDocument request = QJsonDocument::fromJson(jsonRequest.toUtf8());
+        queueReply(socket, m_extensionsRTS->handleRequest(request.object()));
+    }
+}
 
-        QJsonObject response = m_extensionsRTS->handleRequest(request.object());
-        QString jsonResponse = QString(QJsonDocument(response).toJson(QJsonDocument::Compact)).trimmed();
+void ExtensionsServer::queueReply(QLocalSocket* socket, QtPromise::QPromise<QJsonObject> reply)
+{
+    auto slot = std::make_shared<std::optional<QJsonObject>>();
+    m_pendingReplies[socket].push_back(slot);
 
-        stream << jsonResponse << "\n";
+    QPointer<ExtensionsServer> self = this;
+    QPointer<QLocalSocket> guardedSocket = socket;
+    reply.then([self, guardedSocket, slot](const QJsonObject& response) {
+        *slot = response;
+        if (self && guardedSocket)
+            self->sendReadyReplies(guardedSocket);
+    });
+}
+
+void ExtensionsServer::sendReadyReplies(QLocalSocket* socket)
+{
+    auto queue = m_pendingReplies.find(socket);
+    if (queue == m_pendingReplies.end())
+        return;
+
+    QTextStream stream(socket);
+    while (!queue->empty() && queue->front()->has_value()) {
+        stream << QString(QJsonDocument(queue->front()->value()).toJson(QJsonDocument::Compact)).trimmed() << "\n";
+        queue->pop_front();
     }
 }
 
 void ExtensionsServer::on_socketDisconnected(QLocalSocket* socket)
 {
+    m_pendingReplies.remove(socket);
     m_sockets.removeAll(socket);
     socket->deleteLater();
     Q_ASSERT(m_sockets.contains(socket) == false);

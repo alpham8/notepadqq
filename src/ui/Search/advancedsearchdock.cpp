@@ -21,11 +21,15 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPointer>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QtPromise>
+
+#include <memory>
 
 /**
  * @brief addUniqueToList Adds the given item to the given list. Also removes duplicates from list.
@@ -610,7 +614,9 @@ void AdvancedSearchDock::startReplace()
     if (scope == SearchConfig::ScopeCurrentDocument || scope == SearchConfig::ScopeAllOpenDocuments) {
         // Since doc management is a mess we've got to go through all DocResults manually here.
         TopEditorContainer* tec = config.targetWindow->topEditorContainer();
-        QStringList changedDocuments;
+        auto changedDocuments = std::make_shared<QStringList>();
+        auto unansweredDocuments = std::make_shared<QStringList>();
+        QVector<QtPromise::QPromise<void>> replacements;
 
         for (const DocResult& res : filteredResults.results) {
             Editor* ed = res.editor;
@@ -619,25 +625,41 @@ void AdvancedSearchDock::startReplace()
             if (!ed || !tec->tabWidgetFromEditor(ed))
                 continue;
 
-            QString content = ed->value();
+            // The text lives in the editor page; replace in it once the page has handed it over.
+            QPointer<Editor> editor = ed;
+            replacements.append(ed->valueP()
+                    .then([editor, res, replaceText, changedDocuments](QString content) {
+                        if (!editor)
+                            return;
 
-            // Match positions of an edited document point to the wrong text.
-            if (!res.isUpToDateWith(content)) {
-                changedDocuments.append(res.fileName);
-                continue;
+                        // Match positions of an edited document point to the wrong text.
+                        if (!res.isUpToDateWith(content)) {
+                            changedDocuments->append(res.fileName);
+                            return;
+                        }
+
+                        FileReplacer::replaceAll(res, content, replaceText);
+                        editor->setValue(content);
+                    })
+                    .fail([res, unansweredDocuments]() { unansweredDocuments->append(res.fileName); }));
+        }
+
+        QtPromise::all(replacements).then([changedDocuments, unansweredDocuments]() {
+            if (!changedDocuments->isEmpty()) {
+                QMessageBox::warning(QApplication::activeWindow(),
+                    tr("Replacement Results"),
+                    tr("These documents were changed after the search and have not been modified. "
+                       "Please search again:\n%1")
+                        .arg(changedDocuments->join('\n')));
             }
-
-            FileReplacer::replaceAll(res, content, replaceText);
-            ed->setValue(content);
-        }
-
-        if (!changedDocuments.isEmpty()) {
-            QMessageBox::warning(QApplication::activeWindow(),
-                tr("Replacement Results"),
-                tr("These documents were changed after the search and have not been modified. "
-                   "Please search again:\n%1")
-                    .arg(changedDocuments.join('\n')));
-        }
+            if (!unansweredDocuments->isEmpty()) {
+                QMessageBox::warning(QApplication::activeWindow(),
+                    tr("Replacement Results"),
+                    tr("The editor did not hand over the text of these documents in time. "
+                       "They have not been modified:\n%1")
+                        .arg(unansweredDocuments->join('\n')));
+            }
+        });
         return;
     } else if (scope == SearchConfig::ScopeFileSystem) {
         showReplaceDialog(filteredResults, replaceText);

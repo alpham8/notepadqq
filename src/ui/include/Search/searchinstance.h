@@ -5,12 +5,14 @@
 #include "searchobjects.h"
 
 #include <QObject>
+#include <QPointer>
 #include <QScopedPointer>
 #include <QString>
 #include <QTreeWidget>
 
 #include <map>
 #include <memory>
+#include <vector>
 
 /**
  * @brief The SearchInstance class contains all the data that represents a search, including the
@@ -25,8 +27,8 @@ public:
     /**
      * @brief SearchInstance Constructs SearchInstance object and starts a search.
      * @param config If config.searchScope is ScopeFileSystem, a non-blocking file search will be started.
-     *               If it's ScopeCurrentDocument or ScopeAllDocuments, a blocking document search will
-     *               be started, but searching documents is fast enough not to visibly block the UI.
+     *               If it's ScopeCurrentDocument or ScopeAllDocuments, the editor pages are asked for their text
+     *               without waiting, and the search completes once they have answered.
      */
     SearchInstance(const SearchConfig& config);
     ~SearchInstance();
@@ -80,6 +82,24 @@ signals:
 private:
     void onSearchProgress(qsizetype processed, qsizetype total);
     void onSearchCompleted();
+
+    /** Text of one open document, taken from its editor page for the search. */
+    struct DocumentText {
+        QPointer<EditorNS::Editor> editor; ///< Null if the document was closed or its page did not answer.
+        QString text;
+    };
+
+    /**
+     * @brief Asks the editor pages of the documents to search for their text; the search runs once all answered.
+     * @param editors Documents to search, in the order their results are listed.
+     */
+    void searchOpenDocuments(const std::vector<EditorNS::Editor*>& editors);
+
+    /**
+     * @brief Searches the texts that arrived and completes the search. Documents closed meanwhile are left out.
+     * @param documents Texts from searchOpenDocuments(), in the same order.
+     */
+    void searchDocumentTexts(const std::vector<DocumentText>& documents);
 
     bool m_isSearchInProgress = true; // Search is started in the constructor so it can default to true
     bool m_resultsAreExpanded = false;

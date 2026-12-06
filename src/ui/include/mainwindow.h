@@ -258,20 +258,20 @@ private:
      *               the tabWidget.
      * @param force Set this to true to close the tab without ever asking the user
      *              to save changes.
-     * @return tabCloseResult
+     * @return Settles with a tabCloseResult once the tab is closed or the user cancelled.
      */
-    int closeTab(EditorTabWidget* tabWidget, int tab, bool remove, bool force);
-    int closeTab(EditorTabWidget* tabWidget, int tab);
+    QtPromise::QPromise<int> closeTab(EditorTabWidget* tabWidget, int tab, bool remove, bool force);
+    QtPromise::QPromise<int> closeTab(EditorTabWidget* tabWidget, int tab);
 
     /**
      * @brief Save a document. If the document has not an associated path,
      *        open a dialog to ask the user where to save the file.
      * @param tabWidget
      * @param tab
-     * @return a saveFileResult
+     * @return Settles with a saveFileResult once the file is written or the user cancelled.
      */
-    int save(EditorTabWidget* tabWidget, int tab);
-    int saveAs(EditorTabWidget* tabWidget, int tab, bool copy);
+    QtPromise::QPromise<int> save(EditorTabWidget* tabWidget, int tab);
+    QtPromise::QPromise<int> saveAs(EditorTabWidget* tabWidget, int tab, bool copy);
     void setupLanguagesMenu();
     void updateRecentDocsInMenu();
     void toggleOverwrite();

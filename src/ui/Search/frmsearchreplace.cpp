@@ -11,6 +11,7 @@
 #include <QFileDialog>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPointer>
 #include <QThread>
 
 frmSearchReplace::frmSearchReplace(TopEditorContainer* topEditorContainer, QWidget* parent)
@@ -166,7 +167,7 @@ void frmSearchReplace::replace(QString string,
     }
 }
 
-int frmSearchReplace::replaceAll(QString string,
+QtPromise::QPromise<int> frmSearchReplace::replaceAll(QString string,
     QString replacement,
     SearchHelpers::SearchMode searchMode,
     SearchHelpers::SearchOptions searchOptions)
@@ -181,11 +182,12 @@ int frmSearchReplace::replaceAll(QString string,
     data.append(regexModifiersFromSearchOptions(searchOptions));
     data.append(replacement);
     data.append(QString::number(static_cast<int>(searchMode)));
-    QVariant count = currentEditor()->asyncSendMessageWithResult("C_FUN_REPLACE_ALL", QVariant::fromValue(data)).get();
-    return count.toInt();
+    return currentEditor()
+        ->asyncSendMessageWithResultP("C_FUN_REPLACE_ALL", QVariant::fromValue(data))
+        .then([](const QVariant& count) { return count.toInt(); });
 }
 
-int frmSearchReplace::selectAll(
+QtPromise::QPromise<int> frmSearchReplace::selectAll(
     QString string, SearchHelpers::SearchMode searchMode, SearchHelpers::SearchOptions searchOptions)
 {
     QString rawSearch = SearchString::format(string, searchMode, searchOptions);
@@ -193,9 +195,9 @@ int frmSearchReplace::selectAll(
     QList<QVariant> data = QList<QVariant>();
     data.append(rawSearch);
     data.append(regexModifiersFromSearchOptions(searchOptions));
-    QVariant count =
-        currentEditor()->asyncSendMessageWithResult("C_FUN_SEARCH_SELECT_ALL", QVariant::fromValue(data)).get();
-    return count.toInt();
+    return currentEditor()
+        ->asyncSendMessageWithResultP("C_FUN_SEARCH_SELECT_ALL", QVariant::fromValue(data))
+        .then([](const QVariant& count) { return count.toInt(); });
 }
 
 SearchHelpers::SearchMode frmSearchReplace::searchModeFromUI()
@@ -269,27 +271,33 @@ void frmSearchReplace::on_btnReplacePrev_clicked()
 
 void frmSearchReplace::on_btnReplaceAll_clicked()
 {
-    int n = this->replaceAll(
-        ui->cmbSearch->currentText(), ui->cmbReplace->currentText(), searchModeFromUI(), searchOptionsFromUI());
+    QPointer<frmSearchReplace> self = this;
+    this->replaceAll(
+            ui->cmbSearch->currentText(), ui->cmbReplace->currentText(), searchModeFromUI(), searchOptionsFromUI())
+        .then([self](int n) {
+            if (self)
+                QMessageBox::information(self, tr("Replace all"), tr("%1 occurrences have been replaced.").arg(n));
+        });
 
     addToSearchHistory(ui->cmbSearch->currentText());
     addToReplaceHistory(ui->cmbReplace->currentText());
-
-    QMessageBox::information(this, tr("Replace all"), tr("%1 occurrences have been replaced.").arg(n));
 }
 
 void frmSearchReplace::on_btnSelectAll_clicked()
 {
-    int count = this->selectAll(ui->cmbSearch->currentText(), searchModeFromUI(), searchOptionsFromUI());
+    QPointer<frmSearchReplace> self = this;
+    this->selectAll(ui->cmbSearch->currentText(), searchModeFromUI(), searchOptionsFromUI()).then([self](int count) {
+        if (!self)
+            return;
+        if (count == 0) {
+            QMessageBox::information(self, tr("Select all"), tr("No results found"));
+        } else {
+            // Focus on main window
+            self->m_topEditorContainer->activateWindow();
+        }
+    });
 
     addToSearchHistory(ui->cmbSearch->currentText());
-
-    if (count == 0) {
-        QMessageBox::information(this, tr("Select all"), tr("No results found"));
-    } else {
-        // Focus on main window
-        this->m_topEditorContainer->activateWindow();
-    }
 }
 
 void frmSearchReplace::on_actionReplace_toggled(bool on)
@@ -369,14 +377,18 @@ void frmSearchReplace::on_searchStringEdited(const QString& /*text*/)
 
     if (s.Search.getSearchAsIType()) {
         if (ui->actionFind->isChecked()) {
-            auto editor = currentEditor();
+            QPointer<frmSearchReplace> self = this;
+            QPointer<Editor> editor = currentEditor();
 
-            QList<Selection> selections = editor->selections();
-            if (selections.length() > 0) {
-                editor->setCursorPosition(std::min(selections[0].from, selections[0].to));
-            }
-
-            findFromUI(true);
+            // Search from the start of the selection, which the editor page has to tell first.
+            editor->selectionsP().then([self, editor](const QList<Selection>& selections) {
+                if (!self || !editor)
+                    return;
+                if (selections.length() > 0) {
+                    editor->setCursorPosition(std::min(selections[0].from, selections[0].to));
+                }
+                self->findFromUI(true);
+            });
         }
     }
 

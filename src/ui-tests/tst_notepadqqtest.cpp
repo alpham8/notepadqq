@@ -1,9 +1,13 @@
 #include "include/EditorNS/editor.h"
 #include "include/Extensions/Stubs/editorstub.h"
+#include "include/Extensions/extensionsserver.h"
 #include "include/Extensions/installextension.h"
+#include "include/Extensions/runtimesupport.h"
 #include "include/Search/advancedsearchdock.h"
 #include "include/Search/filereplacer.h"
 #include "include/Search/filesearcher.h"
+#include "include/Search/frmsearchreplace.h"
+#include "include/Search/searchinstance.h"
 #include "include/Search/searchobjects.h"
 #include "include/Sessions/backupservice.h"
 #include "include/Sessions/persistentcache.h"
@@ -26,13 +30,18 @@
 #include <QDockWidget>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLineEdit>
+#include <QLocalSocket>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QString>
 #include <QTemporaryDir>
 #include <QTextCodec>
@@ -115,6 +124,14 @@ private Q_SLOTS:
     void installDialogReportsInstallerThatCannotStart();
     void installDialogReportsCrashedInstaller();
     void installDialogAcceptsSuccessfulInstall();
+    void switchingTabsUpdatesTitleWithoutNestedEventLoop();
+    void savingDocumentRunsWithoutNestedEventLoop();
+    void closingTabWhileSavingIsSafe();
+    void closeAllClosesSavedTabs();
+    void printingToPdfRunsWithoutNestedEventLoop();
+    void searchingOpenDocumentsRunsWithoutNestedEventLoop();
+    void selectAllInSearchDialogRunsWithoutNestedEventLoop();
+    void extensionRepliesKeepRequestOrder();
 
 private:
     QTemporaryDir m_settingsDirectory;
@@ -141,6 +158,24 @@ void NotepadqqTest::cleanupTestCase()
 void NotepadqqTest::editorPathIsHtml()
 { QVERIFY(Notepadqq::editorPath().endsWith(".html")); }
 
+// How long a test waits for an editor page: a fresh page can take a long time to load (QtWebEngine 6.4, sanitizers),
+// and the editor itself lets requests wait two minutes for it.
+constexpr int kEditorPageTimeoutMs = 120000;
+
+// Waits for the editor page's answer to a query; empty if it did not answer in time.
+template <typename T> static std::optional<T> answerOf(QtPromise::QPromise<T> query)
+{
+    auto result = std::make_shared<std::optional<T>>();
+    query.then([result](const T& value) { *result = value; });
+    if (!QTest::qWaitFor([&result] { return result->has_value(); }, kEditorPageTimeoutMs))
+        return std::nullopt;
+    return *result;
+}
+
+// Reads the editor's text through the promise API, waiting as long as a slow editor page needs.
+static QString valueOf(EditorNS::Editor* editor)
+{ return answerOf(editor->valueP()).value_or(QString()); }
+
 // Returns the real editor UI controller owned directly by the window.
 static EditorUiController* editorUiController(MainWindow* window)
 {
@@ -165,7 +200,7 @@ void NotepadqqTest::acceptedCloseDisconnectsEditorUiController()
     const int tab = tabWidget->currentIndex();
     // Closing saves the session first, which asks the editor pages for their state; the first close request is
     // declined and the window closes itself once that is done.
-    QTRY_VERIFY_WITH_TIMEOUT(window->close(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(window->close(), kEditorPageTimeoutMs);
     QVERIFY(controller);
 
     const QString sentinelTitle("closed-window-sentinel");
@@ -200,7 +235,7 @@ void NotepadqqTest::acceptedCloseKeepsTabWidgetDestroyedObservers()
 
     // Closing saves the session first, which asks the editor pages for their state; the first close request is
     // declined and the window closes itself once that is done.
-    QTRY_VERIFY_WITH_TIMEOUT(window->close(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(window->close(), kEditorPageTimeoutMs);
 
     delete window;
 
@@ -248,7 +283,7 @@ void NotepadqqTest::openingFileReplacesUntouchedNewTab()
     window->getDocEngine()->getDocumentLoader().setUrl(openedUrl).setTabWidget(tabWidget).execute().wait();
 
     // The new document closes once its editor page has confirmed that it is untouched.
-    QTRY_COMPARE_WITH_TIMEOUT(tabWidget->count(), 1, 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(tabWidget->count(), 1, kEditorPageTimeoutMs);
     QCOMPARE(tabWidget->editor(0)->filePath(), openedUrl);
 
     delete window;
@@ -515,7 +550,7 @@ void NotepadqqTest::replaceInFilesWritesReplacedContent()
 // markDirty() no longer wait themselves.
 static bool settled(QtPromise::QPromise<void> command)
 {
-    return QTest::qWaitFor([&command] { return !command.isPending(); }, 10000);
+    return QTest::qWaitFor([&command] { return !command.isPending(); }, kEditorPageTimeoutMs);
 }
 
 static void setUnsavedText(MainWindow* window, const QString& text)
@@ -557,13 +592,7 @@ static QString fileText(const QString& path)
 
 // Waits for a promise of the session save and returns its result; false if it did not settle in time.
 static bool savedResult(QtPromise::QPromise<bool> saving)
-{
-    auto result = std::make_shared<std::optional<bool>>();
-    saving.then([result](bool saved) { *result = saved; });
-    if (!QTest::qWaitFor([&result] { return result->has_value(); }, 10000))
-        return false;
-    return result->value();
-}
+{ return answerOf(saving).value_or(false); }
 
 // Returns every file below a directory.
 static QStringList filesBelow(const QString& directory)
@@ -669,7 +698,7 @@ static bool windowShowsText(MainWindow* window, const QString& text)
 {
     bool found = false;
     window->topEditorContainer()->forEachEditor([&](int, int, EditorTabWidget*, EditorNS::Editor* editor) {
-        found = editor->value() == text;
+        found = valueOf(editor) == text;
         return !found;
     });
     return found;
@@ -696,7 +725,7 @@ void NotepadqqTest::sessionRestoresUnsavedTextFromCache()
     Sessions::loadSession(restored->getDocEngine(), restored->topEditorContainer(), sessionPath);
 
     // Session tabs load in the background, so wait until the cached text shows up.
-    QTRY_VERIFY_WITH_TIMEOUT(windowShowsText(restored.get(), "restored unsaved text"), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(windowShowsText(restored.get(), "restored unsaved text"), kEditorPageTimeoutMs);
 }
 
 // Creates a file with the given bytes; false if it cannot be written.
@@ -747,6 +776,8 @@ void NotepadqqTest::writeKeepsOriginalWhenWritingFails()
     auto window = std::make_unique<MainWindow>(QStringList());
     window->setAttribute(Qt::WA_DeleteOnClose, false);
     QVERIFY(settled(window->currentEditor()->setValue(QString(64 * 1024, QLatin1Char('x')))));
+    const auto content = answerOf(DocEngine::contentOf(window->currentEditor()));
+    QVERIFY(content.has_value());
 
     // Exceeding the limit raises SIGXFSZ, which would end the test process; ignored, write() fails with EFBIG.
     rlimit previousLimit{};
@@ -756,7 +787,7 @@ void NotepadqqTest::writeKeepsOriginalWhenWritingFails()
     smallLimit.rlim_cur = 4096;
     QCOMPARE(setrlimit(RLIMIT_FSIZE, &smallLimit), 0);
 
-    const bool written = window->getDocEngine()->write(QUrl::fromLocalFile(path), window->currentEditor());
+    const bool written = window->getDocEngine()->write(QUrl::fromLocalFile(path), *content);
 
     setrlimit(RLIMIT_FSIZE, &previousLimit);
     std::signal(SIGXFSZ, previousHandler);
@@ -784,7 +815,9 @@ void NotepadqqTest::writeKeepsSymlinkAndPermissions()
     auto window = std::make_unique<MainWindow>(QStringList());
     window->setAttribute(Qt::WA_DeleteOnClose, false);
     QVERIFY(settled(window->currentEditor()->setValue("new content")));
-    const bool written = window->getDocEngine()->write(QUrl::fromLocalFile(link), window->currentEditor());
+    const auto content = answerOf(DocEngine::contentOf(window->currentEditor()));
+    QVERIFY(content.has_value());
+    const bool written = window->getDocEngine()->write(QUrl::fromLocalFile(link), *content);
     window.reset();
 
     QVERIFY(written);
@@ -814,7 +847,9 @@ void NotepadqqTest::writeFallsBackToDirectWriteInReadOnlyDirectory()
     auto window = std::make_unique<MainWindow>(QStringList());
     window->setAttribute(Qt::WA_DeleteOnClose, false);
     QVERIFY(settled(window->currentEditor()->setValue("new content")));
-    const bool written = window->getDocEngine()->write(QUrl::fromLocalFile(path), window->currentEditor());
+    const auto content = answerOf(DocEngine::contentOf(window->currentEditor()));
+    QVERIFY(content.has_value());
+    const bool written = window->getDocEngine()->write(QUrl::fromLocalFile(path), *content);
     window.reset();
     QFile::setPermissions(subdirectory, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
 
@@ -839,9 +874,11 @@ void NotepadqqTest::saveKeepsWatchingTheReplacedFile()
 
     // The first save creates the file and starts watching it; the second one replaces the watched file.
     QVERIFY(settled(editor->setValue("first")));
-    QCOMPARE(docEngine->saveDocument(tabWidget, tab, QUrl::fromLocalFile(path)), DocEngine::saveFileResult_Saved);
+    QCOMPARE(answerOf(docEngine->saveDocument(tabWidget, tab, QUrl::fromLocalFile(path))).value_or(-1),
+        static_cast<int>(DocEngine::saveFileResult_Saved));
     QVERIFY(settled(editor->setValue("second")));
-    QCOMPARE(docEngine->saveDocument(tabWidget, tab), DocEngine::saveFileResult_Saved);
+    QCOMPARE(answerOf(docEngine->saveDocument(tabWidget, tab)).value_or(-1),
+        static_cast<int>(DocEngine::saveFileResult_Saved));
     QCOMPARE(readBytes(path), QByteArray("second"));
 
     QTest::qWait(500);
@@ -1323,6 +1360,14 @@ static QUrl writeTextFile(const QTemporaryDir& directory, const QString& name, c
     return QUrl::fromLocalFile(file.fileName());
 }
 
+// Reads whether the document is clean without the blocking isClean().
+static bool isCleanOf(EditorNS::Editor* editor)
+{ return answerOf(editor->isCleanP()).value_or(false); }
+
+// Reads the cursor position without the blocking cursorPosition(); <-1, -1> if the page did not answer.
+static QPair<int, int> cursorOf(EditorNS::Editor* editor)
+{ return answerOf(editor->cursorPositionP()).value_or(qMakePair(-1, -1)); }
+
 // Ensures closing a tab while its document is still loading neither touches the deleted editor nor leaves the
 // loader hanging. Before the fix the loader waited for the editor page in a nested event loop; the tab could be
 // closed inside that loop, and the loader then went on with its raw pointer to the deleted editor.
@@ -1351,7 +1396,7 @@ void NotepadqqTest::closingTabWhileDocumentLoadsIsSafe()
         });
 
     auto loading = window->getDocEngine()->getDocumentLoader().setUrl(url).setTabWidget(tabWidget).execute();
-    QTRY_VERIFY_WITH_TIMEOUT(!loading.isPending(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(!loading.isPending(), kEditorPageTimeoutMs);
     disconnect(connection);
 
     QVERIFY(closed);
@@ -1375,10 +1420,11 @@ void NotepadqqTest::editorCommandsReturnWithoutNestedEventLoop()
     auto markDirty = editor->markDirty();
     QVERIFY(!timerFired);
 
-    QTRY_VERIFY_WITH_TIMEOUT(setValue.isFulfilled() && markClean.isFulfilled() && markDirty.isFulfilled(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        setValue.isFulfilled() && markClean.isFulfilled() && markDirty.isFulfilled(), kEditorPageTimeoutMs);
     QVERIFY(timerFired);
-    QCOMPARE(editor->value(), QString("new text"));
-    QVERIFY(!editor->isClean());
+    QCOMPARE(valueOf(editor), QString("new text"));
+    QVERIFY(!isCleanOf(editor));
 }
 
 // Ensures loading a file still works without waiting for the editor page: the text arrives in a new tab, the
@@ -1396,14 +1442,14 @@ void NotepadqqTest::loadingFileShowsTextAndReplacesNewTab()
     QCOMPARE(tabWidget->count(), 1);
 
     auto loading = window->getDocEngine()->getDocumentLoader().setUrl(url).setTabWidget(tabWidget).execute();
-    QTRY_VERIFY_WITH_TIMEOUT(loading.isFulfilled(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(loading.isFulfilled(), kEditorPageTimeoutMs);
 
     // The new document closes once the editor page has confirmed that it is untouched.
-    QTRY_COMPARE_WITH_TIMEOUT(tabWidget->count(), 1, 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(tabWidget->count(), 1, kEditorPageTimeoutMs);
     EditorNS::Editor* editor = tabWidget->currentEditor();
     QCOMPARE(editor->filePath(), url);
-    QCOMPARE(editor->value(), QString("first line\nsecond line\n"));
-    QVERIFY(editor->isClean());
+    QCOMPARE(valueOf(editor), QString("first line\nsecond line\n"));
+    QVERIFY(isCleanOf(editor));
 }
 
 // Ensures the background loader, which restores sessions, still puts the text into the editor and resolves with it.
@@ -1422,14 +1468,14 @@ void NotepadqqTest::loadingFileInBackgroundShowsText()
         window->getDocEngine()->getDocumentLoader().setUrl(url).setTabWidget(tabWidget).executeInBackground();
     QCOMPARE(loads.size(), 1);
     auto loaded = loads.first().second;
-    QTRY_VERIFY_WITH_TIMEOUT(loaded.isFulfilled(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(loaded.isFulfilled(), kEditorPageTimeoutMs);
 
     EditorNS::Editor* editor = nullptr;
     loaded.then([&editor](EditorNS::Editor* result) { editor = result; });
     QTRY_VERIFY(editor != nullptr);
     QCOMPARE(editor, loads.first().first);
     QCOMPARE(editor->filePath(), url);
-    QCOMPARE(editor->value(), QString("loaded in the background\n"));
+    QCOMPARE(valueOf(editor), QString("loaded in the background\n"));
     QVERIFY(!editor->isLoading);
 }
 
@@ -1446,11 +1492,11 @@ void NotepadqqTest::reloadingFileKeepsCursor()
     window->setAttribute(Qt::WA_DeleteOnClose, false);
     EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
     auto loading = window->getDocEngine()->getDocumentLoader().setUrl(url).setTabWidget(tabWidget).execute();
-    QTRY_VERIFY_WITH_TIMEOUT(loading.isFulfilled(), 10000);
-    QTRY_COMPARE_WITH_TIMEOUT(tabWidget->count(), 1, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(loading.isFulfilled(), kEditorPageTimeoutMs);
+    QTRY_COMPARE_WITH_TIMEOUT(tabWidget->count(), 1, kEditorPageTimeoutMs);
     EditorNS::Editor* editor = tabWidget->currentEditor();
     editor->setCursorPosition(1, 3);
-    QTRY_COMPARE_WITH_TIMEOUT(editor->cursorPosition(), qMakePair(1, 3), 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(cursorOf(editor), qMakePair(1, 3), kEditorPageTimeoutMs);
 
     QVERIFY(!writeTextFile(directory, "reloaded.txt", "new first\nnew second\n").isEmpty());
     auto reloading = window->getDocEngine()
@@ -1459,23 +1505,17 @@ void NotepadqqTest::reloadingFileKeepsCursor()
                          .setTabWidget(tabWidget)
                          .setReloadAction(DocEngine::ReloadActionDo)
                          .execute();
-    QTRY_VERIFY_WITH_TIMEOUT(reloading.isFulfilled(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(reloading.isFulfilled(), kEditorPageTimeoutMs);
 
     QCOMPARE(tabWidget->count(), 1);
     QCOMPARE(tabWidget->currentEditor(), editor);
-    QTRY_COMPARE_WITH_TIMEOUT(editor->value(), QString("new first\nnew second\n"), 10000);
-    QTRY_COMPARE_WITH_TIMEOUT(editor->cursorPosition(), qMakePair(1, 3), 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(valueOf(editor), QString("new first\nnew second\n"), kEditorPageTimeoutMs);
+    QTRY_COMPARE_WITH_TIMEOUT(cursorOf(editor), qMakePair(1, 3), kEditorPageTimeoutMs);
 }
 
-// Reads the selected texts of an editor, waiting up to five seconds for the editor page to answer.
+// Reads the selected texts of an editor, waiting for the editor page to answer.
 static QStringList selectedTextsOf(EditorNS::Editor* editor)
-{
-    auto texts = std::make_shared<std::optional<QStringList>>();
-    editor->selectedTexts().then([texts](const QStringList& result) { *texts = result; });
-    if (!QTest::qWaitFor([&texts] { return texts->has_value(); }, 5000))
-        return QStringList();
-    return texts->value();
-}
+{ return answerOf(editor->selectedTexts()).value_or(QStringList()); }
 
 // Opens a search result the way a click in the search dock does: through the dock's itemInteracted() signal.
 static bool openSearchResult(MainWindow* window, const DocResult& doc, const MatchResult* match)
@@ -1518,9 +1558,9 @@ void NotepadqqTest::openingSearchResultSelectsMatch()
     QVERIFY(openSearchResult(window.get(), doc, &match));
 
     EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
-    QTRY_VERIFY_WITH_TIMEOUT(tabWidget->findOpenEditorByUrl(url) != -1, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(tabWidget->findOpenEditorByUrl(url) != -1, kEditorPageTimeoutMs);
     EditorNS::Editor* editor = tabWidget->editor(tabWidget->findOpenEditorByUrl(url));
-    QTRY_COMPARE_WITH_TIMEOUT(selectedTextsOf(editor), QStringList({"gamma"}), 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(selectedTextsOf(editor), QStringList({"gamma"}), kEditorPageTimeoutMs);
 }
 
 // Ensures closing the window while a search result's file is still loading is safe. Before the fix the window
@@ -1551,7 +1591,7 @@ void NotepadqqTest::closingWindowWhileOpeningSearchResultIsSafe()
     });
 
     QVERIFY(openSearchResult(window.get(), doc, &match));
-    QTRY_VERIFY_WITH_TIMEOUT(deleted, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(deleted, kEditorPageTimeoutMs);
     disconnect(connection);
 
     // Let everything that was still pending for the deleted window run.
@@ -1571,7 +1611,7 @@ void NotepadqqTest::sessionSaveRunsWithoutNestedEventLoop()
     const auto window = std::make_unique<MainWindow>(QStringList());
     window->setAttribute(Qt::WA_DeleteOnClose, false);
     auto typing = window->currentEditor()->setValue("unsaved text");
-    QTRY_VERIFY_WITH_TIMEOUT(typing.isFulfilled(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(typing.isFulfilled(), kEditorPageTimeoutMs);
 
     // A zero timer only fires when an event loop runs, so it shows whether the call ran one.
     bool timerFired = false;
@@ -1602,7 +1642,7 @@ void NotepadqqTest::closingTabWhileSessionSavesIsSafe()
     const int closedTab = window->getDocEngine()->addNewDocument("closed while saving", false, tabWidget);
     QPointer<EditorNS::Editor> closedEditor = tabWidget->editor(closedTab);
     auto closedText = closedEditor->setValue("closed text");
-    QTRY_VERIFY_WITH_TIMEOUT(keptText.isFulfilled() && closedText.isFulfilled(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(keptText.isFulfilled() && closedText.isFulfilled(), kEditorPageTimeoutMs);
 
     auto saving = Sessions::saveSession(window->getDocEngine(), window->topEditorContainer(), sessionPath, cachePath);
     // The editor pages have not answered yet; close one of the tabs now.
@@ -1622,7 +1662,7 @@ void NotepadqqTest::autosaveWritesAndRemovesBackup()
     const auto window = std::make_unique<MainWindow>(QStringList());
     window->setAttribute(Qt::WA_DeleteOnClose, false);
     auto typing = window->currentEditor()->setValue("autosaved text");
-    QTRY_VERIFY_WITH_TIMEOUT(typing.isFulfilled(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(typing.isFulfilled(), kEditorPageTimeoutMs);
 
     const QString backupPath = PersistentCache::backupDirPath();
     const auto backupSessions = [&backupPath] {
@@ -1634,10 +1674,276 @@ void NotepadqqTest::autosaveWritesAndRemovesBackup()
     };
 
     BackupService::enableAutosave(1);
-    QTRY_VERIFY_WITH_TIMEOUT(!backupSessions().isEmpty(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(!backupSessions().isEmpty(), kEditorPageTimeoutMs);
 
     BackupService::disableAutosave();
-    QTRY_VERIFY_WITH_TIMEOUT(!QDir(backupPath).exists(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(!QDir(backupPath).exists(), kEditorPageTimeoutMs);
+}
+
+// Ensures switching tabs does not run a nested event loop for the window title, and the title still marks a document
+// with unsaved changes. Before the fix the title asked the editor page with the blocking isClean().
+void NotepadqqTest::switchingTabsUpdatesTitleWithoutNestedEventLoop()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QUrl url = writeTextFile(directory, "titled.txt", "text\n");
+    QVERIFY(!url.isEmpty());
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    auto loading = window->getDocEngine()->getDocumentLoader().setUrl(url).setTabWidget(tabWidget).execute();
+    QTRY_VERIFY_WITH_TIMEOUT(!loading.isPending(), kEditorPageTimeoutMs);
+    EditorNS::Editor* fileEditor = tabWidget->editor(tabWidget->findOpenEditorByUrl(url));
+    auto typing = fileEditor->setValue("changed\n");
+    QTRY_VERIFY_WITH_TIMEOUT(typing.isFulfilled(), kEditorPageTimeoutMs);
+
+    window->getDocEngine()->addNewDocument("other", true, tabWidget);
+    QTRY_VERIFY_WITH_TIMEOUT(!window->windowTitle().startsWith("titled.txt"), kEditorPageTimeoutMs);
+
+    // A zero timer only fires when an event loop runs, so it shows whether switching ran one.
+    bool timerFired = false;
+    QTimer::singleShot(0, this, [&timerFired] { timerFired = true; });
+    tabWidget->setCurrentWidget(fileEditor);
+    QVERIFY(!timerFired);
+
+    QTRY_VERIFY_WITH_TIMEOUT(window->windowTitle().startsWith("titled.txt*"), kEditorPageTimeoutMs);
+}
+
+// Opens a file in the window's current tab widget and waits until it is loaded and the start tab is gone.
+static EditorNS::Editor* openFile(MainWindow* window, const QUrl& url)
+{
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    auto loading = window->getDocEngine()->getDocumentLoader().setUrl(url).setTabWidget(tabWidget).execute();
+    if (!QTest::qWaitFor([&loading] { return !loading.isPending(); }, kEditorPageTimeoutMs))
+        return nullptr;
+    const int tab = tabWidget->findOpenEditorByUrl(url);
+    return tab == -1 ? nullptr : tabWidget->editor(tab);
+}
+
+// Triggers one of the window's menu actions, as a click would.
+static bool triggerAction(MainWindow* window, const QString& name)
+{
+    auto* action = window->findChild<QAction*>(name);
+    if (action == nullptr)
+        return false;
+    action->trigger();
+    return true;
+}
+
+// Ensures saving returns at once instead of waiting for the editor page in a nested event loop, and still writes the
+// text the page holds.
+void NotepadqqTest::savingDocumentRunsWithoutNestedEventLoop()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QUrl url = writeTextFile(directory, "saved.txt", "old text\n");
+    QVERIFY(!url.isEmpty());
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = openFile(window.get(), url);
+    QVERIFY(editor != nullptr);
+    auto typing = editor->setValue("new text\n");
+    QTRY_VERIFY_WITH_TIMEOUT(typing.isFulfilled(), kEditorPageTimeoutMs);
+
+    // A zero timer only fires when an event loop runs, so it shows whether saving ran one.
+    bool timerFired = false;
+    QTimer::singleShot(0, this, [&timerFired] { timerFired = true; });
+    QVERIFY(triggerAction(window.get(), "actionSave"));
+    QVERIFY(!timerFired);
+
+    QTRY_COMPARE_WITH_TIMEOUT(fileText(url.toLocalFile()), QString("new text\n"), kEditorPageTimeoutMs);
+    QTRY_VERIFY_WITH_TIMEOUT(isCleanOf(editor), kEditorPageTimeoutMs);
+}
+
+// Ensures closing a tab while its document is being saved neither crashes nor hangs. Before the fix saving read the
+// text with a blocking call, whose nested event loop let the tab close in the middle of writing it.
+void NotepadqqTest::closingTabWhileSavingIsSafe()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QUrl url = writeTextFile(directory, "closed.txt", "old text\n");
+    QVERIFY(!url.isEmpty());
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    QPointer<EditorNS::Editor> editor = openFile(window.get(), url);
+    QVERIFY(editor);
+    auto typing = editor->setValue("unsaved change\n");
+    QTRY_VERIFY_WITH_TIMEOUT(typing.isFulfilled(), kEditorPageTimeoutMs);
+
+    // Closes the tab the first time the event loop runs once saving has started.
+    bool armed = false;
+    bool closed = false;
+    const auto connection = connect(QAbstractEventDispatcher::instance(), &QAbstractEventDispatcher::awake, this, [&] {
+        if (!armed || closed || !editor)
+            return;
+        closed = true;
+        tabWidget->closeEditorTab(tabWidget->indexOf(editor));
+    });
+
+    armed = true;
+    QVERIFY(triggerAction(window.get(), "actionSave"));
+    QTRY_VERIFY_WITH_TIMEOUT(closed, kEditorPageTimeoutMs);
+    disconnect(connection);
+
+    QTRY_VERIFY_WITH_TIMEOUT(editor.isNull(), kEditorPageTimeoutMs);
+    // Whatever the save managed before the tab closed, the file holds one of the two texts, never a mix.
+    QTest::qWait(500);
+    const QString saved = fileText(url.toLocalFile());
+    QVERIFY2(saved == "old text\n" || saved == "unsaved change\n", qPrintable(saved));
+}
+
+// Ensures "Close All" still closes every tab whose document is saved, now that it asks the editor pages without
+// waiting, and leaves one new document behind.
+void NotepadqqTest::closeAllClosesSavedTabs()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QUrl first = writeTextFile(directory, "first.txt", "first\n");
+    const QUrl second = writeTextFile(directory, "second.txt", "second\n");
+    QVERIFY(!first.isEmpty() && !second.isEmpty());
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    QVERIFY(openFile(window.get(), first) != nullptr);
+    QVERIFY(openFile(window.get(), second) != nullptr);
+    QTRY_COMPARE_WITH_TIMEOUT(tabWidget->count(), 2, kEditorPageTimeoutMs);
+
+    QVERIFY(triggerAction(window.get(), "actionClose_All"));
+
+    QTRY_COMPARE_WITH_TIMEOUT(tabWidget->findOpenEditorByUrl(first), -1, kEditorPageTimeoutMs);
+    QTRY_COMPARE_WITH_TIMEOUT(tabWidget->findOpenEditorByUrl(second), -1, kEditorPageTimeoutMs);
+    QTRY_COMPARE_WITH_TIMEOUT(tabWidget->count(), 1, kEditorPageTimeoutMs);
+    QVERIFY(tabWidget->currentEditor()->filePath().isEmpty());
+}
+
+// Ensures printing to PDF returns at once instead of waiting for the print style in a nested event loop, and still
+// produces a PDF.
+void NotepadqqTest::printingToPdfRunsWithoutNestedEventLoop()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    auto typing = editor->setValue("printed text\n");
+    QTRY_VERIFY_WITH_TIMEOUT(typing.isFulfilled(), kEditorPageTimeoutMs);
+
+    // A zero timer only fires when an event loop runs, so it shows whether printing ran one.
+    bool timerFired = false;
+    QTimer::singleShot(0, this, [&timerFired] { timerFired = true; });
+    auto printing = editor->printToPdf();
+    QVERIFY(!timerFired);
+
+    const std::optional<QByteArray> pdf = answerOf(printing);
+    QVERIFY(pdf.has_value());
+    QVERIFY(pdf->startsWith("%PDF"));
+}
+
+// Ensures searching the open documents asks the editor pages without waiting and finds the matches of every document
+// that is still open when the pages answer; a tab closed in between drops out.
+void NotepadqqTest::searchingOpenDocumentsRunsWithoutNestedEventLoop()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    DocEngine* docEngine = window->getDocEngine();
+
+    auto first = window->currentEditor()->setValue("needle one\nneedle two\n");
+    auto second = tabWidget->editor(docEngine->addNewDocument("second", false, tabWidget))->setValue("no match\n");
+    QPointer<EditorNS::Editor> closed = tabWidget->editor(docEngine->addNewDocument("closed", false, tabWidget));
+    auto third = closed->setValue("needle closed\n");
+    QTRY_VERIFY_WITH_TIMEOUT(first.isFulfilled() && second.isFulfilled() && third.isFulfilled(), kEditorPageTimeoutMs);
+
+    SearchConfig config;
+    config.searchString = "needle";
+    config.searchScope = SearchConfig::ScopeAllOpenDocuments;
+    config.targetWindow = window.get();
+
+    // A zero timer only fires when an event loop runs, so it shows whether starting the search ran one.
+    bool timerFired = false;
+    QTimer::singleShot(0, this, [&timerFired] { timerFired = true; });
+    SearchInstance search(config);
+    QVERIFY(!timerFired);
+    QSignalSpy completed(&search, &SearchInstance::searchCompleted);
+    tabWidget->closeEditorTab(tabWidget->indexOf(closed));
+
+    QTRY_COMPARE_WITH_TIMEOUT(completed.count(), 1, kEditorPageTimeoutMs);
+    const SearchResult& result = search.getSearchResult();
+    QCOMPARE(result.results.size(), 1);
+    QCOMPARE(result.results.first().results.size(), 2);
+}
+
+// Ensures "Select all" in the search dialog asks the editor page without waiting and still selects every match.
+void NotepadqqTest::selectAllInSearchDialogRunsWithoutNestedEventLoop()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    auto typing = editor->setValue("one two one\n");
+    QTRY_VERIFY_WITH_TIMEOUT(typing.isFulfilled(), kEditorPageTimeoutMs);
+
+    frmSearchReplace dialog(window->topEditorContainer(), window.get());
+    dialog.setSearchText("one");
+
+    bool timerFired = false;
+    QTimer::singleShot(0, this, [&timerFired] { timerFired = true; });
+    QVERIFY(QMetaObject::invokeMethod(&dialog, "on_btnSelectAll_clicked", Qt::DirectConnection));
+    QVERIFY(!timerFired);
+
+    QTRY_COMPARE_WITH_TIMEOUT(selectedTextsOf(editor), QStringList({"one", "one"}), kEditorPageTimeoutMs);
+}
+
+// Ensures an extension gets an editor's text without the editor waiting in a nested event loop, and that replies keep
+// the order of the requests although the first one waits for the editor page: extensions match replies by order.
+void NotepadqqTest::extensionRepliesKeepRequestOrder()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    auto typing = editor->setValue("extension text\n");
+    QTRY_VERIFY_WITH_TIMEOUT(typing.isFulfilled(), kEditorPageTimeoutMs);
+
+    auto runtime = QSharedPointer<Extensions::RuntimeSupport>::create();
+    auto stub = QSharedPointer<Extensions::Stubs::Stub>(new Extensions::Stubs::EditorStub(editor, runtime.data()));
+    const qint64 editorId = runtime->presentObject(stub);
+
+    // A zero timer only fires when an event loop runs, so it shows whether answering the extension ran one.
+    bool timerFired = false;
+    QTimer::singleShot(0, this, [&timerFired] { timerFired = true; });
+    Extensions::Stubs::Stub::StubReturnValue directReply;
+    QVERIFY(stub->invoke("value", directReply, QJsonArray()));
+    QVERIFY(!timerFired);
+    Extensions::ExtensionsServer server(runtime);
+    QVERIFY(server.startServer(QString("nqq-test-extensions-%1").arg(QCoreApplication::applicationPid())));
+
+    QLocalSocket client;
+    client.connectToServer(server.socketPath());
+    QVERIFY(client.waitForConnected(5000));
+    const QString requests = QString(
+        "{\"objectId\":%1,\"method\":\"value\",\"args\":[]}\n"
+        "{\"objectId\":%1,\"method\":\"fileOnDiskChanged\",\"args\":[]}\n")
+                                 .arg(editorId);
+    client.write(requests.toUtf8());
+    client.flush();
+
+    // The first line announces the started extension; the replies follow in the order of the requests.
+    QStringList lines;
+    const auto readLines = [&client, &lines] {
+        while (client.canReadLine())
+            lines.append(QString::fromUtf8(client.readLine()).trimmed());
+        return lines.size() >= 3;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(readLines(), kEditorPageTimeoutMs);
+
+    const QJsonObject valueReply = QJsonDocument::fromJson(lines[1].toUtf8()).object();
+    QCOMPARE(valueReply.value("err").toInt(), 0);
+    QCOMPARE(valueReply.value("result").toString(), QString("extension text\n"));
+    const QJsonObject flagReply = QJsonDocument::fromJson(lines[2].toUtf8()).object();
+    QCOMPARE(flagReply.value("err").toInt(), 0);
+    QCOMPARE(flagReply.value("result").toBool(true), false);
 }
 
 QTEST_MAIN(NotepadqqTest)

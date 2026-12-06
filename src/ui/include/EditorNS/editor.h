@@ -7,8 +7,6 @@
 #include "include/EditorNS/languageservice.h"
 #include "include/uithemepalette.h"
 
-#include <QCoreApplication>
-#include <QEventLoop>
 #include <QObject>
 #include <QPageLayout>
 #include <QVBoxLayout>
@@ -19,7 +17,7 @@
 
 #include <deque>
 #include <functional>
-#include <future>
+#include <memory>
 #include <utility>
 
 #include <optional>
@@ -163,7 +161,6 @@ public:
 
     // Lower-level message wrappers:
     QtPromise::QPromise<bool> isCleanP();
-    Q_INVOKABLE bool isClean();
     Q_INVOKABLE QtPromise::QPromise<void> markClean();
     Q_INVOKABLE QtPromise::QPromise<void> markDirty();
 
@@ -184,7 +181,6 @@ public:
     Q_INVOKABLE void setLanguageFromFilePath(const QString& filePath);
     Q_INVOKABLE void setLanguageFromFilePath();
     Q_INVOKABLE QtPromise::QPromise<void> setValue(const QString& value);
-    Q_INVOKABLE QString value();
 
     /**
      * @brief Asks the editor page for its text without waiting for the answer.
@@ -220,10 +216,10 @@ public:
     Q_INVOKABLE void setMathEnabled(const bool enabled);
 
     /**
-     * @brief Get the current cursor position
-     * @return a <line, column> pair.
+     * @brief Asks the editor page for the cursor position without waiting for the answer.
+     * @return Settles with a <line, column> pair; rejected if the page does not answer in time or the editor is
+     *         destroyed first.
      */
-    QPair<int, int> cursorPosition();
     QtPromise::QPromise<QPair<int, int>> cursorPositionP();
     void setCursorPosition(const int line, const int column);
     void setCursorPosition(const QPair<int, int>& position);
@@ -234,12 +230,6 @@ public:
      *        selection, and cursor position of the current document
      */
     void requestDocumentInfo();
-
-    /**
-     * @brief Get the current scroll position
-     * @return a <left, top> pair.
-     */
-    QPair<int, int> scrollPosition();
 
     /**
      * @brief Asks the editor page for its scroll position without waiting for the answer.
@@ -286,7 +276,12 @@ public:
     void setTheme(Theme theme);
     static Editor::Theme themeFromName(QString name);
 
-    QList<Selection> selections();
+    /**
+     * @brief Asks the editor page for its selections without waiting for the answer.
+     * @return Settles with the selections, from anchor to head; rejected if the page does not answer in time or the
+     *         editor is destroyed first.
+     */
+    QtPromise::QPromise<QList<Selection>> selectionsP();
 
     /**
      * @brief Returns the currently selected texts.
@@ -303,7 +298,6 @@ public:
      *         significative only if the second element ("found") is true.
      */
     QtPromise::QPromise<std::pair<IndentationMode, bool>> detectDocumentIndentation();
-    IndentationMode indentationMode();
     QtPromise::QPromise<IndentationMode> indentationModeP();
 
     QtPromise::QPromise<QString> getCurrentWord();
@@ -313,6 +307,13 @@ public:
     QtPromise::QPromise<int> lineCount();
 
 private:
+    /**
+     * @brief Puts the editor's look back after printToPdf() has printed it: the normal style, the given stylesheet
+     *        and background, the configured theme and line wrapping.
+     * @param backgroundColor Page background from before printing.
+     * @param styleSheet Web view stylesheet from before printing.
+     */
+    void restoreAfterPrinting(const QColor& backgroundColor, const QString& styleSheet);
     friend class ::EditorTabWidget;
 #ifdef NQQ_CPP_CORRECTNESS_TESTS
     friend class ::EditorCorrectnessAccess;
@@ -423,40 +424,6 @@ private:
         return promise;
     }
 
-    /** Tracks a legacy request, processes events until settlement, and cancels any stale deferred send. */
-    static std::shared_future<QVariant> trackLegacyAndWait(AsyncRequestTracker& tracker,
-        unsigned int id,
-        const QString& message,
-        std::function<void(QVariant)> callback,
-        bool ready,
-        EmitAsyncRequest emitRequest,
-        DeferAsyncRequest deferRequest)
-    {
-        auto resultPromise = std::make_shared<std::promise<QVariant>>();
-        std::shared_future<QVariant> future = resultPromise->get_future().share();
-        tracker.trackLegacy(id, message, resultPromise, std::move(callback));
-
-        std::shared_ptr<QMetaObject::Connection> connection;
-        if (ready) {
-            emitRequest();
-        } else {
-            connection = std::make_shared<QMetaObject::Connection>();
-            *connection = deferRequest([connection, &tracker, id, emitRequest = std::move(emitRequest)]() mutable {
-                QObject::disconnect(*connection);
-                if (tracker.isPending(id))
-                    emitRequest();
-            });
-        }
-
-        while (future.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-            QCoreApplication::processEvents(QEventLoop::AllEvents);
-            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        }
-        if (connection)
-            QObject::disconnect(*connection);
-        return future;
-    }
-
     /** Parses a wire reply and settles it, ignoring malformed, unknown, or late IDs. */
     static std::optional<ResolvedAsyncReply> resolveAsyncReply(
         AsyncRequestTracker& tracker, const QString& wireMessage, const QVariant& data)
@@ -490,7 +457,7 @@ private:
     QVBoxLayout* m_layout;
     CustomQWebView* m_webView;
     JsToCppProxy* m_jsToCppProxy;
-    /** Child-owned tracker that bounds every promise- and future-based bridge request. */
+    /** Child-owned tracker that bounds every bridge request. */
     AsyncRequestTracker* m_asyncRequestTracker = nullptr;
     QUrl m_filePath = QUrl();
     QString m_tabName;
@@ -546,21 +513,6 @@ public slots:
 
     QtPromise::QPromise<QVariant> asyncSendMessageWithResultP(const QString msg, const QVariant data);
     QtPromise::QPromise<QVariant> asyncSendMessageWithResultP(const QString msg);
-
-    /**
-     * @brief asyncSendMessageWithResult
-     * @param msg
-     * @param data
-     * @param callback When set, the result is returned asynchronously via the provided function.
-     *                 If set, you should NOT use the return value of this method.
-     * @return
-     */
-    // [[deprecated]]
-    std::shared_future<QVariant> asyncSendMessageWithResult(
-        const QString msg, const QVariant data, std::function<void(QVariant)> callback = nullptr);
-    // [[deprecated]]
-    std::shared_future<QVariant> asyncSendMessageWithResult(
-        const QString msg, std::function<void(QVariant)> callback = nullptr);
 
     /**
      * @brief Returns the content of the editor layed out in a pdf file that can be directly saved to disk.

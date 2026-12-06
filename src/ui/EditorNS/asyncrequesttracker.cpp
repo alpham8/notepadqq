@@ -36,18 +36,6 @@ void AsyncRequestTracker::trackPromise(unsigned int id,
     startTimer(id, std::move(request));
 }
 
-void AsyncRequestTracker::trackLegacy(unsigned int id,
-    QString message,
-    std::shared_ptr<std::promise<QVariant>> promise,
-    std::function<void(QVariant)> callback)
-{
-    PendingRequest request;
-    request.message = std::move(message);
-    request.legacyPromise = std::move(promise);
-    request.callback = std::move(callback);
-    startTimer(id, std::move(request));
-}
-
 bool AsyncRequestTracker::resolve(unsigned int id, const QVariant& data)
 {
     if (!m_pendingRequests.contains(id))
@@ -56,11 +44,6 @@ bool AsyncRequestTracker::resolve(unsigned int id, const QVariant& data)
     PendingRequest request = take(id);
     if (request.resolve)
         (*request.resolve)(data);
-    if (request.legacyPromise)
-        request.legacyPromise->set_value(data);
-    if (request.callback) {
-        QTimer::singleShot(0, [callback = std::move(request.callback), data] { callback(data); });
-    }
     return true;
 }
 
@@ -82,11 +65,8 @@ void AsyncRequestTracker::rejectAll()
             delete request.timer;
         }
 
-        const auto error = timeoutError(request.message);
         if (request.reject)
-            (*request.reject)(error);
-        if (request.legacyPromise)
-            request.legacyPromise->set_exception(std::make_exception_ptr(error));
+            (*request.reject)(timeoutError(request.message));
     }
 }
 
@@ -96,11 +76,8 @@ void AsyncRequestTracker::reject(unsigned int id)
         return;
 
     PendingRequest request = take(id);
-    const auto error = timeoutError(request.message);
     if (request.reject)
-        (*request.reject)(error);
-    if (request.legacyPromise)
-        request.legacyPromise->set_exception(std::make_exception_ptr(error));
+        (*request.reject)(timeoutError(request.message));
 }
 
 AsyncRequestTracker::PendingRequest AsyncRequestTracker::take(unsigned int id)

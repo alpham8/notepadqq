@@ -31,8 +31,11 @@
 #include <QPointer>
 #include <QVariant>
 #include <QWeakPointer>
+#include <QtPromise>
 
 #include <functional>
+
+#include <optional>
 
 namespace Extensions {
 
@@ -63,6 +66,21 @@ public:
         QJsonValue result;
         ErrorCode error = ErrorCode::NONE;
         QString errorString;
+
+        /**
+         * The result of a method that has to wait, e.g. for an editor page. If set, the reply to the extension is
+         * sent once it settles, with its value as result; if it is rejected, the reply is an OBJECT_DEALLOCATED
+         * error. Replies still reach the extension in the order of its requests.
+         */
+        std::optional<QtPromise::QPromise<QJsonValue>> deferredResult;
+
+        /** Creates the return value of a method whose result arrives later; see deferredResult. */
+        static StubReturnValue later(QtPromise::QPromise<QJsonValue> result)
+        {
+            StubReturnValue ret;
+            ret.deferredResult = result;
+            return ret;
+        }
 
         StubReturnValue() {}
         StubReturnValue(const QJsonValue& _result)
