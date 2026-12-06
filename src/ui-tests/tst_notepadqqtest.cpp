@@ -1,4 +1,7 @@
 #include "include/EditorNS/editor.h"
+#include "include/Extensions/Stubs/editorstub.h"
+#include "include/Extensions/extensionsserver.h"
+#include "include/Extensions/runtimesupport.h"
 #include "include/Search/advancedsearchdock.h"
 #include "include/Search/frmsearchreplace.h"
 #include "include/Search/searchinstance.h"
@@ -16,6 +19,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocalSocket>
 #include <QPointer>
 #include <QSettings>
 #include <QSignalSpy>
@@ -58,6 +65,7 @@ private Q_SLOTS:
     void printingToPdfRunsWithoutNestedEventLoop();
     void searchingOpenDocumentsRunsWithoutNestedEventLoop();
     void selectAllInSearchDialogRunsWithoutNestedEventLoop();
+    void extensionRepliesKeepRequestOrder();
 
 private:
     QTemporaryDir m_settingsDirectory;
@@ -719,6 +727,56 @@ void NotepadqqTest::selectAllInSearchDialogRunsWithoutNestedEventLoop()
     QVERIFY(!timerFired);
 
     QTRY_COMPARE_WITH_TIMEOUT(selectedTextsOf(editor), QStringList({"one", "one"}), kEditorPageTimeoutMs);
+}
+
+// Ensures an extension gets an editor's text without the editor waiting in a nested event loop, and that replies keep
+// the order of the requests although the first one waits for the editor page: extensions match replies by order.
+void NotepadqqTest::extensionRepliesKeepRequestOrder()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    auto typing = editor->setValue("extension text\n");
+    QTRY_VERIFY_WITH_TIMEOUT(typing.isFulfilled(), kEditorPageTimeoutMs);
+
+    auto runtime = QSharedPointer<Extensions::RuntimeSupport>::create();
+    auto stub = QSharedPointer<Extensions::Stubs::Stub>(new Extensions::Stubs::EditorStub(editor, runtime.data()));
+    const qint64 editorId = runtime->presentObject(stub);
+
+    // A zero timer only fires when an event loop runs, so it shows whether answering the extension ran one.
+    bool timerFired = false;
+    QTimer::singleShot(0, this, [&timerFired] { timerFired = true; });
+    Extensions::Stubs::Stub::StubReturnValue directReply;
+    QVERIFY(stub->invoke("value", directReply, QJsonArray()));
+    QVERIFY(!timerFired);
+    Extensions::ExtensionsServer server(runtime);
+    QVERIFY(server.startServer(QString("nqq-test-extensions-%1").arg(QCoreApplication::applicationPid())));
+
+    QLocalSocket client;
+    client.connectToServer(server.socketPath());
+    QVERIFY(client.waitForConnected(5000));
+    const QString requests = QString(
+        "{\"objectId\":%1,\"method\":\"value\",\"args\":[]}\n"
+        "{\"objectId\":%1,\"method\":\"fileOnDiskChanged\",\"args\":[]}\n")
+                                 .arg(editorId);
+    client.write(requests.toUtf8());
+    client.flush();
+
+    // The first line announces the started extension; the replies follow in the order of the requests.
+    QStringList lines;
+    const auto readLines = [&client, &lines] {
+        while (client.canReadLine())
+            lines.append(QString::fromUtf8(client.readLine()).trimmed());
+        return lines.size() >= 3;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(readLines(), kEditorPageTimeoutMs);
+
+    const QJsonObject valueReply = QJsonDocument::fromJson(lines[1].toUtf8()).object();
+    QCOMPARE(valueReply.value("err").toInt(), 0);
+    QCOMPARE(valueReply.value("result").toString(), QString("extension text\n"));
+    const QJsonObject flagReply = QJsonDocument::fromJson(lines[2].toUtf8()).object();
+    QCOMPARE(flagReply.value("err").toInt(), 0);
+    QCOMPARE(flagReply.value("result").toBool(true), false);
 }
 
 QTEST_MAIN(NotepadqqTest)

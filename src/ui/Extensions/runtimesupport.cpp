@@ -17,16 +17,18 @@ RuntimeSupport::RuntimeSupport(QObject* parent)
 
 RuntimeSupport::~RuntimeSupport() {}
 
-QJsonObject RuntimeSupport::handleRequest(const QJsonObject& request)
+QtPromise::QPromise<QJsonObject> RuntimeSupport::handleRequest(const QJsonObject& request)
 {
     qint64 objectId = request.value("objectId").toDouble();
     QString method = request.value("method").toString();
+    const auto replyNow = [](Stubs::Stub::StubReturnValue reply) {
+        return QtPromise::QPromise<QJsonObject>::resolve(reply.toJsonObject());
+    };
 
     // Fail if some fields are missing
     if (objectId <= 0 || method.isEmpty()) {
-        return Stubs::Stub::StubReturnValue(Stubs::Stub::ErrorCode::INVALID_REQUEST,
-            QString("Invalid request (objectId: %1, method: %2)").arg(objectId).arg(method))
-            .toJsonObject();
+        return replyNow(Stubs::Stub::StubReturnValue(Stubs::Stub::ErrorCode::INVALID_REQUEST,
+            QString("Invalid request (objectId: %1, method: %2)").arg(objectId).arg(method)));
     }
 
     Q_ASSERT(objectId >= 0 && method.length() > 0);
@@ -40,20 +42,27 @@ QJsonObject RuntimeSupport::handleRequest(const QJsonObject& request)
             Stubs::Stub::StubReturnValue ret;
             object->invoke(method, ret, jsonArgs);
 
-            return ret.toJsonObject();
+            if (!ret.deferredResult)
+                return replyNow(ret);
+
+            return ret.deferredResult
+                ->then([](const QJsonValue& result) { return Stubs::Stub::StubReturnValue(result).toJsonObject(); })
+                .fail([objectId, method]() {
+                    return Stubs::Stub::StubReturnValue(Stubs::Stub::ErrorCode::OBJECT_DEALLOCATED,
+                        QString("Object id %1 did not answer %2.").arg(objectId).arg(method))
+                        .toJsonObject();
+                });
 
         } else {
             m_pointers.remove(objectId);
-            return Stubs::Stub::StubReturnValue(
-                Stubs::Stub::ErrorCode::OBJECT_DEALLOCATED, QString("Object id %1 is deallocated.").arg(objectId))
-                .toJsonObject();
+            return replyNow(Stubs::Stub::StubReturnValue(
+                Stubs::Stub::ErrorCode::OBJECT_DEALLOCATED, QString("Object id %1 is deallocated.").arg(objectId)));
         }
 
     } else {
         m_pointers.remove(objectId);
-        return Stubs::Stub::StubReturnValue(
-            Stubs::Stub::ErrorCode::OBJECT_NOT_FOUND, QString("Object id %1 doesn't exist.").arg(objectId))
-            .toJsonObject();
+        return replyNow(Stubs::Stub::StubReturnValue(
+            Stubs::Stub::ErrorCode::OBJECT_NOT_FOUND, QString("Object id %1 doesn't exist.").arg(objectId)));
     }
 }
 
