@@ -12,6 +12,8 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <memory>
+
 class NotepadqqTest : public QObject {
     Q_OBJECT
 
@@ -118,7 +120,8 @@ void NotepadqqTest::directWindowDeletionDestroysEditorUiControllerFirst()
 // tracked the editor through a destroyed() connection that closeDocument() cut with editor->disconnect().
 void NotepadqqTest::editorStubNoticesClosedEditor()
 {
-    auto* window = new MainWindow(QStringList());
+    // unique_ptr also deletes the window when a QVERIFY returns early; a leaked window crashes Qt at exit.
+    auto window = std::make_unique<MainWindow>(QStringList());
     window->setAttribute(Qt::WA_DeleteOnClose, false);
     EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
     window->getDocEngine()->addNewDocument("closed by test", true, tabWidget);
@@ -129,7 +132,7 @@ void NotepadqqTest::editorStubNoticesClosedEditor()
     window->getDocEngine()->closeDocument(tabWidget, tabWidget->currentIndex());
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     const bool isAliveAfterClose = stub.isAlive();
-    delete window;
+    window.reset();
 
     QVERIFY(!isAliveAfterClose);
 }
@@ -138,7 +141,7 @@ void NotepadqqTest::editorStubNoticesClosedEditor()
 // observers when the editor is deleted.
 void NotepadqqTest::closeDocumentSilencesEditorButKeepsDestroyed()
 {
-    auto* window = new MainWindow(QStringList());
+    auto window = std::make_unique<MainWindow>(QStringList());
     window->setAttribute(Qt::WA_DeleteOnClose, false);
     EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
     window->getDocEngine()->addNewDocument("closed by test", true, tabWidget);
@@ -153,7 +156,7 @@ void NotepadqqTest::closeDocumentSilencesEditorButKeepsDestroyed()
     // The editor still exists until the deferred delete runs; anything it emits now must not arrive.
     emit editor->cleanChanged(true);
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-    delete window;
+    window.reset();
 
     QCOMPARE(cleanChangedCalls, 0);
     QVERIFY(destroyedReceived);
