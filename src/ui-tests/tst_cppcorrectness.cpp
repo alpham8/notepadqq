@@ -12,8 +12,10 @@
 #include "include/notepadqq.h"
 #include "include/statsruntime.h"
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QIODevice>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -22,9 +24,15 @@
 #include <QNetworkRequest>
 #include <QPointer>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QtTest>
+
+#if defined(NQQ_SAVE_AS_ROOT_HELPER)
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include <chrono>
 #include <memory>
@@ -201,6 +209,12 @@ private Q_SLOTS:
     void localSocketProbeDoesNotLeakFailedConnection();
     void localSocketDeletesAcceptedPeerAfterDisconnect();
     void extensionOwnsRuntimeProcessForImmediateDestruction();
+    void saveAsRootHelperOverwritesTargetInPlace();
+    void saveAsRootHelperCreatesMissingTarget();
+    void saveAsRootHelperRefusesSymbolicLinks();
+    void saveAsRootHelperRefusesDirectoryOthersCanWrite();
+    void saveAsRootHelperRefusesSourceOfAnotherUser();
+    void saveAsRootHelperRunsOnlyThroughPkexec();
     void commandLineOpenContinuesOnlyAfterLoadingCompletes();
     void commandLineOpenDiscardsContinuationWhenOwnerIsDestroyed();
     void documentControllerHasExpectedConstructionContract();
@@ -283,6 +297,190 @@ void CppCorrectnessTest::extensionOwnsRuntimeProcessForImmediateDestruction()
 }
 
 // Ensures command-line follow-up work is deferred until document loading has completed.
+#if defined(NQQ_SAVE_AS_ROOT_HELPER)
+// Exit code and error output of one run of the save-as-root helper; exit code -1 if it did not finish normally.
+struct SaveHelperRun {
+    int exitCode = -1;
+    QString error;
+};
+
+// Runs the save-as-root helper from the build tree as the tests' own user. pkexec would run it as root and name the
+// calling user in PKEXEC_UID; @p callingUser takes that place, and an empty one leaves the variable unset.
+static SaveHelperRun runSaveAsRootHelper(const QStringList& arguments, const QString& callingUser)
+{
+    QProcess process;
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.remove("PKEXEC_UID");
+    if (!callingUser.isEmpty())
+        environment.insert("PKEXEC_UID", callingUser);
+    process.setProcessEnvironment(environment);
+    process.start(QStringLiteral(NQQ_SAVE_AS_ROOT_HELPER), arguments);
+    if (!process.waitForFinished(10000) || process.exitStatus() != QProcess::NormalExit)
+        return {};
+    return {process.exitCode(), QString::fromUtf8(process.readAllStandardError())};
+}
+
+// The user id of the tests, as pkexec would put it into PKEXEC_UID.
+static QString ownUser()
+{ return QString::number(::getuid()); }
+
+// Writes a file with the given content; false if that failed.
+static bool writeHelperFile(const QString& path, const QByteArray& content)
+{
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(content) == content.size();
+}
+
+// Path of a file in a temporary directory, without symbolic links, as Notepadqq passes it to the helper.
+static QString helperPath(const QTemporaryDir& directory, const QString& name)
+{ return QFileInfo(directory.path()).canonicalFilePath() + "/" + name; }
+
+// Reads a whole file; empty if it cannot be read.
+static QByteArray readHelperFile(const QString& path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+#endif
+
+// Ensures the helper replaces the content of an existing target and keeps the file itself, i.e. its inode, owner and
+// mode, as saving an existing file should.
+void CppCorrectnessTest::saveAsRootHelperOverwritesTargetInPlace()
+{
+#if !defined(NQQ_SAVE_AS_ROOT_HELPER)
+    QSKIP("The helper exists only on Unix systems other than macOS");
+#else
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString source = helperPath(directory, "source");
+    const QString target = helperPath(directory, "target");
+    QVERIFY(writeHelperFile(source, "new text\n"));
+    QVERIFY(writeHelperFile(target, "old text that is longer\n"));
+    struct stat before = {};
+    QCOMPARE(::stat(QFile::encodeName(target).constData(), &before), 0);
+
+    const SaveHelperRun run = runSaveAsRootHelper({source, target}, ownUser());
+
+    QVERIFY2(run.exitCode == 0, qPrintable(run.error));
+    QCOMPARE(readHelperFile(target), QByteArray("new text\n"));
+    struct stat after = {};
+    QCOMPARE(::stat(QFile::encodeName(target).constData(), &after), 0);
+    QCOMPARE(after.st_ino, before.st_ino);
+#endif
+}
+
+// Ensures the helper can save a file that does not exist yet.
+void CppCorrectnessTest::saveAsRootHelperCreatesMissingTarget()
+{
+#if !defined(NQQ_SAVE_AS_ROOT_HELPER)
+    QSKIP("The helper exists only on Unix systems other than macOS");
+#else
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString source = helperPath(directory, "source");
+    const QString target = helperPath(directory, "new-file");
+    QVERIFY(writeHelperFile(source, "new text\n"));
+
+    const SaveHelperRun run = runSaveAsRootHelper({source, target}, ownUser());
+
+    QVERIFY2(run.exitCode == 0, qPrintable(run.error));
+    QCOMPARE(readHelperFile(target), QByteArray("new text\n"));
+#endif
+}
+
+// Ensures the helper follows no symbolic link, neither at the target nor in a directory on its way: as root, a link
+// swapped in by someone else could point at any file. Notepadqq resolves real links before it calls the helper.
+void CppCorrectnessTest::saveAsRootHelperRefusesSymbolicLinks()
+{
+#if !defined(NQQ_SAVE_AS_ROOT_HELPER)
+    QSKIP("The helper exists only on Unix systems other than macOS");
+#else
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString source = helperPath(directory, "source");
+    const QString victim = helperPath(directory, "victim");
+    const QString link = helperPath(directory, "link");
+    QVERIFY(writeHelperFile(source, "new text\n"));
+    QVERIFY(writeHelperFile(victim, "keep me\n"));
+    QVERIFY(QFile::link(victim, link));
+
+    const QString linkedDirectory = helperPath(directory, "linked");
+    QVERIFY(QFile::link(directory.path(), linkedDirectory));
+
+    QCOMPARE(runSaveAsRootHelper({source, link}, ownUser()).exitCode, 1);
+    QCOMPARE(runSaveAsRootHelper({source, linkedDirectory + "/victim"}, ownUser()).exitCode, 1);
+    QCOMPARE(readHelperFile(victim), QByteArray("keep me\n"));
+#endif
+}
+
+// Ensures the helper refuses a target in a directory that others can write to, where they could swap the target for
+// a link between the check and the write. KTextEditor had this hole as CVE-2018-10361.
+void CppCorrectnessTest::saveAsRootHelperRefusesDirectoryOthersCanWrite()
+{
+#if !defined(NQQ_SAVE_AS_ROOT_HELPER)
+    QSKIP("The helper exists only on Unix systems other than macOS");
+#else
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString source = helperPath(directory, "source");
+    QVERIFY(writeHelperFile(source, "new text\n"));
+    const QString shared = helperPath(directory, "shared");
+    QVERIFY(QDir().mkdir(shared));
+    const QFile::Permissions everyone = QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner | QFile::ReadGroup |
+                                        QFile::WriteGroup | QFile::ExeGroup | QFile::ReadOther | QFile::WriteOther |
+                                        QFile::ExeOther;
+    QVERIFY(QFile::setPermissions(shared, everyone));
+    const QString target = shared + "/target";
+    QVERIFY(writeHelperFile(target, "old text\n"));
+
+    const SaveHelperRun run = runSaveAsRootHelper({source, target}, ownUser());
+
+    QCOMPARE(run.exitCode, 1);
+    QCOMPARE(readHelperFile(target), QByteArray("old text\n"));
+#endif
+}
+
+// Ensures the helper only copies a file of the calling user, so that it cannot be used to copy a file of root, such
+// as /etc/shadow, into a file the user can read.
+void CppCorrectnessTest::saveAsRootHelperRefusesSourceOfAnotherUser()
+{
+#if !defined(NQQ_SAVE_AS_ROOT_HELPER)
+    QSKIP("The helper exists only on Unix systems other than macOS");
+#else
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString source = helperPath(directory, "source");
+    const QString target = helperPath(directory, "target");
+    QVERIFY(writeHelperFile(source, "new text\n"));
+    QVERIFY(writeHelperFile(target, "old text\n"));
+
+    // The source belongs to the tests' user; claiming another calling user makes it someone else's file.
+    const SaveHelperRun run = runSaveAsRootHelper({source, target}, QString::number(::getuid() + 1));
+
+    QCOMPARE(run.exitCode, 1);
+    QCOMPARE(readHelperFile(target), QByteArray("old text\n"));
+#endif
+}
+
+// Ensures the helper refuses to run without pkexec, which names the calling user, and refuses relative paths.
+void CppCorrectnessTest::saveAsRootHelperRunsOnlyThroughPkexec()
+{
+#if !defined(NQQ_SAVE_AS_ROOT_HELPER)
+    QSKIP("The helper exists only on Unix systems other than macOS");
+#else
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString source = helperPath(directory, "source");
+    const QString target = helperPath(directory, "target");
+    QVERIFY(writeHelperFile(source, "new text\n"));
+    QVERIFY(writeHelperFile(target, "old text\n"));
+
+    QCOMPARE(runSaveAsRootHelper({source, target}, QString()).exitCode, 1);
+    QCOMPARE(runSaveAsRootHelper({"source", "target"}, ownUser()).exitCode, 1);
+    QCOMPARE(readHelperFile(target), QByteArray("old text\n"));
+#endif
+}
+
 void CppCorrectnessTest::commandLineOpenContinuesOnlyAfterLoadingCompletes()
 {
     std::optional<QtPromise::QPromiseResolve<void>> resolve;

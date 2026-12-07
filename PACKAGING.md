@@ -6,8 +6,20 @@
 - application data: `/usr/share/notepadqq`
 - desktop file: `/usr/share/applications/notepadqq.desktop`
 - metainfo: `/usr/share/metainfo/com.notepadqq.Notepadqq.metainfo.xml`
+- helper for saving as root: `/usr/libexec/notepadqq/notepadqq-save-as-root` (below `CMAKE_INSTALL_LIBEXECDIR`)
+- polkit policy: `/usr/share/polkit-1/actions/com.notepadqq.Notepadqq.policy`
 
 Upstream CMake installs the real executable directly as `notepadqq` and does not install a generic launcher wrapper.
+
+## Saving as root
+
+"Retry as Root" runs `notepadqq-save-as-root` through `pkexec`. The policy names the helper's full path, as
+configured at build time, so polkit asks for Notepadqq's own action ("Notepadqq needs administrator rights to save a
+file …") instead of a generic one. Ship the helper and the policy in the same package as `notepadqq`, at the paths
+CMake installs them to. polkit reads policies only from its own data directory, usually
+`/usr/share/polkit-1/actions`; with another install prefix, the dialog shows polkit's generic message for running the
+helper, and saving still works. Without the helper, Notepadqq falls back to running `cp` through `pkexec`, and the
+authentication dialog then asks to run `cp`.
 
 ## Packager responsibilities
 

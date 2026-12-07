@@ -79,6 +79,7 @@ private Q_SLOTS:
     void savingAsRootDoesNotBlockTheWindow();
     void dismissingRootAuthenticationCancelsSave();
     void editingWhileSavingAsRootKeepsDocumentDirty();
+    void rootCopyCommandResolvesLinksForHelper();
 
 private:
     /**
@@ -872,7 +873,7 @@ static QString writeFakePkexec(const QTemporaryDir& directory, const QByteArray&
 }
 
 // The body of a pkexec stand-in that succeeds: it records its arguments, takes a second like a password dialog would,
-// makes the target writable as root could write it, and runs the command.
+// makes the target writable as root could write it, names the calling user like pkexec does, and runs the command.
 static QByteArray copyingPkexecBody(const QTemporaryDir& directory)
 {
     return "printf '%s\\n' \"$@\" > '" + directory.filePath("arguments").toUtf8() +
@@ -880,6 +881,7 @@ static QByteArray copyingPkexecBody(const QTemporaryDir& directory)
            "sleep 1\n"
            "for target; do :; done\n"
            "chmod u+w \"$target\"\n"
+           "export PKEXEC_UID=\"$(id -u)\"\n"
            "exec \"$@\"\n";
 }
 
@@ -943,13 +945,13 @@ static QtPromise::QPromise<int> saveDocumentOf(const ProtectedDocument& document
     return document.window->getDocEngine()->saveDocument(tabWidget, tabWidget->indexOf(document.editor));
 }
 
-// Ensures saving as root runs pkexec without blocking the window, and copies with a command line that a directory at
-// the target cannot redirect. Before the fix the GUI thread waited for pkexec with waitForFinished(-1), so the window
-// froze while the password dialog was open, and cp was called without --no-target-directory.
+// Ensures saving as root runs pkexec without blocking the window, through the helper of Notepadqq's own polkit action.
+// Before the fix the GUI thread waited for pkexec with waitForFinished(-1), so the window froze while the password
+// dialog was open, and pkexec ran a bare cp.
 void NotepadqqTest::savingAsRootDoesNotBlockTheWindow()
 {
-#if !defined(Q_OS_LINUX)
-    QSKIP("Checks the GNU cp command line that Notepadqq uses on Linux");
+#if !defined(Q_OS_UNIX) || defined(Q_OS_MACOS)
+    QSKIP("Notepadqq uses pkexec only on Unix systems other than macOS");
 #else
     QTemporaryDir directory;
     QTemporaryDir binDirectory;
@@ -982,12 +984,11 @@ void NotepadqqTest::savingAsRootDoesNotBlockTheWindow()
     QCOMPARE(boxes.size(), 1);
     QVERIFY2(longestGap < 700, qPrintable(QString("The event loop stood still for %1 ms").arg(longestGap)));
 
-    // pkexec got: cp --no-target-directory -- <prepared file> <target>
+    // pkexec got: notepadqq-save-as-root <prepared file> <target>
     const QStringList arguments = fileText(binDirectory.filePath("arguments")).split('\n', Qt::SkipEmptyParts);
-    QCOMPARE(arguments.size(), 5);
-    QVERIFY(arguments.at(0).endsWith("/cp"));
-    QCOMPARE(arguments.mid(1, 2), QStringList({"--no-target-directory", "--"}));
-    QCOMPARE(arguments.at(4), document.url.toLocalFile());
+    QCOMPARE(arguments.size(), 3);
+    QVERIFY(arguments.at(0).endsWith("/notepadqq-save-as-root"));
+    QCOMPARE(arguments.at(2), QFileInfo(document.url.toLocalFile()).canonicalFilePath());
     QTRY_VERIFY_WITH_TIMEOUT(isCleanOf(document.editor), kEditorPageTimeoutMs);
 #endif
 }
@@ -1059,6 +1060,33 @@ void NotepadqqTest::editingWhileSavingAsRootKeepsDocumentDirty()
     QVERIFY(answerOf(document.editor->getHistoryGeneration()).has_value());
     QVERIFY(!isCleanOf(document.editor));
     QCOMPARE(valueOf(document.editor), QString("newer text\n"));
+#endif
+}
+
+// Ensures Notepadqq hands the helper the real path. The helper refuses symbolic links, so a document opened through a
+// linked directory could otherwise not be saved as root: neither an existing file nor a new one.
+void NotepadqqTest::rootCopyCommandResolvesLinksForHelper()
+{
+#if !defined(NQQ_SAVE_AS_ROOT_HELPER)
+    QSKIP("The helper exists only on Unix systems other than macOS");
+#else
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString base = QFileInfo(directory.path()).canonicalFilePath();
+    const QString real = base + "/real";
+    QVERIFY(QDir().mkdir(real));
+    QFile existingFile(real + "/existing");
+    QVERIFY(existingFile.open(QIODevice::WriteOnly));
+    existingFile.close();
+    const QString linked = base + "/linked";
+    QVERIFY(QFile::link(real, linked));
+    const QString helper = QStringLiteral(NQQ_SAVE_AS_ROOT_HELPER);
+
+    const QStringList existing = DocEngine::rootCopyCommand("/source", linked + "/existing");
+    const QStringList missing = DocEngine::rootCopyCommand("/source", linked + "/missing");
+
+    QCOMPARE(existing, QStringList({helper, "/source", real + "/existing"}));
+    QCOMPARE(missing, QStringList({helper, "/source", real + "/missing"}));
 #endif
 }
 
