@@ -19,6 +19,9 @@ class frmPreferences : public QDialog {
 
 public:
     explicit frmPreferences(TopEditorContainer* topEditorContainer, QWidget* parent = nullptr);
+
+    /** Shows the extensions page, e.g. to show the problems a banner announced. */
+    void selectExtensionsPage();
     ~frmPreferences();
 
 private slots:
@@ -62,6 +65,9 @@ private slots:
     void on_chkAutosave_toggled(bool checked);
 
 private:
+    /** Lists the problems with extensions on the extensions page; the list is hidden while there are none. */
+    void loadExtensionProblems();
+
     /**
      * @brief s_lastSelectedTab Contains the index of the last selected preferences tab. Default is 0.
      */

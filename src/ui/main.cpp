@@ -146,6 +146,7 @@ int main(int argc, char* argv[])
     if (Extensions::ExtensionsLoader::extensionRuntimePresent()) {
         Extensions::ExtensionsLoader::startExtensionsServer();
         Extensions::ExtensionsLoader::loadExtensions(Notepadqq::extensionsPath());
+        Extensions::ExtensionsLoader::checkRuntimeVersion();
     } else {
 #ifdef QT_DEBUG
         qDebug() << "Extension support is not installed.";
