@@ -4,11 +4,16 @@
 #include "include/notepadqq.h"
 
 #include <QCloseEvent>
+#include <QDir>
 #include <QPointer>
+#include <QPushButton>
 #include <QSettings>
 #include <QString>
 #include <QTemporaryDir>
+#include <QWebEngineView>
 #include <QtTest>
+
+#include <memory>
 
 class NotepadqqTest : public QObject {
     Q_OBJECT
@@ -22,6 +27,7 @@ private Q_SLOTS:
     void editorPathIsHtml();
     void acceptedCloseDisconnectsEditorUiController();
     void directWindowDeletionDestroysEditorUiControllerFirst();
+    void failedEditorPageShowsBannerUntilReloaded();
 
 private:
     QTemporaryDir m_settingsDirectory;
@@ -107,6 +113,34 @@ void NotepadqqTest::directWindowDeletionDestroysEditorUiControllerFirst()
     delete window;
 
     QCOMPARE(destructionOrder, QStringList({"controller", "window"}));
+}
+
+// Ensures a tab whose editor page cannot be loaded says so and can reload the page. Before, the tab stayed empty and
+// did not react, without any message.
+void NotepadqqTest::failedEditorPageShowsBannerUntilReloaded()
+{
+    // A fresh editor page can take long to load (QtWebEngine 6.4, sanitizers).
+    constexpr int pageTimeoutMs = 120000;
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    auto* view = editor->findChild<QWebEngineView*>();
+    QVERIFY(view != nullptr);
+
+    // Points the page at a file that does not exist, as in a broken installation.
+    view->setUrl(QUrl::fromLocalFile(QDir::temp().filePath("notepadqq-missing-editor-page.html")));
+    QTRY_VERIFY_WITH_TIMEOUT(editor->findChild<QWidget*>("editorpagefailed") != nullptr, pageTimeoutMs);
+
+    QPushButton* reload = nullptr;
+    for (QPushButton* button : editor->findChild<QWidget*>("editorpagefailed")->findChildren<QPushButton*>()) {
+        if (button->text() == "Reload")
+            reload = button;
+    }
+    QVERIFY(reload != nullptr);
+    reload->click();
+
+    // The editor page loads again and reports that it is ready, which removes the banner.
+    QTRY_VERIFY_WITH_TIMEOUT(editor->findChild<QWidget*>("editorpagefailed") == nullptr, pageTimeoutMs);
 }
 
 QTEST_MAIN(NotepadqqTest)

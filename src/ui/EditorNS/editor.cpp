@@ -1,11 +1,13 @@
 #include "include/EditorNS/editor.h"
 
+#include "include/EditorNS/bannerbasicmessage.h"
 #include "include/EditorNS/defer.h"
 #include "include/notepadqq.h"
 #include "include/nqqsettings.h"
 
 #include <QDir>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QTimer>
 #include <QUrlQuery>
 #include <QVBoxLayout>
@@ -13,6 +15,14 @@
 #include <QWebEngineSettings>
 
 namespace EditorNS {
+
+namespace {
+
+// How long the editor page may take to report that it is ready. Loading normally takes well under a second, but can
+// take much longer on a busy system; this only bounds a page that never becomes ready.
+constexpr std::chrono::minutes kEditorReadyTimeout{2};
+
+} // namespace
 
 std::deque<std::unique_ptr<Editor>> Editor::m_editorBuffer;
 
@@ -62,15 +72,21 @@ void Editor::fullConstructor(const Theme& theme)
     QString htmlFile =
         monaco ? QFileInfo(Notepadqq::editorPath()).absolutePath() + "/index_monaco.html" : Notepadqq::editorPath();
 
-    QUrl url = QUrl("file://" + htmlFile);
-    url.setQuery(query);
+    m_pageUrl = QUrl("file://" + htmlFile);
+    m_pageUrl.setQuery(query);
 
     QWebChannel* channel = new QWebChannel(this);
     m_webView->page()->setWebChannel(channel);
     channel->registerObject(QStringLiteral("cpp_ui_driver"), m_jsToCppProxy);
 
     m_webView->page()->setBackgroundColor(qApp->palette().color(QPalette::Window));
-    m_webView->setUrl(url);
+
+    m_pageWatch = new EditorPageWatch(kEditorReadyTimeout, this);
+    connect(m_webView, &QWebEngineView::loadStarted, m_pageWatch, &EditorPageWatch::pageLoading);
+    connect(m_webView, &QWebEngineView::loadFinished, m_pageWatch, &EditorPageWatch::pageLoaded);
+    connect(m_pageWatch, &EditorPageWatch::failed, this, &Editor::showPageFailedBanner);
+    connect(m_pageWatch, &EditorPageWatch::recovered, this, &Editor::removePageFailedBanner);
+    loadPage();
 
     // To load the page in the background (http://stackoverflow.com/a/10520029):
     // (however, no noticeable improvement here on an i5, september 2014)
@@ -98,9 +114,37 @@ void Editor::fullConstructor(const Theme& theme)
     connect(m_webView, &CustomQWebView::urlsDropped, this, &Editor::urlsDropped);
     connect(m_webView, &CustomQWebView::gotFocus, this, &Editor::gotFocus);
     setLanguage(nullptr);
-    // TODO Display a message if a javascript error gets triggered.
-    // Right now, if there's an error in the javascript code, we
-    // get stuck waiting a J_EVT_READY that will never come.
+}
+
+void Editor::loadPage()
+{ m_webView->setUrl(m_pageUrl); }
+
+void Editor::showPageFailedBanner(EditorPageWatch::Failure failure)
+{
+    qWarning() << "The editor page failed:" << failure << m_webView->url().toString();
+    if (m_pageFailedBanner)
+        return;
+
+    auto* banner = new BannerBasicMessage(this);
+    banner->setObjectName("editorpagefailed");
+    if (failure == EditorPageWatch::Failure::LoadFailed)
+        banner->setMessage(tr("The editor could not be loaded."));
+    else
+        banner->setMessage(tr("The editor did not finish loading."));
+    QPushButton* reload = banner->addButton(tr("Reload"));
+    connect(reload, &QPushButton::clicked, this, &Editor::loadPage);
+
+    insertBanner(banner);
+    m_pageFailedBanner = banner;
+}
+
+void Editor::removePageFailedBanner()
+{
+    if (!m_pageFailedBanner)
+        return;
+
+    m_layout->removeWidget(m_pageFailedBanner);
+    m_pageFailedBanner->deleteLater();
 }
 
 Editor* Editor::takeNewEditor()
@@ -135,6 +179,7 @@ void Editor::on_proxyMessageReceived(QString msg, QVariant data)
                 emit asyncReplyReceived(reply->id, reply->message, data);
 
         } else if (msg == "J_EVT_READY") {
+            m_pageWatch->pageReady();
             m_loaded = true;
             notifyReadyAndFlushOneWayMessages(
                 m_pendingOneWayMessages,
