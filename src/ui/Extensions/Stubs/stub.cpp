@@ -101,6 +101,7 @@ bool Stub::invokeOnRealObject(const QString& method, Stub::StubReturnValue& ret,
         return false;
     } else {
         ErrorCode err = ErrorCode::NONE;
+        bool foundUnsupportedType = false;
 
         QObject* obj = objectUnmanagedPtr();
 
@@ -123,8 +124,15 @@ bool Stub::invokeOnRealObject(const QString& method, Stub::StubReturnValue& ret,
                 return true;
             } else {
                 // Keep searching: maybe it's another overload
+                foundUnsupportedType = foundUnsupportedType || err == ErrorCode::UNSUPPORTED_TYPE;
                 continue;
             }
+        }
+
+        if (foundUnsupportedType) {
+            ret = Stub::StubReturnValue(ErrorCode::UNSUPPORTED_TYPE,
+                QString("%1.%2 returns a type that cannot be sent to extensions").arg(stubName_(), method));
+            return false;
         }
 
         ret = Stub::StubReturnValue(ErrorCode::METHOD_NOT_FOUND,
@@ -197,14 +205,19 @@ QVariant Stub::genericCall(QObject* object, QMetaMethod metaMethod, QVariantList
 
     QVariant returnValue;
     if (QString(metaMethod.typeName()) != "void") {
-        returnValue = QVariant(QMetaType::fromName(metaMethod.typeName()), static_cast<void*>(NULL));
+        const QMetaType returnType = QMetaType::fromName(metaMethod.typeName());
+        // Without a known type the variant holds nothing, and invoke() would write the result into its raw buffer.
+        if (!returnType.isValid()) {
+            error = ErrorCode::UNSUPPORTED_TYPE;
+            return QVariant();
+        }
+        returnValue = QVariant(returnType, static_cast<void*>(NULL));
     }
 
     QGenericReturnArgument returnArgument(metaMethod.typeName(), const_cast<void*>(returnValue.constData()));
 
     // Perform the call
 
-    // FIXME Crash when invoking method with complex return type (e.g. QList<Selection>)
     bool ok = metaMethod.invoke(object,
         Qt::DirectConnection,
         returnArgument,
