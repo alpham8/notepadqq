@@ -3,6 +3,8 @@
 #include "include/EditorNS/editor.h"
 #include "include/EditorNS/editorpagewatch.h"
 #include "include/Extensions/extension.h"
+#include "include/Extensions/extensionproblems.h"
+#include "include/Extensions/runtimeversion.h"
 #include "include/Search/filereplacer.h"
 #include "include/Search/filesearcher.h"
 #include "include/Search/searchhelpers.h"
@@ -257,6 +259,9 @@ private Q_SLOTS:
     void listenPrivatelyReplacesStaleSocket();
     void listenPrivatelyReportsFailure();
     void extensionOwnsRuntimeProcessForImmediateDestruction();
+    void extensionProblemsKeepReportsInOrder();
+    void nodeMajorVersionReadsNodeOutput_data();
+    void nodeMajorVersionReadsNodeOutput();
     void commandLineOpenContinuesOnlyAfterLoadingCompletes();
     void commandLineOpenDiscardsContinuationWhenOwnerIsDestroyed();
     void documentControllerHasExpectedConstructionContract();
@@ -597,6 +602,49 @@ void CppCorrectnessTest::extensionOwnsRuntimeProcessForImmediateDestruction()
 }
 
 // Ensures command-line follow-up work is deferred until document loading has completed.
+// Ensures problems with extensions are kept in the order they came in and announced one by one, so that a window
+// opened later still sees the problems of extensions that failed before it existed.
+void CppCorrectnessTest::extensionProblemsKeepReportsInOrder()
+{
+    Extensions::ExtensionProblems& problems = Extensions::ExtensionProblems::instance();
+    problems.clear();
+    QSignalSpy reported(&problems, &Extensions::ExtensionProblems::reported);
+
+    problems.report("first", "broken manifest");
+    problems.report("Node.js", "too old");
+
+    QCOMPARE(reported.size(), 2);
+    QCOMPARE(problems.problems().size(), 2);
+    QCOMPARE(problems.problems().at(0).subject, QString("first"));
+    QCOMPARE(problems.problems().at(1).reason, QString("too old"));
+    problems.clear();
+    QVERIFY(problems.problems().isEmpty());
+}
+
+void CppCorrectnessTest::nodeMajorVersionReadsNodeOutput_data()
+{
+    QTest::addColumn<QString>("output");
+    QTest::addColumn<int>("major");
+
+    // -1 stands for "no Node.js version".
+    QTest::newRow("Node 18 with newline") << "v18.19.1\n" << 18;
+    QTest::newRow("Node 26") << "v26.13.1" << 26;
+    QTest::newRow("Node 16, too old") << "v16.20.2\n" << 16;
+    QTest::newRow("Node 0.12, the old numbering") << "v0.12.18" << 0;
+    QTest::newRow("empty") << "" << -1;
+    QTest::newRow("an error message") << "node: bad option: --version" << -1;
+}
+
+// Ensures the version check understands "node --version", including the 0.x releases the preferences used to name,
+// and tells a version apart from anything else the program printed.
+void CppCorrectnessTest::nodeMajorVersionReadsNodeOutput()
+{
+    QFETCH(QString, output);
+    QFETCH(int, major);
+
+    QCOMPARE(Extensions::RuntimeVersion::nodeMajorVersion(output).value_or(-1), major);
+}
+
 void CppCorrectnessTest::commandLineOpenContinuesOnlyAfterLoadingCompletes()
 {
     std::optional<QtPromise::QPromiseResolve<void>> resolve;

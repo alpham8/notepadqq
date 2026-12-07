@@ -1,6 +1,7 @@
 #include "include/frmpreferences.h"
 
 #include "include/EditorNS/editor.h"
+#include "include/Extensions/extensionproblems.h"
 #include "include/Extensions/extensionsloader.h"
 #include "include/Sessions/backupservice.h"
 #include "include/keygrabber.h"
@@ -78,6 +79,18 @@ frmPreferences::frmPreferences(TopEditorContainer* topEditorContainer, QWidget* 
 
     ui->txtNodejs->setText(m_settings.Extensions.getRuntimeNodeJS());
     ui->txtNpm->setText(m_settings.Extensions.getRuntimeNpm());
+    loadExtensionProblems();
+}
+
+void frmPreferences::selectExtensionsPage()
+{ ui->treeWidget->setCurrentItem(ui->treeWidget->topLevelItem(ui->stackedWidget->indexOf(ui->pageExtensions))); }
+
+void frmPreferences::loadExtensionProblems()
+{
+    const QList<Extensions::ExtensionProblem> problems = Extensions::ExtensionProblems::instance().problems();
+    ui->groupExtensionProblems->setVisible(!problems.isEmpty());
+    for (const Extensions::ExtensionProblem& problem : problems)
+        ui->listExtensionProblems->addItem(tr("%1: %2").arg(problem.subject, problem.reason));
 }
 
 frmPreferences::~frmPreferences()

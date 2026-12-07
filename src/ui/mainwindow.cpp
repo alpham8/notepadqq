@@ -1,7 +1,9 @@
 #include "include/mainwindow.h"
 
+#include "include/EditorNS/bannerbasicmessage.h"
 #include "include/EditorNS/editor.h"
 #include "include/Extensions/Stubs/windowstub.h"
+#include "include/Extensions/extensionproblems.h"
 #include "include/Extensions/extensionsloader.h"
 #include "include/Extensions/installextension.h"
 #include "include/Sessions/backupservice.h"
@@ -124,8 +126,45 @@ MainWindow::MainWindow(const QString& workingDirectory, const QStringList& argum
         a->setShortcut(shortcut);
     }
 
+    showExtensionProblemsBanner();
+    connect(&Extensions::ExtensionProblems::instance(),
+        &Extensions::ExtensionProblems::reported,
+        this,
+        &MainWindow::showExtensionProblemsBanner);
+
     // Register our meta types for signal/slot calls here.
     emit Notepadqq::getInstance().newWindow(this);
+}
+
+void MainWindow::showExtensionProblemsBanner()
+{
+    EditorNS::Editor* editor = currentEditor();
+    if (m_extensionProblemsBanner || editor == nullptr ||
+        Extensions::ExtensionProblems::instance().problems().isEmpty())
+        return;
+
+    auto* banner = new EditorNS::BannerBasicMessage(this);
+    banner->setObjectName("extensionproblems");
+    banner->setMessage(tr("Some extensions could not be loaded."));
+    QPushButton* details = banner->addButton(tr("Details"));
+    QPushButton* ignore = banner->addButton(tr("Ignore"));
+    connect(details, &QPushButton::clicked, this, &MainWindow::showExtensionPreferences);
+    QPointer<EditorNS::Editor> guardedEditor = editor;
+    connect(ignore, &QPushButton::clicked, this, [guardedEditor, banner] {
+        if (guardedEditor)
+            guardedEditor->removeBanner(banner);
+    });
+
+    editor->insertBanner(banner);
+    m_extensionProblemsBanner = banner;
+}
+
+void MainWindow::showExtensionPreferences()
+{
+    auto* preferences = new frmPreferences(m_topEditorContainer, this);
+    preferences->selectExtensionsPage();
+    preferences->exec();
+    preferences->deleteLater();
 }
 
 MainWindow::MainWindow(const QStringList& arguments, QWidget* parent)

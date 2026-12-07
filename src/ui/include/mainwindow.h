@@ -12,6 +12,7 @@
 #include <QCloseEvent>
 #include <QLabel>
 #include <QMainWindow>
+#include <QPointer>
 #include <QtPromise>
 
 namespace Ui {
@@ -243,6 +244,17 @@ private:
     QMap<QSharedPointer<Extensions::Extension>, QMenu*> m_extensionMenus;
 
     AdvancedSearchDock* m_advSearchDock;
+    /** The banner that tells about problems with extensions; null while none is shown. */
+    QPointer<QWidget> m_extensionProblemsBanner;
+
+    /**
+     * @brief Shows a banner about problems with extensions in the current editor, unless one is shown already or
+     *        there are no problems.
+     */
+    void showExtensionProblemsBanner();
+
+    /** Opens the preferences on the extensions page, where the problems are listed. */
+    void showExtensionPreferences();
 
     /**
      * @brief Removes the specified tab. Doesn't remove the tab if it's the

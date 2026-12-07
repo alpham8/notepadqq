@@ -1,6 +1,8 @@
 #include "include/EditorNS/editor.h"
 #include "include/Extensions/Stubs/editorstub.h"
 #include "include/Extensions/extension.h"
+#include "include/Extensions/extensionproblems.h"
+#include "include/Extensions/extensionsloader.h"
 #include "include/Extensions/extensionsserver.h"
 #include "include/Extensions/installextension.h"
 #include "include/Extensions/runtimesupport.h"
@@ -15,6 +17,7 @@
 #include "include/Sessions/sessions.h"
 #include "include/docengine.h"
 #include "include/editoruicontroller.h"
+#include "include/frmpreferences.h"
 #include "include/keygrabber.h"
 #include "include/mainwindow.h"
 #include "include/notepadqq.h"
@@ -36,11 +39,13 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QGroupBox>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QLocalSocket>
 #include <QMenu>
 #include <QMessageBox>
@@ -156,6 +161,10 @@ private Q_SLOTS:
     void extensionCannotCallMethodReturningUnknownType();
     void installDialogRejectsBrokenManifest_data();
     void installDialogRejectsBrokenManifest();
+    void extensionProblemsShowBannerAndList();
+    void extensionProblemReportedLaterShowsBanner();
+    void runtimeCheckReportsUnusableNode_data();
+    void runtimeCheckReportsUnusableNode();
 
 private:
     /**
@@ -2525,6 +2534,97 @@ void NotepadqqTest::installDialogRejectsBrokenManifest()
     QCOMPARE(dialog.findChild<QLabel*>("lblName")->text(), QString("This extension cannot be installed."));
     QVERIFY2(dialog.findChild<QLabel*>("lblDescription")->text().contains(reason),
         qPrintable(dialog.findChild<QLabel*>("lblDescription")->text()));
+}
+
+// Finds the button with the given text in a banner; nullptr if there is none.
+static QPushButton* bannerButton(QWidget* banner, const QString& text)
+{
+    for (QPushButton* button : banner->findChildren<QPushButton*>()) {
+        if (button->text() == text)
+            return button;
+    }
+    return nullptr;
+}
+
+// Ensures problems with extensions are shown: a window opened after an extension failed shows a banner, and the
+// extensions page of the preferences lists the problem. Before, the failure only reached the log.
+void NotepadqqTest::extensionProblemsShowBannerAndList()
+{
+    Extensions::ExtensionProblems& problems = Extensions::ExtensionProblems::instance();
+    problems.clear();
+    const auto forget = qScopeGuard([&problems] { problems.clear(); });
+    problems.report("Fake extension", "unable to read nqq-manifest.json");
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    QWidget* banner = window->currentEditor()->findChild<QWidget*>("extensionproblems");
+    QVERIFY(banner != nullptr);
+
+    frmPreferences preferences(window->topEditorContainer(), window.get());
+    preferences.selectExtensionsPage();
+    auto* list = preferences.findChild<QListWidget*>("listExtensionProblems");
+    QVERIFY(list != nullptr);
+    QVERIFY(!preferences.findChild<QGroupBox*>("groupExtensionProblems")->isHidden());
+    QCOMPARE(list->count(), 1);
+    QCOMPARE(list->item(0)->text(), QString("Fake extension: unable to read nqq-manifest.json"));
+
+    QPushButton* ignore = bannerButton(banner, "Ignore");
+    QVERIFY(ignore != nullptr);
+    ignore->click();
+    QTRY_VERIFY(window->currentEditor()->findChild<QWidget*>("extensionproblems") == nullptr);
+}
+
+// Ensures a problem that comes in while a window is open, e.g. a runtime that crashes later, shows the banner too.
+void NotepadqqTest::extensionProblemReportedLaterShowsBanner()
+{
+    Extensions::ExtensionProblems& problems = Extensions::ExtensionProblems::instance();
+    problems.clear();
+    const auto forget = qScopeGuard([&problems] { problems.clear(); });
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    QVERIFY(window->currentEditor()->findChild<QWidget*>("extensionproblems") == nullptr);
+
+    problems.report("Fake extension", "Its runtime crashed.");
+
+    QVERIFY(window->currentEditor()->findChild<QWidget*>("extensionproblems") != nullptr);
+}
+
+void NotepadqqTest::runtimeCheckReportsUnusableNode_data()
+{
+    QTest::addColumn<QByteArray>("answer");
+    QTest::addColumn<QString>("reason");
+
+    QTest::newRow("too old") << QByteArray("echo v16.20.2") << "Version 16 is too old";
+    QTest::newRow("does not run") << QByteArray("exit 1") << "It does not run";
+}
+
+// Ensures the runtime check reports a Node.js that is too old or does not run. The preferences named versions from
+// 2013 as supported, and nothing told the user when the runtime could not work.
+void NotepadqqTest::runtimeCheckReportsUnusableNode()
+{
+    QFETCH(QByteArray, answer);
+    QFETCH(QString, reason);
+    Extensions::ExtensionProblems& problems = Extensions::ExtensionProblems::instance();
+    problems.clear();
+    const auto forget = qScopeGuard([&problems] { problems.clear(); });
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString fakeNode = directory.filePath("fake-node");
+    QFile script(fakeNode);
+    QVERIFY(script.open(QIODevice::WriteOnly));
+    script.write("#!/bin/sh\n" + answer + "\n");
+    script.close();
+    QVERIFY(script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+    NqqSettings& settings = NqqSettings::getInstance();
+    settings.Extensions.setRuntimeNodeJS(fakeNode);
+    const auto resetRuntime = qScopeGuard([&settings] { settings.Extensions.setRuntimeNodeJS(QString()); });
+
+    Extensions::ExtensionsLoader::checkRuntimeVersion();
+
+    QTRY_COMPARE(problems.problems().size(), 1);
+    QCOMPARE(problems.problems().first().subject, QString("Node.js"));
+    QVERIFY2(problems.problems().first().reason.startsWith(reason), qPrintable(problems.problems().first().reason));
 }
 
 QTEST_MAIN(NotepadqqTest)

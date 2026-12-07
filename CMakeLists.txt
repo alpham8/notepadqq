@@ -77,6 +77,8 @@ set(NQQ_APP_SOURCES
     src/ui/Search/searchhelpers.cpp
     src/ui/Search/advancedsearchdock.cpp
     src/ui/Extensions/extension.cpp
+    src/ui/Extensions/extensionproblems.cpp
+    src/ui/Extensions/runtimeversion.cpp
     src/ui/frmlinenumberchooser.cpp
     src/ui/Extensions/extensionsserver.cpp
     src/ui/Extensions/Stubs/stub.cpp
@@ -139,6 +141,8 @@ set(NQQ_APP_HEADERS
     src/ui/include/Search/searchhelpers.h
     src/ui/include/Search/searchstring.h
     src/ui/include/Extensions/extension.h
+    src/ui/include/Extensions/extensionproblems.h
+    src/ui/include/Extensions/runtimeversion.h
     src/ui/include/frmlinenumberchooser.h
     src/ui/include/Extensions/extensionsserver.h
     src/ui/include/Extensions/Stubs/stub.h
@@ -474,6 +478,10 @@ if(NQQ_BUILD_TESTS)
         src/ui/include/uithemepalette.h
         src/ui/Extensions/extension.cpp
         src/ui/include/Extensions/extension.h
+        src/ui/Extensions/extensionproblems.cpp
+        src/ui/include/Extensions/extensionproblems.h
+        src/ui/Extensions/runtimeversion.cpp
+        src/ui/include/Extensions/runtimeversion.h
     )
     target_include_directories(cpp-correctness-tests PRIVATE
         src/ui

@@ -22,6 +22,12 @@ public:
     static QSharedPointer<ExtensionsServer> extensionsServer();
     static bool extensionRuntimePresent();
 
+    /**
+     * @brief Asks Node.js for its version, without waiting for the answer, and reports a runtime that does not start
+     *        or is older than RuntimeVersion::kMinimumNodeMajor to ExtensionProblems.
+     */
+    static void checkRuntimeVersion();
+
 signals:
 
 public slots:

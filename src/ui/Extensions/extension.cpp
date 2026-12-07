@@ -1,5 +1,6 @@
 #include "include/Extensions/extension.h"
 
+#include "include/Extensions/extensionproblems.h"
 #include "include/notepadqq.h"
 
 #include <QDebug>
@@ -83,6 +84,7 @@ void Extension::on_processError(QProcess::ProcessError error)
         failedToLoadExtension(m_name, tr("failed to start. Check your runtime: %1").arg(m_runtime));
     } else if (error == QProcess::Crashed) {
         qWarning() << QString("%1 crashed.").arg(m_name).toStdWString().c_str();
+        ExtensionProblems::instance().report(m_name, tr("Its runtime crashed."));
     }
 }
 
@@ -95,8 +97,8 @@ void Extension::on_processFinished(int exitCode, QProcess::ExitStatus exitStatus
 
 void Extension::failedToLoadExtension(QString path, QString reason)
 {
-    // FIXME Mark extension as broken
     qWarning() << tr("Failed to load %1: %2").arg(path).arg(reason).toStdString().c_str();
+    ExtensionProblems::instance().report(path, reason);
 }
 
 QString Extension::id() const
