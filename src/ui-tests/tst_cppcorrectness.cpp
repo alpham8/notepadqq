@@ -1,6 +1,7 @@
 #include "include/EditorNS/asyncrequesttracker.h"
 #include "include/EditorNS/defer.h"
 #include "include/EditorNS/editor.h"
+#include "include/EditorNS/editorpagewatch.h"
 #include "include/Extensions/extension.h"
 #include "include/Search/filereplacer.h"
 #include "include/Search/filesearcher.h"
@@ -32,6 +33,7 @@
 #include <QPointer>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QThread>
@@ -223,6 +225,9 @@ private Q_SLOTS:
     void editorPromiseWaitsForReadyBeyondReplyTimeout();
     void editorPromiseGivesUpWhenPageNeverGetsReady();
     void editorQueuesOneWayMessagesUntilReadyTransitionCompletes();
+    void editorPageWatchReportsPageThatNeverGetsReady();
+    void editorPageWatchReportsFailedLoadOnceAndRecovery();
+    void editorPageWatchAcceptsPageReadyInTime();
     void deferredCallbackIsDiscardedWhenContextIsDestroyed();
     void cancellationRequestsInterruptionAndStopsFilesystemSearch();
     void fileReplacerStopsAfterCancelFromAnotherThread();
@@ -883,6 +888,67 @@ void CppCorrectnessTest::asyncRequestTrackerRejectsAllInRequestOrder()
         expectedIds.append(id);
     QTRY_COMPARE_WITH_TIMEOUT(rejectedIds.size(), expectedIds.size(), 250);
     QCOMPARE(rejectedIds, expectedIds);
+}
+
+// Ensures a page that loads but never reports J_EVT_READY, e.g. after a script error, is reported once the ready
+// timeout has passed. Before, such a tab stayed empty without any message.
+void CppCorrectnessTest::editorPageWatchReportsPageThatNeverGetsReady()
+{
+    EditorNS::EditorPageWatch watch(20ms, this);
+    QSignalSpy failures(&watch, &EditorNS::EditorPageWatch::failed);
+
+    watch.pageLoading();
+    watch.pageLoaded(true);
+
+    QTRY_COMPARE_WITH_TIMEOUT(failures.size(), 1, 1000);
+    QCOMPARE(failures.first().first().value<EditorNS::EditorPageWatch::Failure>(),
+        EditorNS::EditorPageWatch::Failure::NotReadyInTime);
+    QVERIFY(watch.hasFailed());
+}
+
+// Ensures a page that cannot be loaded is reported at once and only once, and that a reload that becomes ready ends
+// the failure, so that the banner goes away.
+void CppCorrectnessTest::editorPageWatchReportsFailedLoadOnceAndRecovery()
+{
+    EditorNS::EditorPageWatch watch(20ms, this);
+    QSignalSpy failures(&watch, &EditorNS::EditorPageWatch::failed);
+    QSignalSpy recoveries(&watch, &EditorNS::EditorPageWatch::recovered);
+
+    watch.pageLoading();
+    watch.pageLoaded(false);
+    QCOMPARE(failures.size(), 1);
+    QCOMPARE(failures.first().first().value<EditorNS::EditorPageWatch::Failure>(),
+        EditorNS::EditorPageWatch::Failure::LoadFailed);
+
+    // The ready timeout passes as well, but the failure is reported only once.
+    QTest::qWait(60);
+    QCOMPARE(failures.size(), 1);
+
+    // The user reloads; the page loads and becomes ready.
+    watch.pageLoading();
+    watch.pageLoaded(true);
+    watch.pageReady();
+    QCOMPARE(recoveries.size(), 1);
+    QVERIFY(!watch.hasFailed());
+    QTest::qWait(60);
+    QCOMPARE(failures.size(), 1);
+}
+
+// Ensures a page that becomes ready in time is never reported, even after the ready timeout has passed.
+void CppCorrectnessTest::editorPageWatchAcceptsPageReadyInTime()
+{
+    EditorNS::EditorPageWatch watch(20ms, this);
+    QSignalSpy failures(&watch, &EditorNS::EditorPageWatch::failed);
+    QSignalSpy recoveries(&watch, &EditorNS::EditorPageWatch::recovered);
+
+    watch.pageLoading();
+    watch.pageLoaded(true);
+    watch.pageReady();
+    QTest::qWait(60);
+
+    QCOMPARE(failures.size(), 0);
+    QCOMPARE(recoveries.size(), 0);
+    QVERIFY(!watch.hasFailed());
 }
 
 void CppCorrectnessTest::cancellationRequestsInterruptionAndStopsFilesystemSearch()

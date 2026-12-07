@@ -4,11 +4,13 @@
 #include "include/EditorNS/asyncrequesttracker.h"
 #include "include/EditorNS/customqwebview.h"
 #include "include/EditorNS/editor_properties.h"
+#include "include/EditorNS/editorpagewatch.h"
 #include "include/EditorNS/languageservice.h"
 #include "include/uithemepalette.h"
 
 #include <QObject>
 #include <QPageLayout>
+#include <QPointer>
 #include <QVBoxLayout>
 #include <QVariant>
 #include <QWheelEvent>
@@ -319,6 +321,18 @@ private:
     friend class ::EditorCorrectnessAccess;
 #endif
 
+    /** Loads the editor page, the first time and again from the "Reload" button of a failed page. */
+    void loadPage();
+
+    /**
+     * @brief Tells the user in a banner that the editor page failed, with a "Reload" button. Shows one banner at most.
+     * @param failure Whether the page could not be loaded or did not become ready in time.
+     */
+    void showPageFailedBanner(EditorPageWatch::Failure failure);
+
+    /** Removes the banner of a failed page, once the page has become ready after all. */
+    void removePageFailedBanner();
+
     /** Identifies a parsed reply that successfully settled a tracked request. */
     struct ResolvedAsyncReply {
         unsigned int id;
@@ -456,6 +470,12 @@ private:
     std::deque<QueuedOneWayMessage> m_pendingOneWayMessages;
     QVBoxLayout* m_layout;
     CustomQWebView* m_webView;
+    /** URL of the editor page, with the theme and engine as query. */
+    QUrl m_pageUrl;
+    /** Reports a page that could not be loaded or did not become ready. */
+    EditorPageWatch* m_pageWatch = nullptr;
+    /** The banner shown while the page has failed; null otherwise. */
+    QPointer<QWidget> m_pageFailedBanner;
     JsToCppProxy* m_jsToCppProxy;
     /** Child-owned tracker that bounds every bridge request. */
     AsyncRequestTracker* m_asyncRequestTracker = nullptr;
