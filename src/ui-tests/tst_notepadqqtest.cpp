@@ -17,6 +17,7 @@
 
 #include <QAbstractEventDispatcher>
 #include <QDateTime>
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -152,12 +153,27 @@ void NotepadqqTest::editorPathIsHtml()
 // and the editor itself lets requests wait two minutes for it.
 constexpr int kEditorPageTimeoutMs = 120000;
 
+// Waits until the predicate holds, processing events meanwhile; false if it did not within the time. QtWebEngine runs
+// Chromium's UI thread in Qt's event loop and loads a page in thousands of steps. QTest::qWaitFor() of Qt 6.4 leaves
+// events posted during processing for its next round, 10 ms later, so a page needed 40 s instead of one; qWait()
+// handles them right away.
+template <typename Predicate> static bool waitUntil(Predicate predicate, int timeoutMs)
+{
+    const QDeadlineTimer deadline(timeoutMs);
+    while (!predicate()) {
+        if (deadline.hasExpired())
+            return false;
+        QTest::qWait(10);
+    }
+    return true;
+}
+
 // Waits for the editor page's answer to a query; empty if it did not answer in time.
 template <typename T> static std::optional<T> answerOf(QtPromise::QPromise<T> query)
 {
     auto result = std::make_shared<std::optional<T>>();
     query.then([result](const T& value) { *result = value; });
-    if (!QTest::qWaitFor([&result] { return result->has_value(); }, kEditorPageTimeoutMs))
+    if (!waitUntil([&result] { return result->has_value(); }, kEditorPageTimeoutMs))
         return std::nullopt;
     return *result;
 }
@@ -604,7 +620,7 @@ static EditorNS::Editor* openFile(MainWindow* window, const QUrl& url)
 {
     EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
     auto loading = window->getDocEngine()->getDocumentLoader().setUrl(url).setTabWidget(tabWidget).execute();
-    if (!QTest::qWaitFor([&loading] { return !loading.isPending(); }, kEditorPageTimeoutMs))
+    if (!waitUntil([&loading] { return !loading.isPending(); }, kEditorPageTimeoutMs))
         return nullptr;
     const int tab = tabWidget->findOpenEditorByUrl(url);
     return tab == -1 ? nullptr : tabWidget->editor(tab);
