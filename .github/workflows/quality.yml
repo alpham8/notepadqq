@@ -60,9 +60,9 @@ jobs:
           - os: ubuntu-24.04-arm
             preset: release
             packages_file: .github/ci/ubuntu-24.04-packages.txt
-          - os: macos-14
+          - os: macos-15
             preset: ci
-          - os: macos-14
+          - os: macos-15
             preset: release
     steps:
       - name: Checkout
