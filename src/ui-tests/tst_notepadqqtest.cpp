@@ -157,6 +157,8 @@ private Q_SLOTS:
     void dismissingRootAuthenticationCancelsSave();
     void editingWhileSavingAsRootKeepsDocumentDirty();
     void failedEditorPageShowsBannerUntilReloaded();
+    void editorPageDoesNotFollowLinks();
+    void mathRenderingDropsScriptLinks();
     void extensionGetsAnswersOfPromiseMethods();
     void extensionCannotCallMethodReturningUnknownType();
     void installDialogRejectsBrokenManifest_data();
@@ -2381,6 +2383,72 @@ void NotepadqqTest::editingWhileSavingAsRootKeepsDocumentDirty()
     QVERIFY(!isCleanOf(document.editor));
     QCOMPARE(valueOf(document.editor), QString("newer text\n"));
 #endif
+}
+
+// Ensures content shown in the editor page cannot replace the page. Before the fix a link, for example one in rendered
+// math, loaded any address into the editor's web view, and that page stayed connected to Notepadqq through the web
+// channel, so it could read and answer the editor's requests.
+void NotepadqqTest::editorPageDoesNotFollowLinks()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    auto* view = editor->findChild<QWebEngineView*>();
+    QVERIFY(view != nullptr);
+    const QUrl editorPage = view->url();
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QFile otherPage(directory.filePath("other.html"));
+    QVERIFY(otherPage.open(QIODevice::WriteOnly));
+    otherPage.write("<html><body>Not the editor</body></html>");
+    otherPage.close();
+    QSignalSpy urlChanges(view, &QWebEngineView::urlChanged);
+
+    // Clicks a link the way a user clicks one in rendered math.
+    const QString click =
+        "var link = document.createElement('a'); link.href = '%1'; document.body.appendChild(link);"
+        " link.click(); 'clicked'";
+    QCOMPARE(
+        evaluateInEditor(editor, click.arg(QUrl::fromLocalFile(otherPage.fileName()).toString())), QString("clicked"));
+
+    // A navigation that goes ahead changes the address within milliseconds. Qt reports loadStarted even for a
+    // navigation that is refused afterwards, so only the address tells.
+    QVERIFY(!waitUntil([&urlChanges] { return !urlChanges.isEmpty(); }, 2000));
+    QCOMPARE(view->url(), editorPage);
+    QVERIFY(waitForEditorPage(editor));
+}
+
+// Ensures rendered math cannot carry script links. File content in comments is rendered with MathJax, and \href
+// took any address before the fix, including javascript: ones that run in the editor page when clicked.
+void NotepadqqTest::mathRenderingDropsScriptLinks()
+{
+    // MathJax loads its extensions and fonts the first time math is rendered.
+    constexpr int mathTimeoutMs = 60000;
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    editor->setLanguage("c");
+    auto typing =
+        editor->setValue("// $\\href{javascript:void(0)}{unsafe}$ and $\\href{https://example.org/}{safe}$\n");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+
+    editor->setMathEnabled(true);
+
+    // The safe link proves that the formulas were rendered; only then does the missing unsafe one mean anything.
+    const QString links =
+        "Array.prototype.map.call(document.querySelectorAll('a[href]'),"
+        " function (link) { return link.getAttribute('href'); }).join(' ')";
+    QString rendered;
+    QVERIFY(waitUntil(
+        [&] {
+            rendered = evaluateInEditor(editor, links);
+            return rendered.contains("https://example.org/");
+        },
+        mathTimeoutMs));
+    QVERIFY2(!rendered.contains("javascript:"), qPrintable(rendered));
 }
 
 // Ensures a tab whose editor page cannot be loaded says so and can reload the page. Before, the tab stayed empty and

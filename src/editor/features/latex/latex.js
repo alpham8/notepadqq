@@ -10,7 +10,8 @@ define([], function () {
     
             var config = {
                 jax: ["input/TeX", "output/CommonHTML"],
-                extensions: ["tex2jax.js"],
+                // Safe.js drops javascript: links and the like that file content could put into \href and friends.
+                extensions: ["tex2jax.js", "Safe.js"],
                 tex2jax: {
                     //inlineMath: [ ['$','$'], ["\\(","\\)"] ],
                     //displayMath: [ ['$$','$$'], ["\\[","\\]"] ],

@@ -64,6 +64,7 @@ set(NQQ_APP_SOURCES
     src/ui/EditorNS/editorpagewatch.cpp
     src/ui/EditorNS/bannerfileremoved.cpp
     src/ui/EditorNS/customqwebview.cpp
+    src/ui/EditorNS/editorpage.cpp
     src/ui/EditorNS/languageservice.cpp
     src/ui/clickablelabel.cpp
     src/ui/frmencodingchooser.cpp
@@ -128,6 +129,7 @@ set(NQQ_APP_HEADERS
     src/ui/include/EditorNS/editorpagewatch.h
     src/ui/include/EditorNS/bannerfileremoved.h
     src/ui/include/EditorNS/customqwebview.h
+    src/ui/include/EditorNS/editorpage.h
     src/ui/include/clickablelabel.h
     src/ui/include/frmencodingchooser.h
     src/ui/include/EditorNS/bannerindentationdetected.h
