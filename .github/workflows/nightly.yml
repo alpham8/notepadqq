@@ -50,7 +50,7 @@ jobs:
           # - os: macos-15-intel
           #   arch: x86_64
           #   artifact_name: notepadqq-nightly-macos-x86_64
-          - os: macos-14
+          - os: macos-15
             arch: arm64
             artifact_name: notepadqq-nightly-macos-arm64
     steps:
