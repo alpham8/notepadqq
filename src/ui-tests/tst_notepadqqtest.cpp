@@ -931,7 +931,7 @@ static ProtectedDocument openProtectedDocument(
     if (document.editor == nullptr)
         return document;
     auto typing = document.editor->setValue("new text\n");
-    if (!QTest::qWaitFor([&typing] { return !typing.isPending(); }, kEditorPageTimeoutMs) || !typing.isFulfilled())
+    if (!waitUntil([&typing] { return !typing.isPending(); }, kEditorPageTimeoutMs) || !typing.isFulfilled())
         document.editor = nullptr;
     return document;
 }
