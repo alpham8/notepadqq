@@ -639,7 +639,7 @@ void NotepadqqTest::replaceInFilesWritesReplacedContent()
 // markDirty() no longer wait themselves.
 static bool settled(QtPromise::QPromise<void> command)
 {
-    return QTest::qWaitFor([&command] { return !command.isPending(); }, kEditorPageTimeoutMs);
+    return waitUntil([&command] { return !command.isPending(); }, kEditorPageTimeoutMs);
 }
 
 static void setUnsavedText(MainWindow* window, const QString& text)
@@ -1326,19 +1326,18 @@ static QString evaluateInEditor(EditorNS::Editor* editor, const QString& script)
 
     auto result = std::make_shared<std::pair<bool, QString>>(false, QString());
     view->page()->runJavaScript(script, [result](const QVariant& value) { *result = {true, value.toString()}; });
-    if (!QTest::qWaitFor([&result] { return result->first; }, 5000))
+    if (!waitUntil([&result] { return result->first; }, 5000))
         return QString();
     return result->second;
 }
 
 // Waits until the editor page has created its editor. The page reports J_EVT_READY in the same step, so a
 // request sent afterwards is not held back. A request sent earlier waits for that report, but is dropped after
-// the ten seconds request timeout, which a fresh editor page can exceed while loading under the sanitizers
-// (about 40 seconds with QtWebEngine 6.4 and AddressSanitizer).
+// the ten seconds request timeout if the page is slow to load.
 static bool waitForEditorPage(EditorNS::Editor* editor)
 {
     const QString script = "String(document.querySelector('.CodeMirror, .monaco-editor') !== null)";
-    return QTest::qWaitFor([editor, &script] { return evaluateInEditor(editor, script) == "true"; }, 120000);
+    return waitUntil([editor, &script] { return evaluateInEditor(editor, script) == "true"; }, 120000);
 }
 
 void NotepadqqTest::editorFontKeepsNamesWithQuotes_data()
