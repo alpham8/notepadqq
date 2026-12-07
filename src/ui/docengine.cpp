@@ -854,6 +854,11 @@ void DocEngine::unmonitorDocument(const QString& fileName)
     }
 }
 
+#ifndef NQQ_SAVE_AS_ROOT_HELPER
+// Where the build installs the helper for saving as root; it has none on macOS and Windows.
+#define NQQ_SAVE_AS_ROOT_HELPER ""
+#endif
+
 namespace {
 
 /** pkexec exits with this code when the user dismissed the authentication dialog. */
@@ -861,6 +866,21 @@ constexpr int kPkexecDismissed = 126;
 
 /** pkexec exits with this code when the user is not authorized or the authentication failed. */
 constexpr int kPkexecNotAuthorized = 127;
+
+/**
+ * The target with symbolic links resolved: of the file itself, or of its directory if the file does not exist yet.
+ * @return The resolved path, or the target unchanged if not even its directory exists.
+ */
+QString resolvedTarget(const QString& target)
+{
+    const QFileInfo targetInfo(target);
+    const QString realFile = targetInfo.canonicalFilePath();
+    if (!realFile.isEmpty())
+        return realFile;
+
+    const QString realDirectory = QFileInfo(targetInfo.absolutePath()).canonicalFilePath();
+    return realDirectory.isEmpty() ? target : realDirectory + QStringLiteral("/") + targetInfo.fileName();
+}
 
 } // namespace
 
@@ -873,19 +893,31 @@ QString DocEngine::findPkexec()
 #endif
 }
 
-QtPromise::QPromise<DocEngine::RootCopy> DocEngine::copyAsRoot(
-    const QString& pkexec, const QString& source, const QString& target)
+QStringList DocEngine::rootCopyCommand(const QString& source, const QString& target)
 {
+    const QString helper = QStringLiteral(NQQ_SAVE_AS_ROOT_HELPER);
+    // The helper refuses symbolic links, so links are followed here, without root rights.
+    if (!helper.isEmpty() && QFileInfo(helper).isExecutable())
+        return {helper, source, resolvedTarget(target)};
+
     const QString cp = QStandardPaths::findExecutable(QStringLiteral("cp"));
     if (cp.isEmpty())
-        return QtPromise::QPromise<RootCopy>::resolve(RootCopy::Failed);
+        return {};
 
     // Copy onto the target itself: a directory at the target path must not take the file in.
 #if defined(Q_OS_LINUX)
-    const QStringList arguments{cp, QStringLiteral("--no-target-directory"), QStringLiteral("--"), source, target};
+    return {cp, QStringLiteral("--no-target-directory"), QStringLiteral("--"), source, target};
 #else
-    const QStringList arguments{cp, QStringLiteral("--"), source, target};
+    return {cp, QStringLiteral("--"), source, target};
 #endif
+}
+
+QtPromise::QPromise<DocEngine::RootCopy> DocEngine::copyAsRoot(
+    const QString& pkexec, const QString& source, const QString& target)
+{
+    const QStringList arguments = rootCopyCommand(source, target);
+    if (arguments.isEmpty())
+        return QtPromise::QPromise<RootCopy>::resolve(RootCopy::Failed);
 
     return QtPromise::QPromise<RootCopy>([pkexec, arguments](const QtPromise::QPromiseResolve<RootCopy>& resolve,
                                              const QtPromise::QPromiseReject<RootCopy>&) {
@@ -894,6 +926,9 @@ QtPromise::QPromise<DocEngine::RootCopy> DocEngine::copyAsRoot(
         QObject::connect(
             process, &QProcess::finished, process, [process, resolve](int exitCode, QProcess::ExitStatus status) {
                 process->deleteLater();
+                const QByteArray reason = process->readAllStandardError().trimmed();
+                if (!reason.isEmpty())
+                    qWarning() << "Saving as root:" << reason;
                 if (status == QProcess::NormalExit && exitCode == 0)
                     resolve(RootCopy::Copied);
                 else if (status == QProcess::NormalExit &&

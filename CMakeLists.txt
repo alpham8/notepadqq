@@ -372,6 +372,20 @@ else()
     message(WARNING "Could not find make/gmake; editor and extension tool assets will not be staged")
 endif()
 
+# Saving as root on Unix systems but macOS: a small helper that pkexec runs under Notepadqq's own polkit action, so that
+# the authentication dialog says that Notepadqq wants to save a file. Without an installed helper, Notepadqq falls back
+# to running cp through pkexec.
+if(UNIX AND NOT APPLE)
+    set(NQQ_SAVE_AS_ROOT_HELPER "${CMAKE_INSTALL_FULL_LIBEXECDIR}/notepadqq/notepadqq-save-as-root")
+    add_executable(notepadqq-save-as-root src/save-as-root/notepadqq-save-as-root.cpp)
+    set_target_properties(notepadqq-save-as-root PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    nqq_enable_warnings(notepadqq-save-as-root)
+    nqq_enable_sanitizers(notepadqq-save-as-root)
+    target_compile_definitions(${NQQ_TARGET_NAME} PRIVATE NQQ_SAVE_AS_ROOT_HELPER="${NQQ_SAVE_AS_ROOT_HELPER}")
+    configure_file("${NQQ_SUPPORT_DIR}/polkit/com.notepadqq.Notepadqq.policy.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/com.notepadqq.Notepadqq.policy" @ONLY)
+endif()
+
 if(NQQ_BUILD_TESTS)
     enable_testing()
 
@@ -521,6 +535,16 @@ if(NQQ_BUILD_TESTS)
             COMMAND "${NQQ_NODE_EXECUTABLE}" --test "${NQQ_ROOT_DIR}/src/extension_tools/test/extension-tools.test.js"
         )
     endif()
+
+    # The tests run the helper from the build tree; the UI tests save through it with a stand-in for pkexec.
+    if(UNIX AND NOT APPLE)
+        add_dependencies(ui-tests notepadqq-save-as-root)
+        add_dependencies(cpp-correctness-tests notepadqq-save-as-root)
+        target_compile_definitions(ui-tests PRIVATE
+            NQQ_SAVE_AS_ROOT_HELPER="$<TARGET_FILE:notepadqq-save-as-root>")
+        target_compile_definitions(cpp-correctness-tests PRIVATE
+            NQQ_SAVE_AS_ROOT_HELPER="$<TARGET_FILE:notepadqq-save-as-root>")
+    endif()
 endif()
 
 if(APPLE)
@@ -536,6 +560,12 @@ endif()
 if(UNIX AND NOT APPLE)
     install(DIRECTORY "${NQQ_STAGED_APPDATA_DIR}/editor" "${NQQ_STAGED_APPDATA_DIR}/extension_tools"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/notepadqq"
+    )
+    install(TARGETS notepadqq-save-as-root
+        RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/notepadqq"
+    )
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/com.notepadqq.Notepadqq.policy"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/polkit-1/actions"
     )
     install(FILES "${NQQ_SUPPORT_DIR}/shortcuts/notepadqq.desktop"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"

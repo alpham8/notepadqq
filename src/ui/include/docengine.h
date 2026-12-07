@@ -236,6 +236,19 @@ public:
     static bool isUtf16Codec(const QTextCodec* codec);
 
     /**
+     * @brief Builds the command that pkexec runs to copy a prepared file over the target as root.
+     *
+     * If the helper notepadqq-save-as-root is installed, it is used: pkexec then authorizes Notepadqq's own polkit
+     * action, whose dialog says that Notepadqq wants to save a file, and the helper checks the paths before it writes.
+     * Without it, cp copies the file, and the dialog asks to run cp.
+     * @param source File the user owns, with the text to save.
+     * @param target File to overwrite. The helper refuses symbolic links, so they are resolved for it: those of the
+     *               file, or those of its directory if the file does not exist yet.
+     * @return Program and arguments for pkexec; empty if neither the helper nor cp can be found.
+     */
+    static QStringList rootCopyCommand(const QString& source, const QString& target);
+
+    /**
      * @brief Writes text that was taken from an editor beforehand, so that the editor page need not be asked
      *        again. Used for session caches, whose editors may be closed by the time the files are written.
      *        Writes through QSaveFile: the file is replaced only once all data has been written, so a failed
