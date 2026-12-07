@@ -912,7 +912,7 @@ QtPromise::QPromise<int> DocEngine::saveDocument(EditorTabWidget* tabWidget, int
         });
 }
 
-DocEngine::WriteErrorChoice DocEngine::askAfterWriteError(const QFile& file, bool canRetryAsRoot)
+DocEngine::WriteErrorChoice DocEngine::askAfterWriteError(const QFileDevice& file, bool canRetryAsRoot)
 {
     QMessageBox msgBox;
     msgBox.setWindowTitle(QCoreApplication::applicationName());
@@ -954,7 +954,6 @@ QtPromise::QPromise<int> DocEngine::writeSavedDocument(const PendingSave& save)
         }
     }
 
-    file.close();
     finishSavedDocument(save);
     return QtPromise::QPromise<int>::resolve(DocEngine::saveFileResult_Saved);
 }

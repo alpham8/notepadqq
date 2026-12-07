@@ -380,7 +380,7 @@ private:
      * @param canRetryAsRoot Whether to offer "Retry as Root", i.e. whether pkexec is available.
      * @return The user's choice; closing the dialog counts as Abort.
      */
-    WriteErrorChoice askAfterWriteError(const QFile& file, bool canRetryAsRoot);
+    WriteErrorChoice askAfterWriteError(const QFileDevice& file, bool canRetryAsRoot);
 
     /**
      * @brief Saves a document through pkexec, without waiting for it in the GUI thread. The text is written to a
