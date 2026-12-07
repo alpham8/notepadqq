@@ -30,6 +30,12 @@ private:
     void installNodejsExtension(const QString& packagePath);
     static QString getAbsoluteExtensionFolder(const QString& extensionsPath, const QString& extensionUniqueName);
     void setUIClean(bool success);
+
+    /**
+     * @brief Shows why the extension cannot be installed and disables "Install".
+     * @param reason What is wrong with the package or its manifest, shown to the user.
+     */
+    void showManifestError(const QString& reason);
 };
 
 } // namespace Extensions
