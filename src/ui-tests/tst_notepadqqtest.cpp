@@ -2087,12 +2087,13 @@ void NotepadqqTest::replacingInOpenDocumentsReplacesMatches()
     QVERIFY(replaceSelected != nullptr);
 
     // Every message box is accepted and recorded: the confirmation is expected, and a warning about documents that
-    // were not modified makes the test fail instead of blocking it.
-    QStringList boxTitles;
+    // were not modified makes the test fail instead of blocking it. The texts are recorded, not the titles, which
+    // macOS does not show and Qt reports as empty there.
+    QStringList boxTexts;
     QTimer acceptBoxes;
-    connect(&acceptBoxes, &QTimer::timeout, this, [&boxTitles] {
+    connect(&acceptBoxes, &QTimer::timeout, this, [&boxTexts] {
         if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
-            boxTitles.append(box->windowTitle());
+            boxTexts.append(box->text());
             box->button(QMessageBox::Ok)->click();
         }
     });
@@ -2101,7 +2102,7 @@ void NotepadqqTest::replacingInOpenDocumentsReplacesMatches()
 
     QTRY_COMPARE_WITH_TIMEOUT(valueOf(editor), QString("pin one\npin two\n"), kEditorPageTimeoutMs);
     acceptBoxes.stop();
-    QCOMPARE(boxTitles, QStringList({"Confirm Replacement"}));
+    QCOMPARE(boxTexts, QStringList({"This will replace 2 selected matches with \"pin\". Continue?"}));
 }
 
 // Writes an extension for the Node.js runtime into the directory. Its main script is never read: the fake runtime of
