@@ -28,17 +28,24 @@ InstallExtension::InstallExtension(const QString& extensionFilename, QWidget* pa
     setWindowFlags((windowFlags() | Qt::CustomizeWindowHint) & ~Qt::WindowMinMaxButtonsHint);
 
     QString manifestStr = readExtensionManifest(extensionFilename);
-    if (!manifestStr.isNull()) {
+    if (!manifestStr.trimmed().isEmpty()) {
         QJsonParseError err;
         QJsonDocument manifestDoc = QJsonDocument::fromJson(manifestStr.toUtf8(), &err);
 
         if (err.error != QJsonParseError::NoError) {
-            // FIXME Failed to load
-            qDebug() << manifestStr;
-            qCritical() << err.errorString();
+            qCritical() << "Invalid extension manifest:" << err.errorString();
+            showManifestError(tr("Its manifest (nqq-manifest.json) is not valid JSON: %1").arg(err.errorString()));
+            return;
+        } else if (!manifestDoc.isObject()) {
+            showManifestError(tr("Its manifest (nqq-manifest.json) is not a JSON object."));
+            return;
         }
 
         QJsonObject manifest = manifestDoc.object();
+        if (manifest.value("name").toString().isEmpty() || manifest.value("unique_name").toString().isEmpty()) {
+            showManifestError(tr("Its manifest (nqq-manifest.json) has no \"name\" or no \"unique_name\"."));
+            return;
+        }
 
         m_uniqueName = manifest.value("unique_name").toString();
         m_runtime = manifest.value("runtime").toString();
@@ -61,8 +68,16 @@ InstallExtension::InstallExtension(const QString& extensionFilename, QWidget* pa
         }
 
     } else {
-        // FIXME Error reading manifest from archive
+        showManifestError(tr("The manifest (nqq-manifest.json) could not be read from the package."));
     }
+}
+
+void InstallExtension::showManifestError(const QString& reason)
+{
+    ui->lblName->setText(tr("This extension cannot be installed."));
+    ui->lblVersionAuthor->clear();
+    ui->lblDescription->setText(reason);
+    ui->btnInstall->setEnabled(false);
 }
 
 InstallExtension::~InstallExtension()

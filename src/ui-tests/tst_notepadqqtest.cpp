@@ -1,10 +1,17 @@
 #include "include/EditorNS/editor.h"
+#include "include/Extensions/installextension.h"
 #include "include/editoruicontroller.h"
 #include "include/mainwindow.h"
 #include "include/notepadqq.h"
+#include "include/nqqsettings.h"
 
 #include <QCloseEvent>
+#include <QDir>
+#include <QFile>
+#include <QLabel>
 #include <QPointer>
+#include <QPushButton>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QString>
 #include <QTemporaryDir>
@@ -22,6 +29,8 @@ private Q_SLOTS:
     void editorPathIsHtml();
     void acceptedCloseDisconnectsEditorUiController();
     void directWindowDeletionDestroysEditorUiControllerFirst();
+    void installDialogRejectsBrokenManifest_data();
+    void installDialogRejectsBrokenManifest();
 
 private:
     QTemporaryDir m_settingsDirectory;
@@ -107,6 +116,49 @@ void NotepadqqTest::directWindowDeletionDestroysEditorUiControllerFirst()
     delete window;
 
     QCOMPARE(destructionOrder, QStringList({"controller", "window"}));
+}
+
+void NotepadqqTest::installDialogRejectsBrokenManifest_data()
+{
+    QTest::addColumn<QByteArray>("readManifest");
+    QTest::addColumn<QString>("reason");
+
+    QTest::newRow("unreadable package") << QByteArray("exit 1") << "could not be read";
+    QTest::newRow("invalid JSON") << QByteArray("echo 'this is not json'") << "is not valid JSON";
+    QTest::newRow("no JSON object") << QByteArray("echo '[1, 2]'") << "is not a JSON object";
+    QTest::newRow("no unique name") << QByteArray("echo '{\"name\":\"Fake\",\"runtime\":\"nodejs\"}'")
+                                    << "has no \"name\" or no \"unique_name\"";
+}
+
+// Ensures the install dialog says why an extension package cannot be installed and does not offer to install it.
+// Before the fix a manifest that could not be read or parsed only reached the log, and the dialog showed empty fields
+// with "Install" still enabled.
+void NotepadqqTest::installDialogRejectsBrokenManifest()
+{
+    QFETCH(QByteArray, readManifest);
+    QFETCH(QString, reason);
+    // The manifest is read by a Node.js script that runs in the extension tools directory.
+    if (!QDir(Notepadqq::extensionToolsPath()).exists())
+        QSKIP("The extension tools are not built");
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString fakeNode = directory.filePath("fake-node");
+    QFile script(fakeNode);
+    QVERIFY(script.open(QIODevice::WriteOnly));
+    script.write("#!/bin/sh\ncase \"$1\" in\nreadmanifest.js) " + readManifest + " ;;\nesac\n");
+    script.close();
+    QVERIFY(script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+    NqqSettings& settings = NqqSettings::getInstance();
+    settings.Extensions.setRuntimeNodeJS(fakeNode);
+    const auto resetRuntime = qScopeGuard([&settings] { settings.Extensions.setRuntimeNodeJS(QString()); });
+
+    Extensions::InstallExtension dialog(directory.filePath("extension.nqqext"));
+
+    QVERIFY(!dialog.findChild<QPushButton*>("btnInstall")->isEnabled());
+    QCOMPARE(dialog.findChild<QLabel*>("lblName")->text(), QString("This extension cannot be installed."));
+    QVERIFY2(dialog.findChild<QLabel*>("lblDescription")->text().contains(reason),
+        qPrintable(dialog.findChild<QLabel*>("lblDescription")->text()));
 }
 
 QTEST_MAIN(NotepadqqTest)
