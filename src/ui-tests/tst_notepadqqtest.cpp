@@ -150,6 +150,8 @@ private Q_SLOTS:
     void dismissingRootAuthenticationCancelsSave();
     void editingWhileSavingAsRootKeepsDocumentDirty();
     void failedEditorPageShowsBannerUntilReloaded();
+    void extensionGetsAnswersOfPromiseMethods();
+    void extensionCannotCallMethodReturningUnknownType();
 
 private:
     /**
@@ -2379,6 +2381,89 @@ void NotepadqqTest::failedEditorPageShowsBannerUntilReloaded()
 
     // The editor page loads again and reports that it is ready, which removes the banner.
     QTRY_VERIFY_WITH_TIMEOUT(editor->findChild<QWidget*>("editorpagefailed") == nullptr, pageTimeoutMs);
+}
+
+// Ensures extensions get the answers of the editor methods that return a promise. The stub waits for the editor page
+// instead of handing out the promise, which an extension cannot receive.
+void NotepadqqTest::extensionGetsAnswersOfPromiseMethods()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    auto typing = editor->setValue("alpha beta\n");
+    QTRY_VERIFY_WITH_TIMEOUT(typing.isFulfilled(), kEditorPageTimeoutMs);
+    editor->setSelection(0, 0, 0, 5);
+
+    auto runtime = QSharedPointer<Extensions::RuntimeSupport>::create();
+    Extensions::Stubs::EditorStub stub(editor, runtime.data());
+    // Calls a method the way an extension does and waits for the answer the extension would get.
+    const auto call = [&stub](const QString& method) -> std::optional<QJsonValue> {
+        Extensions::Stubs::Stub::StubReturnValue reply;
+        if (!stub.invoke(method, reply, QJsonArray()) || !reply.deferredResult)
+            return std::nullopt;
+        return answerOf(*reply.deferredResult);
+    };
+
+    QCOMPARE(call("selectedTexts").value_or(QJsonValue()).toArray(), QJsonArray({"alpha"}));
+    QVERIFY(call("getHistoryGeneration").value_or(QJsonValue()).toInt() > 0);
+    QVERIFY(call("markDirty").has_value());
+    QVERIFY(!isCleanOf(editor));
+    QVERIFY(call("markClean").has_value());
+    QVERIFY(isCleanOf(editor));
+}
+
+// An object an extension calls into: one method returns a promise, a type Qt does not know by name, the other a plain
+// value. It counts the calls that reached it.
+class ExtensionTarget : public QObject {
+    Q_OBJECT
+
+public:
+    Q_INVOKABLE QtPromise::QPromise<int> promised()
+    {
+        ++calls;
+        return QtPromise::QPromise<int>::resolve(1);
+    }
+
+    Q_INVOKABLE int plain()
+    {
+        ++calls;
+        return 42;
+    }
+
+    int calls = 0;
+};
+
+// The smallest stub through which extensions reach every invokable method of an ExtensionTarget.
+class ExtensionTargetStub : public Extensions::Stubs::Stub {
+public:
+    ExtensionTargetStub(QObject* object, Extensions::RuntimeSupport* runtime)
+        : Stub(object, runtime)
+    {
+    }
+
+    ~ExtensionTargetStub() override {}
+
+    NQQ_STUB_NAME("ExtensionTarget")
+};
+
+// Ensures an extension cannot call a method whose return type Qt does not know by name. Before the fix the call went
+// ahead and wrote the result into a variant that held no such object: undefined behaviour, which UBSan reports, and
+// the promise leaked.
+void NotepadqqTest::extensionCannotCallMethodReturningUnknownType()
+{
+    ExtensionTarget target;
+    auto runtime = QSharedPointer<Extensions::RuntimeSupport>::create();
+    ExtensionTargetStub stub(&target, runtime.data());
+
+    Extensions::Stubs::Stub::StubReturnValue promised;
+    QVERIFY(!stub.invoke("promised", promised, QJsonArray()));
+    QCOMPARE(static_cast<int>(promised.error), static_cast<int>(Extensions::Stubs::Stub::ErrorCode::UNSUPPORTED_TYPE));
+    QCOMPARE(target.calls, 0);
+
+    Extensions::Stubs::Stub::StubReturnValue plain;
+    QVERIFY(stub.invoke("plain", plain, QJsonArray()));
+    QCOMPARE(plain.result.toInt(), 42);
+    QCOMPARE(target.calls, 1);
 }
 
 QTEST_MAIN(NotepadqqTest)

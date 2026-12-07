@@ -1,5 +1,7 @@
 #include "include/Extensions/Stubs/editorstub.h"
 
+#include <QJsonArray>
+
 namespace Extensions {
 namespace Stubs {
 
@@ -37,6 +39,28 @@ NQQ_DEFINE_EXTENSION_METHOD(EditorStub, value, )
 NQQ_DEFINE_EXTENSION_METHOD(EditorStub, isClean, )
 {
     return StubReturnValue::later(editor()->isCleanP().then([](bool isClean) { return QJsonValue(isClean); }));
+}
+
+NQQ_DEFINE_EXTENSION_METHOD(EditorStub, markClean, )
+{
+    return StubReturnValue::later(editor()->markClean().then([]() { return QJsonValue(); }));
+}
+
+NQQ_DEFINE_EXTENSION_METHOD(EditorStub, markDirty, )
+{
+    return StubReturnValue::later(editor()->markDirty().then([]() { return QJsonValue(); }));
+}
+
+NQQ_DEFINE_EXTENSION_METHOD(EditorStub, getHistoryGeneration, )
+{
+    return StubReturnValue::later(
+        editor()->getHistoryGeneration().then([](int generation) { return QJsonValue(generation); }));
+}
+
+NQQ_DEFINE_EXTENSION_METHOD(EditorStub, selectedTexts, )
+{
+    return StubReturnValue::later(editor()->selectedTexts().then(
+        [](const QStringList& texts) { return QJsonValue(QJsonArray::fromStringList(texts)); }));
 }
 
 NQQ_DEFINE_EXTENSION_METHOD(EditorStub, setSelectionsText, args)

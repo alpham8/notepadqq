@@ -60,6 +60,8 @@ public:
         OBJECT_DEALLOCATED = 4,
         OBJECT_NOT_FOUND = 5,
         METHOD_NOT_FOUND = 6,
+        /** The method returns a type Qt does not know by name, so its result cannot be held and sent. */
+        UNSUPPORTED_TYPE = 7,
     };
 
     struct StubReturnValue {
