@@ -32,6 +32,7 @@
 #include <QObject>
 #include <QProcessEnvironment>
 #include <QString>
+#include <QTranslator>
 #include <QUrl>
 
 #define POINTVERSION "2.2.0+git" // major.minor.revision
@@ -72,6 +73,15 @@ public:
     static QString extensionsPath();
 
     static QList<QString> translations();
+
+    /**
+     * @brief Loads Qt's own translation of a language, for the texts Qt itself shows: standard buttons, file dialogs
+     *        and the like. Notepadqq's own translation does not contain them.
+     * @param translator Translator to load into; install it on the application if loading worked.
+     * @param languageCode Language as two letters, for example "de".
+     * @return false if Qt's translations for the language are not installed.
+     */
+    static bool loadQtTranslation(QTranslator* translator, const QString& languageCode);
 
     /**
      * @brief Print environment information for debugging purposes.

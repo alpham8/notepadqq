@@ -105,6 +105,7 @@ private Q_SLOTS:
     void sessionSaveRunsWithoutNestedEventLoop();
     void closingTabWhileSessionSavesIsSafe();
     void autosaveWritesAndRemovesBackup();
+    void qtTranslationCoversStandardButtons();
     void keyGrabberReportsFirstConflictInMenuOrder();
     void writeFromStringWritesUtf8BomOnRequest_data();
     void writeFromStringWritesUtf8BomOnRequest();
@@ -1751,6 +1752,17 @@ void NotepadqqTest::closingTabWhileSessionSavesIsSafe()
     const QStringList cacheFiles = cacheFilePathsIn(sessionPath);
     QCOMPARE(cacheFiles.size(), 1);
     QCOMPARE(fileText(cacheFiles.first()), QString("kept text"));
+}
+
+// Ensures Qt's own texts, such as the standard buttons of message boxes, can be shown in the user's language. Before
+// the fix only Notepadqq's translation was loaded, and those buttons stayed in English.
+void NotepadqqTest::qtTranslationCoversStandardButtons()
+{
+    QTranslator translator;
+    if (!Notepadqq::loadQtTranslation(&translator, "de"))
+        QSKIP("Qt's own translations are not installed");
+
+    QCOMPARE(translator.translate("QPlatformTheme", "Cancel"), QString("Abbrechen"));
 }
 
 // Ensures the autosave, which now collects the editor states without waiting, still writes a backup of a window with
