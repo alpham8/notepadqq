@@ -105,6 +105,7 @@ private Q_SLOTS:
     void sessionSaveRunsWithoutNestedEventLoop();
     void closingTabWhileSessionSavesIsSafe();
     void autosaveWritesAndRemovesBackup();
+    void changingFontRefreshesEditor();
     void keyGrabberReportsFirstConflictInMenuOrder();
     void writeFromStringWritesUtf8BomOnRequest_data();
     void writeFromStringWritesUtf8BomOnRequest();
@@ -1751,6 +1752,29 @@ void NotepadqqTest::closingTabWhileSessionSavesIsSafe()
     const QStringList cacheFiles = cacheFilePathsIn(sessionPath);
     QCOMPARE(cacheFiles.size(), 1);
     QCOMPARE(fileText(cacheFiles.first()), QString("kept text"));
+}
+
+// Ensures the editor measures itself again after the font changed. Before the fix it kept the gutter width and line
+// heights it had measured for the old font, so with a larger font the line numbers covered the text. The test window
+// is never shown and the page renders no line numbers there, so the test checks the new measurement itself.
+void NotepadqqTest::changingFontRefreshesEditor()
+{
+    constexpr int largeFontSize = 40;
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    const QString countRefreshes =
+        "window.nqqTestRefreshes = 0;"
+        " var refresh = editor.refresh.bind(editor);"
+        " editor.refresh = function () { window.nqqTestRefreshes++; refresh(); };"
+        " 'counting'";
+    QCOMPARE(evaluateInEditor(editor, countRefreshes), QString("counting"));
+
+    editor->setFont(QString(), largeFontSize, 0);
+
+    QVERIFY(waitUntil(
+        [editor] { return evaluateInEditor(editor, "String(window.nqqTestRefreshes > 0)") == "true"; }, 5000));
 }
 
 // Ensures the autosave, which now collects the editor states without waiting, still writes a backup of a window with
