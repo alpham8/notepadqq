@@ -16,6 +16,9 @@ TopEditorContainer::TopEditorContainer(QWidget* parent)
 EditorTabWidget* TopEditorContainer::addTabWidget()
 {
     EditorTabWidget* tabWidget = new EditorTabWidget(this);
+    // A new view looks like the one the user works in; the first one gets the saved zoom from EditorUiController.
+    if (m_currentTabWidget != nullptr)
+        tabWidget->setZoomFactor(m_currentTabWidget->zoomFactor());
     addWidget(tabWidget);
 
     // Detect tab switches

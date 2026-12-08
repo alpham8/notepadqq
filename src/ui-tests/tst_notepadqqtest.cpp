@@ -105,6 +105,7 @@ private Q_SLOTS:
     void sessionSaveRunsWithoutNestedEventLoop();
     void closingTabWhileSessionSavesIsSafe();
     void autosaveWritesAndRemovesBackup();
+    void newViewTakesCurrentZoom();
     void keyGrabberReportsFirstConflictInMenuOrder();
     void writeFromStringWritesUtf8BomOnRequest_data();
     void writeFromStringWritesUtf8BomOnRequest();
@@ -1751,6 +1752,23 @@ void NotepadqqTest::closingTabWhileSessionSavesIsSafe()
     const QStringList cacheFiles = cacheFilePathsIn(sessionPath);
     QCOMPARE(cacheFiles.size(), 1);
     QCOMPARE(fileText(cacheFiles.first()), QString("kept text"));
+}
+
+// Ensures a second view shows its documents with the zoom of the view the user works in. Before the fix a new view
+// started at 100 %, although the zoom was saved for all views.
+void NotepadqqTest::newViewTakesCurrentZoom()
+{
+    constexpr qreal zoom = 1.5;
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    window->topEditorContainer()->currentTabWidget()->setZoomFactor(zoom);
+
+    EditorTabWidget* secondView = window->topEditorContainer()->inactiveTabWidget(true);
+    QVERIFY(secondView != nullptr);
+    const int tab = window->getDocEngine()->addNewDocument("second view", false, secondView);
+
+    QCOMPARE(secondView->zoomFactor(), zoom);
+    QCOMPARE(secondView->editor(tab)->zoomFactor(), zoom);
 }
 
 // Ensures the autosave, which now collects the editor states without waiting, still writes a backup of a window with
