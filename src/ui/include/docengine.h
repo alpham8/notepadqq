@@ -236,6 +236,14 @@ public:
     static bool isUtf16Codec(const QTextCodec* codec);
 
     /**
+     * @brief Whether every character of a text can be written in an encoding.
+     * @param codec Encoding the text would be written in.
+     * @param text Text to check.
+     * @return false if writing would replace a character, for example "€" in ISO-8859-1.
+     */
+    static bool canEncode(const QTextCodec* codec, const QString& text);
+
+    /**
      * @brief Builds the command that pkexec runs to copy a prepared file over the target as root.
      *
      * If the helper notepadqq-save-as-root is installed, it is used: pkexec then authorizes Notepadqq's own polkit
@@ -392,6 +400,9 @@ private:
     /** What the user chose after writing a file failed. */
     enum class WriteErrorChoice { Abort, Retry, RetryAsRoot };
 
+    /** What the user chose for a text that the document's encoding cannot represent completely. */
+    enum class UnencodableChoice { SaveAsUtf8, SaveAnyway, Cancel };
+
     /** How copying a file as root ended. */
     enum class RootCopy { Copied, Dismissed, Failed };
 
@@ -409,6 +420,14 @@ private:
      * @return The user's choice; closing the dialog counts as Abort.
      */
     WriteErrorChoice askAfterWriteError(const QFileDevice& file, bool canRetryAsRoot);
+
+    /**
+     * @brief Tells the user that the text has characters its encoding cannot represent, and asks how to save it.
+     * @param fileName File that is about to be written.
+     * @param codec Encoding of the document.
+     * @return The user's choice; closing the dialog counts as Cancel.
+     */
+    UnencodableChoice askAboutUnencodableText(const QString& fileName, const QTextCodec* codec);
 
     /**
      * @brief Saves a document through pkexec, without waiting for it in the GUI thread. The text is written to a
