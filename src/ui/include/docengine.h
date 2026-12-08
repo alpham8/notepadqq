@@ -261,8 +261,8 @@ public:
     bool write(QUrl outFileName, const DecodedText& content);
 
     /**
-     * @brief getNewDocumentName
-     * @return Returns a QString with a fitting name for a new document tab.
+     * @brief Name for a new, untitled document: "new N" with the lowest number no tab of this window uses.
+     * @return The name; numbers of closed tabs are reused, as in Notepad++.
      */
     QString getNewDocumentName() const;
 
