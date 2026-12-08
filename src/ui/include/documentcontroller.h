@@ -107,7 +107,7 @@ public:
     /// Handles a document becoming changed or removed on disk.
     void fileOnDiskChanged(EditorTabWidget* tabWidget, int tab, bool removed);
 
-    /// Clears disk-change UI after a successful save.
+    /// Clears disk-change UI after a successful save and puts the file at the top of the recent documents.
     void documentSaved(EditorTabWidget* tabWidget, int tab);
 
     /// Clears disk-change UI and refreshes the active editor after a reload.
@@ -141,6 +141,12 @@ public:
     QUrl stringToUrl(const QString& fileName, const QString& workingDirectory = QString()) const;
 
 private:
+    /**
+     * @brief Puts a file at the top of the recent documents, once, and keeps the list at its maximum length.
+     * @param url File that was opened or saved.
+     */
+    void addRecentDocument(const QUrl& url);
+
     /**
      * @brief Persists the current tabs to the recovery cache, allowing retry or ignore on failure.
      * @return Settles with true if the tabs were saved or the user chose to go on without them, false to abort.

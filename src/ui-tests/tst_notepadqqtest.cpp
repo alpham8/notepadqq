@@ -105,6 +105,7 @@ private Q_SLOTS:
     void sessionSaveRunsWithoutNestedEventLoop();
     void closingTabWhileSessionSavesIsSafe();
     void autosaveWritesAndRemovesBackup();
+    void savingNewFileAddsItToRecentDocuments();
     void keyGrabberReportsFirstConflictInMenuOrder();
     void writeFromStringWritesUtf8BomOnRequest_data();
     void writeFromStringWritesUtf8BomOnRequest();
@@ -1751,6 +1752,29 @@ void NotepadqqTest::closingTabWhileSessionSavesIsSafe()
     const QStringList cacheFiles = cacheFilePathsIn(sessionPath);
     QCOMPARE(cacheFiles.size(), 1);
     QCOMPARE(fileText(cacheFiles.first()), QString("kept text"));
+}
+
+// Ensures a file created with "Save As" shows up in the recent documents. Before the fix only opening a file added
+// it, so a new file appeared there only after it had been closed and opened again.
+void NotepadqqTest::savingNewFileAddsItToRecentDocuments()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QUrl url = QUrl::fromLocalFile(directory.filePath("created.txt"));
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    EditorNS::Editor* editor = window->currentEditor();
+    auto typing = editor->setValue("new file\n");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+
+    const std::optional<int> result =
+        answerOf(window->getDocEngine()->saveDocument(tabWidget, tabWidget->indexOf(editor), url));
+
+    QCOMPARE(result.value_or(-1), static_cast<int>(DocEngine::saveFileResult_Saved));
+    const QList<QVariant> recent = NqqSettings::getInstance().General.getRecentDocuments();
+    QVERIFY(!recent.isEmpty());
+    QCOMPARE(recent.first().toUrl(), url);
 }
 
 // Ensures the autosave, which now collects the editor states without waiting, still writes a backup of a window with
