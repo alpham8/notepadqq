@@ -114,6 +114,11 @@ private Q_SLOTS:
     void indentGuidesAndWrapSymbolCanBeShown();
     void markdownStandsOutInEveryTheme();
     void juliaModeDoesNotHang();
+    void replaceAllHandlesZeroLengthMatches_data();
+    void replaceAllHandlesZeroLengthMatches();
+    void replaceStepsThroughZeroLengthMatches_data();
+    void replaceStepsThroughZeroLengthMatches();
+    void findNextMovesPastEmptyMatches();
     void editorKeysRunTheConfiguredActions();
     void savingNewFileAddsItToRecentDocuments();
     void qtTranslationCoversStandardButtons();
@@ -2004,6 +2009,113 @@ void NotepadqqTest::juliaModeDoesNotHang()
     // A hanging page does not answer at all.
     QCOMPARE(
         evaluateInEditor(editor, "String(document.querySelectorAll('.CodeMirror-line').length > 0)"), QString("true"));
+}
+
+/** Value of SearchMode::Regex, as the editor page expects it (src/ui/include/Search/searchhelpers.h). */
+static const QString kRegexSearchMode = QStringLiteral("3");
+
+/** Modifiers the search dialog sends for a case-sensitive search: "m" makes ^ and $ match at every line. */
+static const QString kMultilineModifiers = QStringLiteral("m");
+
+/** Regex searches that match empty text, or text whose context lies outside the match, and their replacements. */
+static void addZeroLengthReplaceRows()
+{
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<QString>("pattern");
+    QTest::addColumn<QString>("replacement");
+    QTest::addColumn<int>("matches");
+    QTest::addColumn<QString>("expected");
+
+    QTest::newRow("line start") << "a\nb" << "^" << "> " << 2 << "> a\n> b";
+    QTest::newRow("line end") << "a\nb" << "$" << ";" << 2 << "a;\nb;";
+    QTest::newRow("lookahead") << "axbx" << "(?=x)" << "-" << 2 << "a-xb-x";
+    QTest::newRow("empty line") << "a\n\nb" << "^$" << "-" << 1 << "a\n-\nb";
+    QTest::newRow("group in lookbehind") << "ab ab" << "(?<=(a))b" << "[\\1]" << 2 << "a[a] a[a]";
+}
+
+void NotepadqqTest::replaceAllHandlesZeroLengthMatches_data()
+{ addZeroLengthReplaceRows(); }
+
+// Ensures "Replace All" inserts at empty matches such as ^, $ and lookarounds instead of overwriting the character
+// after them, and resolves groups captured outside the replaced text.
+void NotepadqqTest::replaceAllHandlesZeroLengthMatches()
+{
+    QFETCH(QString, text);
+    QFETCH(QString, pattern);
+    QFETCH(QString, replacement);
+    QFETCH(int, matches);
+    QFETCH(QString, expected);
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    auto typing = editor->setValue(text);
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+
+    const QVariantList data = {pattern, kMultilineModifiers, replacement, kRegexSearchMode};
+    const std::optional<QVariant> count =
+        answerOf(editor->asyncSendMessageWithResultP("C_FUN_REPLACE_ALL", QVariant::fromValue(data)));
+    QVERIFY(count.has_value());
+    QCOMPARE(count->toInt(), matches);
+    QCOMPARE(valueOf(editor), expected);
+}
+
+void NotepadqqTest::replaceStepsThroughZeroLengthMatches_data()
+{ addZeroLengthReplaceRows(); }
+
+// Ensures the "Replace" button, pressed once per match, replaces empty matches one after the other. Before the fix
+// it replaced only selected text, so an empty match was found again and again and never replaced.
+void NotepadqqTest::replaceStepsThroughZeroLengthMatches()
+{
+    QFETCH(QString, text);
+    QFETCH(QString, pattern);
+    QFETCH(QString, replacement);
+    QFETCH(int, matches);
+    QFETCH(QString, expected);
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    auto typing = editor->setValue(text);
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+    editor->setCursorPosition(0, 0);
+
+    // As the dialog does it: "Find" selects the first match, and each "Replace" replaces it and finds the next one.
+    const QVariantList search = {pattern, kMultilineModifiers, true};
+    QVERIFY(answerOf(editor->asyncSendMessageWithResultP("C_FUN_SEARCH", QVariant::fromValue(search))).has_value());
+    const QVariantList replace = {pattern, kMultilineModifiers, true, replacement, kRegexSearchMode};
+    for (int step = 0; step < matches; ++step) {
+        QVERIFY(
+            answerOf(editor->asyncSendMessageWithResultP("C_FUN_REPLACE", QVariant::fromValue(replace))).has_value());
+    }
+    QCOMPARE(valueOf(editor), expected);
+}
+
+// Ensures "Find Next" and "Find Previous" move from one empty match to the next, wrapping around at the ends, instead
+// of finding the match at the cursor again and again.
+void NotepadqqTest::findNextMovesPastEmptyMatches()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    auto typing = editor->setValue("a\nb\nc");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+    editor->setCursorPosition(0, 0);
+
+    const auto cursorLinesAfterSearching = [editor](bool forward) {
+        const QVariantList search = {QStringLiteral("^"), kMultilineModifiers, forward};
+        QStringList lines;
+        for (int step = 0; step < 4; ++step) {
+            answerOf(editor->asyncSendMessageWithResultP("C_FUN_SEARCH", QVariant::fromValue(search)));
+            lines << evaluateInEditor(editor, "String(editor.getCursor().line)");
+        }
+        return lines;
+    };
+    QCOMPARE(cursorLinesAfterSearching(true), QStringList({"0", "1", "2", "0"}));
+    QCOMPARE(cursorLinesAfterSearching(false), QStringList({"2", "1", "0", "2"}));
 }
 
 /** How long a test waits to be sure that something does not happen. */
