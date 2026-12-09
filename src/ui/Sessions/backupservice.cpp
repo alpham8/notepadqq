@@ -5,6 +5,7 @@
 #include "include/mainwindow.h"
 
 #include <QApplication>
+#include <QDateTime>
 
 #include <set>
 
@@ -193,16 +194,51 @@ bool BackupService::restoreFromBackup()
         return false;
     }
 
+    bool restored = false;
+    QStringList keptDirs;
     for (const auto& dirInfo : dirs) {
-        const auto sessPath = dirInfo.filePath() + "/window.xml";
-        s_restoredBackupDirs.append(QDir::cleanPath(dirInfo.absoluteFilePath()));
+        const QString dirPath = QDir::cleanPath(dirInfo.absoluteFilePath());
+        const QString sessPath = dirPath + "/window.xml";
 
         MainWindow* wnd = new MainWindow(QStringList(), nullptr);
-        Sessions::loadSession(wnd->getDocEngine(), wnd->topEditorContainer(), sessPath);
-        wnd->show();
+        const Sessions::LoadResult loaded =
+            Sessions::loadSession(wnd->getDocEngine(), wnd->topEditorContainer(), sessPath);
+        if (loaded == Sessions::LoadResult::Loaded) {
+            s_restoredBackupDirs.append(dirPath);
+            wnd->show();
+            restored = true;
+            continue;
+        }
+
+        delete wnd;
+        if (loaded == Sessions::LoadResult::Missing && QFileInfo::exists(sessPath)) {
+            // A backup of a window without tabs: nothing to recover.
+            s_restoredBackupDirs.append(dirPath);
+            continue;
+        }
+        const QString kept = setAsideBackup(dirPath);
+        keptDirs.append(kept.isEmpty() ? dirPath : kept);
     }
 
-    return true;
+    if (!keptDirs.isEmpty()) {
+        QMessageBox::warning(nullptr,
+            QObject::tr("Backup not restored"),
+            QObject::tr("Some windows could not be restored. Their backup files were kept in:\n%1")
+                .arg(QDir::toNativeSeparators(keptDirs.join("\n"))));
+    }
+
+    return restored;
+}
+
+QString BackupService::setAsideBackup(const QString& dirPath)
+{
+    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+    const QDir configDir = QFileInfo(PersistentCache::backupDirPath()).dir();
+    const QString keptParent = configDir.filePath(QStringLiteral("unreadableBackup-") + stamp);
+    const QString kept = QDir(keptParent).filePath(QFileInfo(dirPath).fileName());
+    if (!QDir().mkpath(keptParent) || !QDir().rename(dirPath, kept))
+        return QString();
+    return kept;
 }
 
 bool BackupService::detectImproperShutdown()

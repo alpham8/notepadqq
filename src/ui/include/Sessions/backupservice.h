@@ -29,8 +29,10 @@ public:
      *
      * The backups that were read stay on disk until the restored windows have been backed up themselves, so a crash
      * in between still finds them, and are removed afterwards, so a later crash does not restore them a second time.
-     * Declining the recovery discards the backups.
-     * @return true if windows were restored; false if there were no backups or the user declined.
+     * Declining the recovery discards the backups. A backup that cannot be loaded is moved out of the backup directory
+     * (setAsideBackup()), and the user is told where it is.
+     * @return true if at least one window was restored; false if there were no backups, the user declined, or no
+     *         backup could be loaded. The caller then loads the normal session.
      */
     static bool restoreFromBackup();
 
@@ -141,6 +143,15 @@ private:
      * @return Path of the directory that holds the backup of the window.
      */
     static QString backupDirOf(const MainWindow* window);
+
+    /**
+     * @brief Moves the backup of one window out of the backup directory, so that neither a later backup nor a proper
+     *        shutdown deletes the text cached in it.
+     * @param dirPath Backup directory of the window.
+     * @return New path of the directory, inside "unreadableBackup-<date>-<time>" next to the backup directory; empty if
+     *         moving failed.
+     */
+    static QString setAsideBackup(const QString& dirPath);
 };
 
 /**
