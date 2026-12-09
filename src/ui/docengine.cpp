@@ -796,6 +796,14 @@ bool DocEngine::writeFromString(QIODevice* io, const DecodedText& write)
     return finishWriting(io, isWritten);
 }
 
+bool DocEngine::canEncode(const QTextCodec* codec, const QString& text)
+{
+    QTextCodec::ConverterState state;
+    // QTextCodec only takes an int length.
+    codec->fromUnicode(text.constData(), static_cast<int>(text.size()), &state);
+    return state.invalidChars == 0;
+}
+
 bool DocEngine::isUtf16Codec(const QTextCodec* codec)
 {
     const int mib = codec->mibEnum();
@@ -1023,6 +1031,24 @@ QtPromise::QPromise<int> DocEngine::saveDocument(EditorTabWidget* tabWidget, int
             PendingSave save = pending;
             save.content = content;
             save.historyGeneration = *generation;
+            if (!canEncode(content.codec, content.text)) {
+                const UnencodableChoice choice =
+                    self->askAboutUnencodableText(pending.outFileName.toLocalFile(), content.codec);
+                // The dialog runs its own event loop, so the tab may have been closed meanwhile.
+                if (choice == UnencodableChoice::Cancel || !self || !save.editor || !save.tabWidget) {
+                    if (self && save.editor && !save.copy)
+                        self->monitorDocument(save.editor);
+                    return QtPromise::QPromise<int>::resolve(DocEngine::saveFileResult_Canceled);
+                }
+                if (choice == UnencodableChoice::SaveAsUtf8) {
+                    save.content.codec = QTextCodec::codecForName("UTF-8");
+                    save.content.bom = false;
+                    if (!save.copy) {
+                        save.editor->setCodec(save.content.codec);
+                        save.editor->setBom(false);
+                    }
+                }
+            }
             return self->writeSavedDocument(save);
         })
         .fail([self, pending]() {
@@ -1061,6 +1087,31 @@ DocEngine::WriteErrorChoice DocEngine::askAfterWriteError(const QFileDevice& fil
         return WriteErrorChoice::RetryAsRoot;
     } else {
         return WriteErrorChoice::Abort;
+    }
+}
+
+DocEngine::UnencodableChoice DocEngine::askAboutUnencodableText(const QString& fileName, const QTextCodec* codec)
+{
+    QMessageBox msgBox;
+    msgBox.setWindowTitle(QCoreApplication::applicationName());
+    msgBox.setIcon(QMessageBox::Warning);
+    msgBox.setText(tr("\"%1\" contains characters that the encoding %2 cannot represent.")
+            .arg(fileName, QString::fromLatin1(codec->name())));
+    msgBox.setInformativeText(tr("Saving anyway replaces them, and they are lost."));
+    auto utf8 = msgBox.addButton(tr("Save as UTF-8"), QMessageBox::AcceptRole);
+    auto anyway = msgBox.addButton(tr("Save Anyway"), QMessageBox::DestructiveRole);
+    msgBox.addButton(QMessageBox::Cancel);
+    msgBox.setDefaultButton(utf8);
+
+    msgBox.exec();
+    auto clicked = msgBox.clickedButton();
+
+    if (clicked == utf8) {
+        return UnencodableChoice::SaveAsUtf8;
+    } else if (clicked == anyway) {
+        return UnencodableChoice::SaveAnyway;
+    } else {
+        return UnencodableChoice::Cancel;
     }
 }
 
