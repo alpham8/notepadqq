@@ -215,6 +215,18 @@ public:
     Q_INVOKABLE void setLineWrap(const bool wrap);
     Q_INVOKABLE void setEOLVisible(const bool showeol);
     Q_INVOKABLE void setWhitespaceVisible(const bool showspace);
+
+    /**
+     * @brief Shows or hides a thin line at the start of every indentation level.
+     * @param visible Whether to show the lines.
+     */
+    Q_INVOKABLE void setIndentGuidesVisible(bool visible);
+
+    /**
+     * @brief Shows or hides a return arrow at the end of every wrapped line but the last; only visible with word wrap.
+     * @param visible Whether to show the arrows.
+     */
+    Q_INVOKABLE void setWrapSymbolVisible(bool visible);
     Q_INVOKABLE void setMathEnabled(const bool enabled);
 
     /**

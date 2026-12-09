@@ -72,3 +72,22 @@ div.CodeMirror span.CodeMirror-matchingbracket {
     color: white;
     background-color: rgba(100, 100, 100, 0.4);
 }
+
+/* A thin line at the start of every indentation level (View > Show Indent Guide). */
+.cm-indent-guide {
+    box-shadow: inset 1px 0 0 rgba(128, 128, 128, 0.35);
+}
+
+/* A return arrow at the right edge of every wrapped line but the last (View > Show Wrap Symbol). */
+.nqq-wrap-symbol pre.CodeMirror-line::after {
+    height: calc(100% - var(--nqq-line-height, 1.2em));
+    width: 1em;
+    position: absolute;
+    top: 0;
+    right: 0;
+    content: "";
+    background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><path d='M8 2v4H3M5 4L3 6l2 2' fill='none' stroke='%23888888' stroke-width='1'/></svg>")
+        right top / 1em var(--nqq-line-height, 1.2em) repeat-y;
+    opacity: 0.7;
+    pointer-events: none;
+}

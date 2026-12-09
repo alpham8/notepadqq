@@ -490,6 +490,12 @@ void Editor::setEOLVisible(const bool showeol)
 void Editor::setWhitespaceVisible(const bool showspace)
 { asyncSendMessageWithResultP("C_CMD_SHOW_WHITESPACE", showspace); }
 
+void Editor::setIndentGuidesVisible(bool visible)
+{ asyncSendMessageWithResultP("C_CMD_SHOW_INDENT_GUIDES", visible); }
+
+void Editor::setWrapSymbolVisible(bool visible)
+{ asyncSendMessageWithResultP("C_CMD_SHOW_WRAP_SYMBOL", visible); }
+
 void Editor::setMathEnabled(const bool enabled)
 { asyncSendMessageWithResultP("C_CMD_ENABLE_MATH", enabled); }
 

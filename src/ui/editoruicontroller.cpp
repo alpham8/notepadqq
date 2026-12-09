@@ -64,6 +64,8 @@ void EditorUiController::configureUiFromSettings()
     setSymbols(showAll);
 
     m_ui.actionMath_Rendering->setChecked(m_settings.General.getMathRendering());
+    m_ui.actionShow_Indent_Guide->setChecked(m_settings.General.getShowIndentGuides());
+    m_ui.actionShow_Wrap_Symbol->setChecked(m_settings.General.getShowWrapSymbol());
 
     m_ui.actionToggle_Smart_Indent->setChecked(m_settings.General.getSmartIndentation());
     setSmartIndent(m_settings.General.getSmartIndentation());
@@ -138,6 +140,8 @@ void EditorUiController::connectEditor(EditorTabWidget* tabWidget, int tab)
     editor->setTabsVisible(m_ui.actionShow_Tabs->isChecked());
     editor->setEOLVisible(m_ui.actionShow_End_of_Line->isChecked());
     editor->setWhitespaceVisible(m_ui.actionShow_Spaces->isChecked());
+    editor->setIndentGuidesVisible(m_ui.actionShow_Indent_Guide->isChecked());
+    editor->setWrapSymbolVisible(m_ui.actionShow_Wrap_Symbol->isChecked());
     editor->setOverwrite(m_overwrite);
     editor->setFont(m_settings.Appearance.getOverrideFontFamily(),
         m_settings.Appearance.getOverrideFontSize(),
@@ -381,6 +385,24 @@ void EditorUiController::setMathRendering(bool enabled)
             done();
         });
     m_settings.General.setMathRendering(enabled);
+}
+
+void EditorUiController::setIndentGuidesVisible(bool visible)
+{
+    m_editorContainer.forEachEditor([visible](const int, const int, EditorTabWidget*, Editor* editor) {
+        editor->setIndentGuidesVisible(visible);
+        return true;
+    });
+    m_settings.General.setShowIndentGuides(visible);
+}
+
+void EditorUiController::setWrapSymbolVisible(bool visible)
+{
+    m_editorContainer.forEachEditor([visible](const int, const int, EditorTabWidget*, Editor* editor) {
+        editor->setWrapSymbolVisible(visible);
+        return true;
+    });
+    m_settings.General.setShowWrapSymbol(visible);
 }
 
 void EditorUiController::setWordWrap(bool enabled)
