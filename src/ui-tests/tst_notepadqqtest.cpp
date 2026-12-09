@@ -54,6 +54,7 @@
 #include <QListWidget>
 #include <QLocalSocket>
 #include <QMenu>
+#include <QMenuBar>
 #include <QMessageBox>
 #include <QPointer>
 #include <QProcess>
@@ -116,6 +117,7 @@ private Q_SLOTS:
     void markdownStandsOutInEveryTheme();
     void juliaModeDoesNotHang();
     void aboutDialogFitsLongTexts();
+    void searchWindowIsDialogAndReturnsFocus();
     void replaceAllHandlesZeroLengthMatches_data();
     void replaceAllHandlesZeroLengthMatches();
     void replaceStepsThroughZeroLengthMatches_data();
@@ -2235,6 +2237,30 @@ void NotepadqqTest::aboutDialogFitsLongTexts()
         QVERIFY2(widget->width() >= widget->sizeHint().width(), name);
         QVERIFY2(dialog.rect().contains(widget->mapTo(&dialog, widget->rect().bottomRight())), name);
     }
+}
+
+// Ensures the search window is a dialog of the main window, which tiling window managers float instead of tiling, and
+// that closing it gives the focus back to the current editor. Before the fix it was a plain top-level window, and after
+// Esc the main window could be left without focus, so Ctrl+F went nowhere.
+void NotepadqqTest::searchWindowIsDialogAndReturnsFocus()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(editor);
+
+    frmSearchReplace form(window->topEditorContainer(), window.get());
+    QCOMPARE(form.windowType(), Qt::Dialog);
+
+    // Builds and hides the window without ever putting it on screen.
+    form.setAttribute(Qt::WA_DontShowOnScreen);
+    form.show(frmSearchReplace::TabSearch);
+    window->menuBar()->setFocus();
+    QTest::keyClick(&form, Qt::Key_Escape);
+    QVERIFY(form.isHidden());
+
+    QWidget* focused = window->focusWidget();
+    QVERIFY(focused == editor || editor->isAncestorOf(focused));
 }
 
 // Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.

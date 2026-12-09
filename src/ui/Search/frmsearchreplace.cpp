@@ -2,6 +2,7 @@
 
 #include "include/EditorNS/editor_properties.h"
 #include "include/Search/searchstring.h"
+#include "include/editortabwidget.h"
 #include "include/iconprovider.h"
 #include "include/nqqsettings.h"
 #include "ui_frmsearchreplace.h"
@@ -9,6 +10,7 @@
 #include <QActionGroup>
 #include <QCompleter>
 #include <QFileDialog>
+#include <QHideEvent>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPointer>
@@ -21,7 +23,10 @@ frmSearchReplace::frmSearchReplace(TopEditorContainer* topEditorContainer, QWidg
 {
     ui->setupUi(this);
 
-    setWindowFlags((windowFlags() | Qt::CustomizeWindowHint) & ~Qt::WindowMaximizeButtonHint);
+    // A dialog of the main window, not a window of its own: tiling window managers float it, and it has no task bar
+    // entry. It stays a QMainWindow for its tool bar.
+    setWindowFlags(((windowFlags() & ~Qt::WindowType_Mask) | Qt::Dialog | Qt::CustomizeWindowHint) &
+                   ~Qt::WindowMaximizeButtonHint);
 
     move(parentWidget()->window()->frameGeometry().topLeft() + parentWidget()->window()->rect().center() -
          rect().center());
@@ -72,6 +77,19 @@ void frmSearchReplace::keyPressEvent(QKeyEvent* evt)
     default:
         QMainWindow::keyPressEvent(evt);
     }
+}
+
+void frmSearchReplace::hideEvent(QHideEvent* event)
+{
+    QMainWindow::hideEvent(event);
+
+    if (event->spontaneous())
+        return;
+
+    parentWidget()->window()->activateWindow();
+    EditorTabWidget* tabWidget = m_topEditorContainer->currentTabWidget();
+    if (tabWidget != nullptr && tabWidget->currentEditor() != nullptr)
+        tabWidget->currentEditor()->setFocus();
 }
 
 void frmSearchReplace::show(Tabs defaultTab)
