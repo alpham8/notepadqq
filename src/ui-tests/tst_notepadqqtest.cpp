@@ -175,6 +175,7 @@ private Q_SLOTS:
     void dismissingRootAuthenticationCancelsSave();
     void editingWhileSavingAsRootKeepsDocumentDirty();
     void failedEditorPageShowsBannerUntilReloaded();
+    void crashedRendererReloadsFileFromDisk();
     void editorPageDoesNotFollowLinks();
     void editorPageAcceptsItsResolvedAddress();
     void mathRenderingDropsScriptLinks();
@@ -3031,6 +3032,45 @@ void NotepadqqTest::failedEditorPageShowsBannerUntilReloaded()
 
     // The editor page loads again and reports that it is ready, which removes the banner.
     QTRY_VERIFY_WITH_TIMEOUT(editor->findChild<QWidget*>("editorpagefailed") == nullptr, pageTimeoutMs);
+}
+
+// Ensures a crashed editor renderer is reported, and "Reload" gives the tab the file's text from disk again. Before the
+// fix the tab just stayed blank without notice. The test reports the crash with Qt's own signal instead of crashing a
+// renderer: a real crash would leave a crash report on the machine.
+void NotepadqqTest::crashedRendererReloadsFileFromDisk()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QUrl url = writeTextFile(directory, "on-disk.txt", "text on disk\n");
+    QVERIFY(!url.isEmpty());
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    const auto loads =
+        window->getDocEngine()->getDocumentLoader().setUrl(url).setTabWidget(tabWidget).executeInBackground();
+    QCOMPARE(loads.size(), 1);
+    auto loaded = loads.first().second;
+    QVERIFY(waitUntil([&loaded] { return loaded.isFulfilled(); }, kEditorPageTimeoutMs));
+    EditorNS::Editor* editor = loads.first().first;
+    auto typing = editor->setValue("unsaved change\n");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+    auto* view = editor->findChild<QWebEngineView*>();
+    QVERIFY(view != nullptr);
+
+    emit view->page()->renderProcessTerminated(QWebEnginePage::CrashedTerminationStatus, 1);
+
+    QWidget* banner = editor->findChild<QWidget*>("editorcrashed");
+    QVERIFY(banner != nullptr);
+    QPushButton* reload = nullptr;
+    for (QPushButton* button : banner->findChildren<QPushButton*>()) {
+        if (button->text() == "Reload")
+            reload = button;
+    }
+    QVERIFY(reload != nullptr);
+    reload->click();
+
+    QVERIFY(waitUntil([editor] { return valueOf(editor) == "text on disk\n"; }, kEditorPageTimeoutMs));
+    QVERIFY(editor->findChild<QWidget*>("editorcrashed") == nullptr);
 }
 
 // Ensures extensions get the answers of the editor methods that return a promise. The stub waits for the editor page

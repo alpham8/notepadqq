@@ -13,6 +13,7 @@
 #include <QPointer>
 #include <QVBoxLayout>
 #include <QVariant>
+#include <QWebEnginePage>
 #include <QWheelEvent>
 #include <QtCore5Compat/QTextCodec>
 #include <QtPromise>
@@ -345,6 +346,16 @@ private:
     /** Removes the banner of a failed page, once the page has become ready after all. */
     void removePageFailedBanner();
 
+    /**
+     * @brief Tells the user that the renderer of the editor page crashed, with a "Reload" button. The text the page
+     *        held is gone; nothing reloads by itself, so a renderer that crashes again cannot make a loop.
+     * @param status Why the renderer ended; a normal end is not a crash and is ignored.
+     */
+    void onRenderProcessTerminated(QWebEnginePage::RenderProcessTerminationStatus status, int);
+
+    /** Loads the editor page again after its renderer crashed; requests wait until the new page is ready. */
+    void reloadAfterCrash();
+
     /** Identifies a parsed reply that successfully settled a tracked request. */
     struct ResolvedAsyncReply {
         unsigned int id;
@@ -488,6 +499,8 @@ private:
     EditorPageWatch* m_pageWatch = nullptr;
     /** The banner shown while the page has failed; null otherwise. */
     QPointer<QWidget> m_pageFailedBanner;
+    QPointer<QWidget> m_crashBanner; ///< Banner about a crashed renderer, while it is shown.
+    bool m_rendererCrashed = false;  ///< The renderer crashed and the new page has not reported that it is ready.
     JsToCppProxy* m_jsToCppProxy;
     /** Child-owned tracker that bounds every bridge request. */
     AsyncRequestTracker* m_asyncRequestTracker = nullptr;
@@ -535,6 +548,12 @@ signals:
     void editorReady();
 
     void currentLanguageChanged(QString id, QString name);
+
+    /**
+     * @brief The editor page is ready again after its renderer crashed. The page is empty: its settings and, for a
+     *        file, its text have to be given to it again.
+     */
+    void pageRestoredAfterCrash();
 
 public slots:
 

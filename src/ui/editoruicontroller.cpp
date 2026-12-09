@@ -135,7 +135,16 @@ void EditorUiController::connectEditor(EditorTabWidget* tabWidget, int tab)
         m_window.m_documentController->openDroppedUrls(urls, editor);
     });
     connect(editor, &Editor::themeColorsChanged, this, &EditorUiController::applyThemeColors);
+    connect(editor, &Editor::pageRestoredAfterCrash, this, [this, editor] {
+        applyEditorSettings(editor);
+        m_window.m_documentController->restoreDocumentAfterCrash(editor);
+    });
 
+    applyEditorSettings(editor);
+}
+
+void EditorUiController::applyEditorSettings(Editor* editor)
+{
     editor->setLineWrap(m_ui.actionWord_wrap->isChecked());
     editor->setTabsVisible(m_ui.actionShow_Tabs->isChecked());
     editor->setEOLVisible(m_ui.actionShow_End_of_Line->isChecked());

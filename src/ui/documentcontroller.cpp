@@ -615,6 +615,20 @@ void DocumentController::fileOnDiskChanged(EditorTabWidget* tabWidget, int tab, 
     });
 }
 
+void DocumentController::restoreDocumentAfterCrash(EditorNS::Editor* editor)
+{
+    EditorTabWidget* tabWidget = m_editorContainer.tabWidgetFromEditor(editor);
+    const QUrl url = editor->filePath();
+    if (tabWidget == nullptr || url.isEmpty() || !QFileInfo::exists(url.toLocalFile()))
+        return;
+
+    m_docEngine.getDocumentLoader()
+        .setUrl(url)
+        .setTabWidget(tabWidget)
+        .setReloadAction(DocEngine::ReloadActionDo)
+        .execute();
+}
+
 void DocumentController::documentSaved(EditorTabWidget* tabWidget, int tab)
 {
     EditorNS::Editor* editor = tabWidget->editor(tab);
