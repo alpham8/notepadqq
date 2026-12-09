@@ -2197,10 +2197,14 @@ void NotepadqqTest::selectedWordHighlightsWholeWords()
     auto typing = editor->setValue(line);
     QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
 
+    // The highlighter works only in a focused editor, which the hidden test window is not on every Qt version.
+    evaluateInEditor(editor, "CodeMirror.signal(editor, 'focus', editor); 'done'");
     // The test window renders only the first line, so the sample is a single line.
     evaluateInEditor(
         editor, QString("editor.setSelection({line: 0, ch: 0}, {line: 0, ch: %1}); 'done'").arg(wordLength));
+    // A hidden page does not always redraw after the overlay changes, so the count redraws first.
     const QString countHighlights =
+        "editor.refresh();"
         "String(document.querySelectorAll('.CodeMirror-line .cm-selectedHighlight').length)";
     QVERIFY(waitUntil([&] { return evaluateInEditor(editor, countHighlights) == QString::number(highlights); },
         kEditorPageTimeoutMs));
