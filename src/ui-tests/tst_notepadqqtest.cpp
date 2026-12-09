@@ -114,6 +114,8 @@ private Q_SLOTS:
     void indentGuidesAndWrapSymbolCanBeShown();
     void markdownStandsOutInEveryTheme();
     void juliaModeDoesNotHang();
+    void selectedWordHighlightsWholeWords_data();
+    void selectedWordHighlightsWholeWords();
     void savingNewFileAddsItToRecentDocuments();
     void qtTranslationCoversStandardButtons();
     void helpNoLongerOffersRunningAsRoot();
@@ -2003,6 +2005,40 @@ void NotepadqqTest::juliaModeDoesNotHang()
     // A hanging page does not answer at all.
     QCOMPARE(
         evaluateInEditor(editor, "String(document.querySelectorAll('.CodeMirror-line').length > 0)"), QString("true"));
+}
+
+void NotepadqqTest::selectedWordHighlightsWholeWords_data()
+{
+    QTest::addColumn<QString>("line");
+    QTest::addColumn<int>("wordLength");
+    QTest::addColumn<int>("highlights");
+
+    QTest::newRow("not inside other words") << "cat concat cat" << 3 << 2;
+    QTest::newRow("word with umlauts") << QString::fromUtf8("Größe xGröße Größe") << 5 << 2;
+}
+
+// Ensures selecting a word highlights the other occurrences of that whole word, also for words with letters beyond
+// ASCII. Before the fix "cat" was highlighted inside "concat" too, and "Größe" was not taken for a word at all.
+void NotepadqqTest::selectedWordHighlightsWholeWords()
+{
+    QFETCH(QString, line);
+    QFETCH(int, wordLength);
+    QFETCH(int, highlights);
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    auto typing = editor->setValue(line);
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+
+    // The test window renders only the first line, so the sample is a single line.
+    evaluateInEditor(
+        editor, QString("editor.setSelection({line: 0, ch: 0}, {line: 0, ch: %1}); 'done'").arg(wordLength));
+    const QString countHighlights =
+        "String(document.querySelectorAll('.CodeMirror-line .cm-selectedHighlight').length)";
+    QVERIFY(waitUntil([&] { return evaluateInEditor(editor, countHighlights) == QString::number(highlights); },
+        kEditorPageTimeoutMs));
 }
 
 // Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.

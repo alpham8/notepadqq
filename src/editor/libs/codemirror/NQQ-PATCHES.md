@@ -5,6 +5,9 @@ This directory holds CodeMirror 5.65.21 from the npm package `codemirror@5.65.21
 
 - `addon/search/searchcursor.js`: `replace()` does not pass `origin` on to `replaceRange()`, as in Notepadqq's
   earlier CodeMirror (5.48.4-nqq).
+- `addon/search/match-highlighter.js`: with `wordsOnly`, a selected word counts as a word if it consists of letters,
+  marks, digits or `_` of any script, and only whole-word occurrences are highlighted (upstream: `\w` only, and
+  matches inside other words too).
 - `mode/meta.js`: entries for the Notepadqq modes `m4` and `Makefile`.
 - Added by Notepadqq: `addon/show-invisibles/`, `mode/m4/`, `mode/makefile/`.
 
