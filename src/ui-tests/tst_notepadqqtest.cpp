@@ -119,6 +119,7 @@ private Q_SLOTS:
     void showingHiddenFilesGivesUpTheNativeDialog();
     void entryFiltersRevealDotFiles();
     void forcedQtDialogActuallyListsHiddenEntries();
+    void hiddenFilesAreOffByDefault();
     void newViewTakesCurrentZoom();
     void newDocumentsTakeLowestFreeNumber();
     void savingUnencodableTextAsks_data();
@@ -3499,6 +3500,18 @@ void NotepadqqTest::forcedQtDialogActuallyListsHiddenEntries()
     QCOMPARE(model->index(0, 0, root).data(Qt::DisplayRole).toString(), QStringLiteral(".hidden.txt"));
 
     dialog.hide();
+}
+
+// Ensures hidden files are off unless the user turns them on: showing them gives up the desktop's own file dialog.
+void NotepadqqTest::hiddenFilesAreOffByDefault()
+{
+    FileDialogSettingsGuard guard;
+    NqqSettings::getInstance().General.setUseNativeFilePicker(true);
+
+    QVERIFY(!NqqSettings::getInstance().General.resetShowHiddenFiles());
+    QFileDialog dialog;
+    NqqFileDialog::applySettings(dialog);
+    QVERIFY(!dialog.testOption(QFileDialog::DontUseNativeDialog));
 }
 
 QTEST_MAIN(NotepadqqTest)

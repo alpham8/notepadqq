@@ -110,8 +110,9 @@ public:
     NQQ_SETTING(ShowIndentGuides, bool, true)
     NQQ_SETTING(ShowWrapSymbol, bool, false)
     NQQ_SETTING(UseNativeFilePicker, bool, true)
-    // Forces the non-native dialog when enabled: a platform file picker ignores QDir::Hidden.
-    NQQ_SETTING(ShowHiddenFiles, bool, true)
+    // Forces the non-native dialog when enabled: a platform file picker ignores QDir::Hidden. Off by default, so that
+    // the desktop's own file dialog stays.
+    NQQ_SETTING(ShowHiddenFiles, bool, false)
     NQQ_SETTING(EditorEngine, QString, "auto")
     END_CATEGORY(General)
 
