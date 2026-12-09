@@ -14,7 +14,7 @@ frmAbout::frmAbout(QWidget* parent)
 {
     ui->setupUi(this);
 
-    ui->lblIcon->setPixmap(IconProvider::fromTheme("notepadqq").pixmap(ui->lblIcon->width(), ui->lblIcon->height()));
+    ui->lblIcon->setPixmap(IconProvider::fromTheme("notepadqq").pixmap(ui->lblIcon->minimumSize()));
 
     ui->lblVersion->setText("v" + QApplication::applicationVersion());
     ui->lblCopyright->setText(Notepadqq::copyright());
@@ -28,7 +28,6 @@ frmAbout::frmAbout(QWidget* parent)
     ui->btnLicense->setStyleSheet("QPushButton {color: black;}");
     ui->pushButton->setStyleSheet("QPushButton {color: black;}");
 
-    setFixedSize(this->width(), this->height());
     setWindowFlags((windowFlags() | Qt::CustomizeWindowHint) & ~Qt::WindowMaximizeButtonHint);
 }
 

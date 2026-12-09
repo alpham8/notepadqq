@@ -18,6 +18,7 @@
 #include "include/Sessions/sessions.h"
 #include "include/docengine.h"
 #include "include/editoruicontroller.h"
+#include "include/frmabout.h"
 #include "include/frmpreferences.h"
 #include "include/keygrabber.h"
 #include "include/mainwindow.h"
@@ -115,6 +116,7 @@ private Q_SLOTS:
     void indentGuidesAndWrapSymbolCanBeShown();
     void markdownStandsOutInEveryTheme();
     void juliaModeDoesNotHang();
+    void aboutDialogFitsLongTexts();
     void searchWindowIsDialogAndReturnsFocus();
     void replaceAllHandlesZeroLengthMatches_data();
     void replaceAllHandlesZeroLengthMatches();
@@ -2210,6 +2212,31 @@ void NotepadqqTest::selectedWordHighlightsWholeWords()
         "String(document.querySelectorAll('.CodeMirror-line .cm-selectedHighlight').length)";
     QVERIFY(waitUntil([&] { return evaluateInEditor(editor, countHighlights) == QString::number(highlights); },
         kEditorPageTimeoutMs));
+}
+
+// Ensures the About dialog grows with its texts. Before the fix it had a fixed size with absolutely placed widgets, so
+// a long version string or a long translation was cut off.
+void NotepadqqTest::aboutDialogFitsLongTexts()
+{
+    const QString version = QApplication::applicationVersion();
+    QApplication::setApplicationVersion("2.0.0-beta+git20261209.104e234-built-by-a-distribution-with-a-long-suffix");
+    frmAbout dialog;
+    QApplication::setApplicationVersion(version);
+    // As long as a translation of "License" may be.
+    auto* license = dialog.findChild<QPushButton*>("btnLicense");
+    QVERIFY(license);
+    license->setText("Lizenzbedingungen der GNU General Public License anzeigen");
+
+    // Without a layout the widgets keep their fixed places, which is what the checks below catch.
+    dialog.ensurePolished();
+    if (dialog.layout())
+        dialog.layout()->activate();
+    for (const char* name : {"lblName", "lblVersion", "lblWebsite", "lblContributors", "btnLicense", "pushButton"}) {
+        auto* widget = dialog.findChild<QWidget*>(name);
+        QVERIFY2(widget, name);
+        QVERIFY2(widget->width() >= widget->sizeHint().width(), name);
+        QVERIFY2(dialog.rect().contains(widget->mapTo(&dialog, widget->rect().bottomRight())), name);
+    }
 }
 
 // Ensures the search window is a dialog of the main window, which tiling window managers float instead of tiling, and
