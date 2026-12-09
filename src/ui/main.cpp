@@ -8,11 +8,11 @@
 #include "include/notepadqq.h"
 #include "include/nqqsettings.h"
 #include "include/singleapplication.h"
-#include "include/stats.h"
 
 #include <QDateTime>
 #include <QFileInfo>
 #include <QLocale>
+#include <QMessageBox>
 #include <QObject>
 #include <QRandomGenerator>
 #include <QTranslator>
@@ -26,10 +26,12 @@
 
 void forceDefaultSettings();
 void loadExtensions();
+void keepUnreadableSession(QWidget* parent);
 
 int main(int argc, char* argv[])
 {
     QTranslator translator;
+    QTranslator qtTranslator;
 #ifdef QT_DEBUG
     QElapsedTimer __aet_timer;
     __aet_timer.start();
@@ -83,6 +85,8 @@ int main(int argc, char* argv[])
             QString("_"),
             QString(":/translations"))) {
         a.installTranslator(&translator);
+        if (Notepadqq::loadQtTranslation(&qtTranslator, langCode))
+            a.installTranslator(&qtTranslator);
     } else {
         settings.General.setLocalization("en");
     }
@@ -164,7 +168,10 @@ int main(int argc, char* argv[])
         MainWindow* wnd = new MainWindow(QStringList(), nullptr);
 
         if (settings.General.getRememberTabsOnExit()) {
-            Sessions::loadSession(wnd->getDocEngine(), wnd->topEditorContainer(), PersistentCache::cacheSessionPath());
+            const Sessions::LoadResult loaded = Sessions::loadSession(
+                wnd->getDocEngine(), wnd->topEditorContainer(), PersistentCache::cacheSessionPath());
+            if (loaded == Sessions::LoadResult::Unreadable)
+                keepUnreadableSession(wnd);
             wnd->configurePostSessionUserInterface();
         }
 
@@ -180,10 +187,6 @@ int main(int argc, char* argv[])
     qDebug() << QString("Started in " + QString::number(__aet_elapsed / 1000 / 1000) + "msec").toStdString().c_str();
 #endif
 
-    // Initialize stats, but delay so that we are sure that
-    // any dialog will open on top of MainWindow without blocking it.
-    QTimer::singleShot(0, []() { Stats::init(); });
-
     auto retVal = a.exec();
 
     // Properly cleanup cached editors
@@ -191,6 +194,29 @@ int main(int argc, char* argv[])
 
     BackupService::clearBackupData(); // Clear autosave cache on proper shutdown
     return retVal;
+}
+
+/**
+ * @brief Sets the session that could not be read aside, together with its cached tabs, and tells the user where.
+ *
+ * Saving the session on exit deletes every cache file the new session does not use, which would be all unsaved
+ * text of the session that could not be read.
+ * @param parent Window the message is shown over.
+ */
+void keepUnreadableSession(QWidget* parent)
+{
+    const QString kept =
+        Sessions::setAsideSession(PersistentCache::cacheSessionPath(), PersistentCache::cacheDirPath());
+    if (kept.isEmpty()) {
+        qWarning() << "The last session could not be read, and its files could not be set aside.";
+        return;
+    }
+
+    QMessageBox::warning(parent,
+        QObject::tr("Session not restored"),
+        QObject::tr("The tabs of the last session could not be restored. The session file and its unsaved texts "
+                    "were kept in %1.")
+            .arg(QDir::toNativeSeparators(kept)));
 }
 
 void forceDefaultSettings()

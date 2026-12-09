@@ -89,10 +89,6 @@ public:
     NQQ_SETTING(WarnForDifferentIndentation, bool, true)
     NQQ_SETTING(ExitOnLastTabClose, bool, false)
 
-    NQQ_SETTING(CollectStatistics, bool, false)
-    NQQ_SETTING(LastStatisticTransmissionTime, qint64, 0)
-    NQQ_SETTING(StatisticsDialogShown, int, 0)
-
     NQQ_SETTING(WordWrap, bool, false)
     NQQ_SETTING(Zoom, qreal, 1.0)
 
@@ -110,7 +106,7 @@ public:
 
     NQQ_SETTING(NotepadqqVersion, QString, QString())
     NQQ_SETTING(SmartIndentation, bool, true)
-    NQQ_SETTING(MathRendering, bool, true)
+    NQQ_SETTING(MathRendering, bool, false)
     NQQ_SETTING(UseNativeFilePicker, bool, true)
     NQQ_SETTING(EditorEngine, QString, "auto")
     END_CATEGORY(General)
