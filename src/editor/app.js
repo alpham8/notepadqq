@@ -452,6 +452,11 @@ UiDriver.registerEventHandler("C_CMD_SET_FONT", function (msg, data, prevReturn)
         styleTag.textContent = "div.editor > .CodeMirror { " + fontFamily + fontSize + lineHeight + " }";
         document.getElementsByTagName("head")[0].appendChild(styleTag);
     }
+
+    // CodeMirror measures the gutter and the line heights once; measure again with the new font, and again once a
+    // font that is still loading has arrived.
+    editor.refresh();
+    document.fonts.ready.then(function () { editor.refresh(); });
 });
 
 UiDriver.registerEventHandler("C_CMD_SET_LINE_NUMBERS_VISIBLE", function (msg, data, prevReturn) {
