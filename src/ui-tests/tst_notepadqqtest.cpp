@@ -109,6 +109,7 @@ private Q_SLOTS:
     void changingFontRefreshesEditor();
     void indentGuidesAndWrapSymbolCanBeShown();
     void markdownStandsOutInEveryTheme();
+    void juliaModeDoesNotHang();
     void savingNewFileAddsItToRecentDocuments();
     void qtTranslationCoversStandardButtons();
     void helpNoLongerOffersRunningAsRoot();
@@ -1973,6 +1974,24 @@ void NotepadqqTest::savingNewFileAddsItToRecentDocuments()
     const QList<QVariant> recent = NqqSettings::getInstance().General.getRecentDocuments();
     QVERIFY(!recent.isEmpty());
     QCOMPARE(recent.first().toUrl(), url);
+}
+
+// Ensures the Julia mode no longer hangs the editor page on ",00,". CodeMirror 5.48.4 looped forever there, and the
+// editor stopped reacting; CodeMirror 5.65.21 fixes it.
+void NotepadqqTest::juliaModeDoesNotHang()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    QCOMPARE(evaluateInEditor(editor, "CodeMirror.version"), QString("5.65.21"));
+    editor->setLanguage("julia");
+    auto typing = editor->setValue("x = [1,00,2]\n");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, 10000));
+
+    // A hanging page does not answer at all.
+    QCOMPARE(
+        evaluateInEditor(editor, "String(document.querySelectorAll('.CodeMirror-line').length > 0)"), QString("true"));
 }
 
 // Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.
