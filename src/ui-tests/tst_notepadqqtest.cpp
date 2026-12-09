@@ -25,6 +25,7 @@
 #include "include/nqqfiledialog.h"
 #include "include/nqqrun.h"
 #include "include/nqqsettings.h"
+#include "include/shutdownguard.h"
 #include "include/topeditorcontainer.h"
 
 #include <QAbstractButton>
@@ -129,6 +130,8 @@ private Q_SLOTS:
     void crashRecoveryRestoresEachWindowOnce();
     void decliningCrashRecoveryDiscardsBackups();
     void unreadableBackupIsKeptNotRestored();
+    void terminationSignalSavesSession();
+    void terminationSignalBacksUpEveryWindow();
     void loadingSessionReportsUnreadableFile();
     void settingAsideSessionKeepsItsCache();
     void sessionCacheKeepsCharactersOfLegacyEncoding();
@@ -2409,6 +2412,55 @@ void NotepadqqTest::unreadableBackupIsKeptNotRestored()
     const QStringList kept = configDir.entryList(QStringList("unreadableBackup-*"), QDir::Dirs);
     QCOMPARE(kept.size(), 1);
     QCOMPARE(fileText(configDir.filePath(kept.first() + "/window_1/new 1.txt")), QString("text in a broken backup"));
+}
+
+// Ensures a SIGTERM, as systemd sends it on logout and shutdown, saves the session of the only window before Notepadqq
+// quits. Before the fix the process just ended, and only an older autosave backup was left.
+void NotepadqqTest::terminationSignalSavesSession()
+{
+    QFile::remove(PersistentCache::cacheSessionPath());
+    QDir(PersistentCache::cacheDirPath()).removeRecursively();
+    NqqSettings::getInstance().General.setRememberTabsOnExit(true);
+    {
+        const auto window = std::make_unique<MainWindow>(QStringList());
+        window->setAttribute(Qt::WA_DeleteOnClose, false);
+        QCOMPARE(MainWindow::instances().size(), 1);
+        auto typing = window->currentEditor()->setValue("text at logout");
+        QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+
+        bool quit = false;
+        ShutdownGuard guard([&quit] { quit = true; });
+        QCOMPARE(::raise(SIGTERM), 0);
+        QVERIFY(waitUntil([&quit] { return quit; }, kEditorPageTimeoutMs));
+    }
+
+    const QStringList cacheFiles = cacheFilePathsIn(PersistentCache::cacheSessionPath());
+    QCOMPARE(cacheFiles.size(), 1);
+    QCOMPARE(fileText(cacheFiles.first()), QString("text at logout"));
+}
+
+// Ensures a SIGTERM with several windows backs up every one of them and keeps the backups for the next start, which
+// then offers to recover them. A session holds one window only.
+void NotepadqqTest::terminationSignalBacksUpEveryWindow()
+{
+    const QString backupPath = PersistentCache::backupDirPath();
+    QDir(backupPath).removeRecursively();
+    const auto first = std::make_unique<MainWindow>(QStringList());
+    first->setAttribute(Qt::WA_DeleteOnClose, false);
+    const auto second = std::make_unique<MainWindow>(QStringList());
+    second->setAttribute(Qt::WA_DeleteOnClose, false);
+    auto typingFirst = first->currentEditor()->setValue("first window");
+    auto typingSecond = second->currentEditor()->setValue("second window");
+    QVERIFY(waitUntil([&] { return typingFirst.isFulfilled() && typingSecond.isFulfilled(); }, kEditorPageTimeoutMs));
+
+    bool quit = false;
+    ShutdownGuard guard([&quit] { quit = true; });
+    QCOMPARE(::raise(SIGTERM), 0);
+    QVERIFY(waitUntil([&quit] { return quit; }, kEditorPageTimeoutMs));
+
+    QCOMPARE(windowBackupsIn(backupPath).size(), 2);
+    QVERIFY(BackupService::isKeptForRecovery());
+    BackupService::clearBackupData();
 }
 
 // Ensures switching tabs does not run a nested event loop for the window title, and the title still marks a document
