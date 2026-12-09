@@ -107,6 +107,8 @@ private Q_SLOTS:
     void autosaveWritesAndRemovesBackup();
     void crashRecoveryRestoresEachWindowOnce();
     void decliningCrashRecoveryDiscardsBackups();
+    void loadingSessionReportsUnreadableFile();
+    void settingAsideSessionKeepsItsCache();
     void keyGrabberReportsFirstConflictInMenuOrder();
     void writeFromStringWritesUtf8BomOnRequest_data();
     void writeFromStringWritesUtf8BomOnRequest();
@@ -1755,6 +1757,62 @@ void NotepadqqTest::closingTabWhileSessionSavesIsSafe()
     const QStringList cacheFiles = cacheFilePathsIn(sessionPath);
     QCOMPARE(cacheFiles.size(), 1);
     QCOMPARE(fileText(cacheFiles.first()), QString("kept text"));
+}
+
+// Ensures loading a session tells a damaged session file apart from a missing one. Before the fix both returned
+// silently, and the next save deleted the cached text of every unsaved tab of the damaged session.
+void NotepadqqTest::loadingSessionReportsUnreadableFile()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString sessionPath = directory.filePath("session.xml");
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+
+    QCOMPARE(Sessions::loadSession(window->getDocEngine(), window->topEditorContainer(), sessionPath),
+        Sessions::LoadResult::Missing);
+
+    QFile damaged(sessionPath);
+    QVERIFY(damaged.open(QIODevice::WriteOnly));
+    damaged.write("<notepadqq><view><tab filePath=");
+    damaged.close();
+    QCOMPARE(Sessions::loadSession(window->getDocEngine(), window->topEditorContainer(), sessionPath),
+        Sessions::LoadResult::Unreadable);
+}
+
+// Ensures a session set aside keeps its file and its cached texts, also when a new session is saved to the same
+// place afterwards, which deletes every cache file it does not use.
+void NotepadqqTest::settingAsideSessionKeepsItsCache()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString sessionPath = directory.filePath("session.xml");
+    const QString cacheDir = directory.filePath("tabCache");
+    QVERIFY(QDir().mkpath(cacheDir + "/generation"));
+    QFile damaged(sessionPath);
+    QVERIFY(damaged.open(QIODevice::WriteOnly));
+    damaged.write("<notepadqq><view><tab filePath=");
+    damaged.close();
+    QFile cached(cacheDir + "/generation/new 1.txt");
+    QVERIFY(cached.open(QIODevice::WriteOnly));
+    cached.write("unsaved text");
+    cached.close();
+
+    const QString kept = Sessions::setAsideSession(sessionPath, cacheDir);
+    QVERIFY(!kept.isEmpty());
+    QVERIFY(!QFileInfo::exists(sessionPath));
+    QVERIFY(!QFileInfo::exists(cacheDir));
+
+    // A new session saved to the same place leaves the set-aside files alone.
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    auto typing = window->currentEditor()->setValue("new text");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+    QVERIFY(answerOf(Sessions::saveSession(window->getDocEngine(), window->topEditorContainer(), sessionPath, cacheDir))
+            .value_or(false));
+
+    QCOMPARE(fileText(kept + "/tabCache/generation/new 1.txt"), QString("unsaved text"));
+    QVERIFY(QFileInfo::exists(kept + "/session.xml"));
 }
 
 // Ensures the autosave, which now collects the editor states without waiting, still writes a backup of a window with
