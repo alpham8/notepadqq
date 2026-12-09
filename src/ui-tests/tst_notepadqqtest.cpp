@@ -107,6 +107,7 @@ private Q_SLOTS:
     void closingTabWhileSessionSavesIsSafe();
     void autosaveWritesAndRemovesBackup();
     void changingFontRefreshesEditor();
+    void indentGuidesAndWrapSymbolCanBeShown();
     void savingNewFileAddsItToRecentDocuments();
     void qtTranslationCoversStandardButtons();
     void helpNoLongerOffersRunningAsRoot();
@@ -1969,6 +1970,36 @@ void NotepadqqTest::savingNewFileAddsItToRecentDocuments()
     const QList<QVariant> recent = NqqSettings::getInstance().General.getRecentDocuments();
     QVERIFY(!recent.isEmpty());
     QCOMPARE(recent.first().toUrl(), url);
+}
+
+// Ensures "Show Indent Guide" and "Show Wrap Symbol" reach the editor page. Before the fix both menu entries had no
+// handler at all, so ticking them changed nothing.
+void NotepadqqTest::indentGuidesAndWrapSymbolCanBeShown()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    // The test window is never shown, so the page renders only the first line: it holds three indentation levels.
+    auto typing = editor->setValue("\t        one\ntwo\n");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+    const QString guides = "String(document.querySelectorAll('.cm-indent-guide').length)";
+
+    window->findChild<QAction*>("actionShow_Indent_Guide")->setChecked(true);
+    QVERIFY(waitUntil([&] { return evaluateInEditor(editor, guides) == "3"; }, 5000));
+    window->findChild<QAction*>("actionShow_Indent_Guide")->setChecked(false);
+    QVERIFY(waitUntil([&] { return evaluateInEditor(editor, guides) == "0"; }, 5000));
+
+    const QString wrapSymbol =
+        "(function () {"
+        " var wrapper = document.querySelector('.CodeMirror');"
+        " return String(wrapper.classList.contains('nqq-wrap-symbol') &&"
+        "  parseFloat(wrapper.style.getPropertyValue('--nqq-line-height')) > 0);"
+        "})()";
+    window->findChild<QAction*>("actionShow_Wrap_Symbol")->setChecked(true);
+    QVERIFY(waitUntil([&] { return evaluateInEditor(editor, wrapSymbol) == "true"; }, 5000));
+    window->findChild<QAction*>("actionShow_Wrap_Symbol")->setChecked(false);
+    QVERIFY(waitUntil([&] { return evaluateInEditor(editor, wrapSymbol) == "false"; }, 5000));
 }
 
 // Ensures the editor measures itself again after the font changed. Before the fix it kept the gutter width and line

@@ -195,6 +195,56 @@ UiDriver.registerEventHandler("C_CMD_SHOW_WHITESPACE", function(msg, data, prevR
     editor.refresh();
 });
 
+// Marks the start of every indentation level in a line's leading whitespace: one tab, or indentUnit spaces.
+// Neighbouring levels get different styles, because CodeMirror merges neighbouring tokens of the same style into one
+// element, which would draw a single line for several levels. Overlays get no state, so the level comes from the column.
+var indentGuidesOverlay = {
+    token: function (stream) {
+        if (stream.string.slice(0, stream.pos).trim() !== "") {
+            stream.skipToEnd();
+            return null;
+        }
+        var unit = editor.getOption("indentUnit");
+        var level = Math.floor(stream.column() / unit);
+        var spaces = 0;
+        if (stream.peek() === "\t") {
+            stream.next();
+            spaces = unit;
+        } else {
+            while (spaces < unit && stream.peek() === " ") {
+                stream.next();
+                spaces++;
+            }
+        }
+        if (spaces === 0) {
+            stream.skipToEnd();
+            return null;
+        }
+        if (spaces < unit) {
+            return null;
+        }
+        return level % 2 === 0 ? "indent-guide indent-guide-even" : "indent-guide indent-guide-odd";
+    }
+};
+
+UiDriver.registerEventHandler("C_CMD_SHOW_INDENT_GUIDES", function (msg, data, prevReturn) {
+    editor.removeOverlay(indentGuidesOverlay);
+    if (data) {
+        editor.addOverlay(indentGuidesOverlay);
+    }
+    editor.refresh();
+});
+
+// The wrap symbol is drawn by CSS at the end of every visual line but the last; it needs the height of one line.
+function updateWrapSymbolLineHeight() {
+    editor.getWrapperElement().style.setProperty("--nqq-line-height", editor.defaultTextHeight() + "px");
+}
+
+UiDriver.registerEventHandler("C_CMD_SHOW_WRAP_SYMBOL", function (msg, data, prevReturn) {
+    updateWrapSymbolLineHeight();
+    editor.getWrapperElement().classList.toggle("nqq-wrap-symbol", !!data);
+});
+
 UiDriver.registerEventHandler("C_CMD_SET_TABS_VISIBLE", function(msg, data, prevReturn) {
     editor.setOption("showTab", !!data);
     editor.refresh();
@@ -456,7 +506,11 @@ UiDriver.registerEventHandler("C_CMD_SET_FONT", function (msg, data, prevReturn)
     // CodeMirror measures the gutter and the line heights once; measure again with the new font, and again once a
     // font that is still loading has arrived.
     editor.refresh();
-    document.fonts.ready.then(function () { editor.refresh(); });
+    updateWrapSymbolLineHeight();
+    document.fonts.ready.then(function () {
+        editor.refresh();
+        updateWrapSymbolLineHeight();
+    });
 });
 
 UiDriver.registerEventHandler("C_CMD_SET_LINE_NUMBERS_VISIBLE", function (msg, data, prevReturn) {

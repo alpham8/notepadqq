@@ -100,6 +100,12 @@ public:
     /// Enables or disables math rendering in every editor and persists the setting.
     void setMathRendering(bool enabled);
 
+    /// Shows or hides the indentation guides in every editor and persists the setting.
+    void setIndentGuidesVisible(bool visible);
+
+    /// Shows or hides the wrap symbol in every editor and persists the setting.
+    void setWrapSymbolVisible(bool visible);
+
     /// Enables or disables line wrapping in every editor and persists the setting.
     void setWordWrap(bool enabled);
 

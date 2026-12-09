@@ -335,6 +335,14 @@ UiDriver.registerEventHandler("C_CMD_SHOW_WHITESPACE", function(msg, data, prevR
     editor.updateOptions({ renderWhitespace: data ? "all" : "selection" });
 });
 
+UiDriver.registerEventHandler("C_CMD_SHOW_INDENT_GUIDES", function(msg, data, prevReturn) {
+    editor.updateOptions({ guides: { indentation: !!data } });
+});
+
+UiDriver.registerEventHandler("C_CMD_SHOW_WRAP_SYMBOL", function(msg, data, prevReturn) {
+    // Monaco has no wrap symbol; it indents wrapped lines instead.
+});
+
 UiDriver.registerEventHandler("C_CMD_SET_TABS_VISIBLE", function(msg, data, prevReturn) {
     editor.updateOptions({ renderWhitespace: data ? "all" : "selection" });
 });

@@ -343,6 +343,12 @@ void MainWindow::on_actionShow_All_Characters_toggled(bool on)
 void MainWindow::on_actionMath_Rendering_toggled(bool on)
 { m_editorUiController->setMathRendering(on); }
 
+void MainWindow::on_actionShow_Indent_Guide_toggled(bool on)
+{ m_editorUiController->setIndentGuidesVisible(on); }
+
+void MainWindow::on_actionShow_Wrap_Symbol_toggled(bool on)
+{ m_editorUiController->setWrapSymbolVisible(on); }
+
 void MainWindow::on_actionMove_to_Other_View_triggered()
 {
     EditorTabWidget* curTabWidget = m_topEditorContainer->currentTabWidget();
