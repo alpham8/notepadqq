@@ -108,6 +108,7 @@ private Q_SLOTS:
     void autosaveWritesAndRemovesBackup();
     void changingFontRefreshesEditor();
     void indentGuidesAndWrapSymbolCanBeShown();
+    void markdownStandsOutInEveryTheme();
     void savingNewFileAddsItToRecentDocuments();
     void qtTranslationCoversStandardButtons();
     void helpNoLongerOffersRunningAsRoot();
@@ -1971,6 +1972,71 @@ void NotepadqqTest::savingNewFileAddsItToRecentDocuments()
     const QList<QVariant> recent = NqqSettings::getInstance().General.getRecentDocuments();
     QVERIFY(!recent.isEmpty());
     QCOMPARE(recent.first().toUrl(), url);
+}
+
+// Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.
+// Before the fix most themes styled none of the Markdown classes, so a Markdown file was nearly plain text.
+void NotepadqqTest::markdownStandsOutInEveryTheme()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    editor->setLanguage("markdown");
+    QCOMPARE(evaluateInEditor(editor, "CodeMirror.resolveMode('text/x-markdown').name"), QString("gfm"));
+
+    // Each sample on a line of its own: the test window is never shown, and the page renders only the first line.
+    const QList<QPair<QString, QString>> samples = {{"# Heading", "header"},
+        {"> quoted", "quote"},
+        {"[link](http://example.org)", "link"},
+        {"`code`", "comment"},
+        {"**bold**", "strong"},
+        {"*italic*", "em"}};
+    // Coloured, or bold / italic / underlined for those three, or styled by the theme itself, which always wins.
+    const QString standsOut =
+        "(function (cls) {"
+        " var wrapper = document.querySelector('.CodeMirror');"
+        " var token = wrapper.querySelector('.CodeMirror-line .cm-' + cls);"
+        " if (!token) return 'missing';"
+        " var style = getComputedStyle(token);"
+        " if (style.color !== getComputedStyle(wrapper).color) return 'yes';"
+        " if (cls === 'strong' && parseInt(style.fontWeight) >= 600) return 'yes';"
+        " if (cls === 'em' && style.fontStyle === 'italic') return 'yes';"
+        " if (cls === 'link' && style.textDecorationLine.indexOf('underline') >= 0) return 'yes';"
+        " var themes = wrapper.className.split(' ').filter(function (c) { return c.indexOf('cm-s-') === 0; });"
+        " var own = new RegExp('\\\\.cm-' + cls + '\\\\b');"
+        " for (var i = 0; i < document.styleSheets.length; i++) {"
+        "  var rules; try { rules = document.styleSheets[i].cssRules; } catch (e) { continue; }"
+        "  for (var j = 0; j < rules.length; j++) {"
+        "   var selector = rules[j].selectorText || '';"
+        "   if (own.test(selector) && themes.some(function (t) { return selector.indexOf('.' + t) >= 0; }))"
+        "    return 'yes';"
+        "  }"
+        " }"
+        " return 'no';"
+        "})('%1')";
+    QStringList plain;
+    for (const EditorNS::Editor::Theme& theme : editor->themes()) {
+        QCOMPARE(evaluateInEditor(editor,
+                     "document.querySelector('.CodeMirror').style.removeProperty('--nqq-md-header'); 'cleared'"),
+            QString("cleared"));
+        editor->setTheme(theme);
+        QVERIFY(waitUntil(
+            [editor] {
+                return evaluateInEditor(
+                           editor, "document.querySelector('.CodeMirror').style.getPropertyValue('--nqq-md-header')")
+                           .size() > 0;
+            },
+            10000));
+        for (const auto& sample : samples) {
+            auto typing = editor->setValue(sample.first);
+            QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+            const QString result = evaluateInEditor(editor, standsOut.arg(sample.second));
+            if (result != "yes")
+                plain.append(theme.name + ": " + sample.second + " " + result);
+        }
+    }
+    QVERIFY2(plain.isEmpty(), qPrintable(plain.join(", ")));
 }
 
 // Ensures "Show Indent Guide" and "Show Wrap Symbol" reach the editor page. Before the fix both menu entries had no
