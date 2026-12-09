@@ -98,13 +98,13 @@ int main(int argc, char* argv[])
         return EXIT_SUCCESS;
     }
 
-    // Check if we're running as root
-    if (getuid() == 0 && !parser->isSet("allow-root")) {
+    // The editor runs in QtWebEngine, whose renderer does not start as root inside Chromium's sandbox.
+    if (getuid() == 0) {
         qWarning() << QObject::tr(
-            "Notepadqq will ask for root privileges through polkit (pkexec) whenever they are needed."
-            " Running Notepadqq as root is not recommended. Use --allow-root if you really want to.");
+            "Notepadqq does not run as root. Start it as your user: to save a file you are not allowed to change, it "
+            "asks for administrator rights through polkit (pkexec).");
 
-        return EXIT_SUCCESS;
+        return EXIT_FAILURE;
     }
 
     if (a.attachToOtherInstance()) {

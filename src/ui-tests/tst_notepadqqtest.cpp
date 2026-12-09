@@ -108,6 +108,7 @@ private Q_SLOTS:
     void changingFontRefreshesEditor();
     void savingNewFileAddsItToRecentDocuments();
     void qtTranslationCoversStandardButtons();
+    void helpNoLongerOffersRunningAsRoot();
     void newViewTakesCurrentZoom();
     void newDocumentsTakeLowestFreeNumber();
     void savingUnencodableTextAsks_data();
@@ -1919,6 +1920,16 @@ void NotepadqqTest::newViewTakesCurrentZoom()
 
     QCOMPARE(secondView->zoomFactor(), zoom);
     QCOMPARE(secondView->editor(tab)->zoomFactor(), zoom);
+}
+
+// Ensures the help no longer offers --allow-root. Notepadqq cannot run as root, because QtWebEngine does not start its
+// renderer as root inside Chromium's sandbox; the option stays accepted so that scripts passing it keep working.
+void NotepadqqTest::helpNoLongerOffersRunningAsRoot()
+{
+    const auto parser = Notepadqq::getCommandLineArgumentsParser({"notepadqq", "--allow-root"});
+
+    QVERIFY(!parser->helpText().contains("allow-root"));
+    QVERIFY(parser->isSet("allow-root"));
 }
 
 // Ensures Qt's own texts, such as the standard buttons of message boxes, can be shown in the user's language. Before
