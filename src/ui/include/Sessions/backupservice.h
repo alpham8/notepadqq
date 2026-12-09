@@ -55,6 +55,18 @@ public:
     static void clearBackupData();
 
     /**
+     * @brief Backs up every open window now, whether autosave is due or not; used when the session ends.
+     * @return Settles once the backups are written; never rejected.
+     */
+    static QtPromise::QPromise<void> backupNow();
+
+    /** Keeps the backups at the next proper shutdown, so that the next start offers to recover them. */
+    static void keepBackupForRecovery();
+
+    /** Whether the backups are to be kept at shutdown; see keepBackupForRecovery(). */
+    static bool isKeptForRecovery();
+
+    /**
      * @brief Pause the timer, if it is running.
      */
     static void pause();
@@ -100,6 +112,9 @@ private:
 
     /** Backup directories read by restoreFromBackup(); removed once every window has a complete backup of its own. */
     static QStringList s_restoredBackupDirs;
+
+    /** The backups were written for the next start and must survive the shutdown. */
+    static bool s_keptForRecovery;
 
     /**
      * @brief executeAutosave Updates the data inside s_autosaveData and executes saveSession

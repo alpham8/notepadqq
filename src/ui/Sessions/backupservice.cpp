@@ -14,6 +14,7 @@ bool BackupService::s_autosaveEnabled = false;
 bool BackupService::s_backupRunning = false;
 std::set<BackupService::WindowData> BackupService::s_backupWindowData;
 QStringList BackupService::s_restoredBackupDirs;
+bool BackupService::s_keptForRecovery = false;
 
 void BackupService::executeBackup()
 {
@@ -289,6 +290,19 @@ void BackupService::disableAutosave()
     s_autosaveTimer.stop();
     clearBackupData();
 }
+
+QtPromise::QPromise<void> BackupService::backupNow()
+{
+    return collectWindowData()
+        .then([](const std::shared_ptr<std::set<WindowData>>& newData) { return writeChangedBackups(*newData); })
+        .fail([]() {});
+}
+
+void BackupService::keepBackupForRecovery()
+{ s_keptForRecovery = true; }
+
+bool BackupService::isKeptForRecovery()
+{ return s_keptForRecovery; }
 
 void BackupService::clearBackupData()
 {

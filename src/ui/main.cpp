@@ -7,6 +7,7 @@
 #include "include/mainwindow.h"
 #include "include/notepadqq.h"
 #include "include/nqqsettings.h"
+#include "include/shutdownguard.h"
 #include "include/singleapplication.h"
 
 #include <QDateTime>
@@ -15,6 +16,7 @@
 #include <QMessageBox>
 #include <QObject>
 #include <QRandomGenerator>
+#include <QSessionManager>
 #include <QTranslator>
 #include <QtGlobal>
 
@@ -187,12 +189,20 @@ int main(int argc, char* argv[])
     qDebug() << QString("Started in " + QString::number(__aet_elapsed / 1000 / 1000) + "msec").toStdString().c_str();
 #endif
 
+    // Logout, reboot or systemd ending Notepadqq: keep the open documents without asking. An X11 session manager asks
+    // first and may still cancel the logout, so it only gets the documents saved.
+    ShutdownGuard shutdownGuard([] { QApplication::quit(); });
+    QObject::connect(
+        &a, &QGuiApplication::commitDataRequest, [](QSessionManager&) { ShutdownGuard::saveWithoutAsking(); });
+
     auto retVal = a.exec();
 
     // Properly cleanup cached editors
     Editor::invalidateEditorBuffer();
 
-    BackupService::clearBackupData(); // Clear autosave cache on proper shutdown
+    // Clear autosave cache on proper shutdown, unless it was written for the next start.
+    if (!BackupService::isKeptForRecovery())
+        BackupService::clearBackupData();
     return retVal;
 }
 

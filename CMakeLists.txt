@@ -70,6 +70,7 @@ set(NQQ_APP_SOURCES
     src/ui/frmencodingchooser.cpp
     src/ui/EditorNS/bannerindentationdetected.cpp
     src/ui/frmindentationmode.cpp
+    src/ui/shutdownguard.cpp
     src/ui/singleapplication.cpp
     src/ui/dbusactivation.cpp
     src/ui/localcommunication.cpp
@@ -134,6 +135,7 @@ set(NQQ_APP_HEADERS
     src/ui/include/EditorNS/bannerindentationdetected.h
     src/ui/include/EditorNS/languageservice.h
     src/ui/include/frmindentationmode.h
+    src/ui/include/shutdownguard.h
     src/ui/include/singleapplication.h
     src/ui/include/dbusactivation.h
     src/ui/include/localcommunication.h
