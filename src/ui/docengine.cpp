@@ -13,6 +13,7 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
 #include <QTemporaryFile>
 #include <QTextCodec>
@@ -118,8 +119,19 @@ int DocEngine::addNewDocument(QString name, bool setFocus, EditorTabWidget* tabW
 
 QString DocEngine::getNewDocumentName() const
 {
-    static int num = 1;
-    return tr("new %1").arg(num++);
+    QSet<QString> usedNames;
+    if (m_topEditorContainer != nullptr) {
+        m_topEditorContainer->forEachEditor([&usedNames](int, int tab, EditorTabWidget* tabWidget, Editor*) {
+            usedNames.insert(tabWidget->tabText(tab));
+            return true;
+        });
+    }
+
+    for (int number = 1;; ++number) {
+        const QString name = tr("new %1").arg(number);
+        if (!usedNames.contains(name))
+            return name;
+    }
 }
 
 DocEngine::DecodedText DocEngine::readToString(QFile* file)

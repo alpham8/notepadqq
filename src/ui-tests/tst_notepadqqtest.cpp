@@ -105,6 +105,7 @@ private Q_SLOTS:
     void sessionSaveRunsWithoutNestedEventLoop();
     void closingTabWhileSessionSavesIsSafe();
     void autosaveWritesAndRemovesBackup();
+    void newDocumentsTakeLowestFreeNumber();
     void savingUnencodableTextAsks_data();
     void savingUnencodableTextAsks();
     void crashRecoveryRestoresEachWindowOnce();
@@ -1876,6 +1877,27 @@ void NotepadqqTest::savingUnencodableTextAsks()
         QCOMPARE(file.readAll(), fileContent);
         QCOMPARE(QByteArray(editor->codec()->name()), QByteArray("UTF-8"));
     }
+}
+
+// Ensures a new document takes the lowest number no tab of the window uses. Before the fix the number came from a
+// counter that never went back, so after the start-up tab was replaced by an opened file, the first new document was
+// "new 2".
+void NotepadqqTest::newDocumentsTakeLowestFreeNumber()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    DocEngine* docEngine = window->getDocEngine();
+    QCOMPARE(tabWidget->count(), 1);
+    QCOMPARE(tabWidget->tabText(0), QString("new 1"));
+
+    QCOMPARE(docEngine->getNewDocumentName(), QString("new 2"));
+    docEngine->addNewDocument(docEngine->getNewDocumentName(), false, tabWidget);
+    QCOMPARE(docEngine->getNewDocumentName(), QString("new 3"));
+
+    // The number of a closed tab is free again.
+    tabWidget->closeEditorTab(0);
+    QCOMPARE(docEngine->getNewDocumentName(), QString("new 1"));
 }
 
 // Ensures the autosave, which now collects the editor states without waiting, still writes a backup of a window with
