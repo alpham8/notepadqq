@@ -91,3 +91,31 @@ div.CodeMirror span.CodeMirror-matchingbracket {
     opacity: 0.7;
     pointer-events: none;
 }
+
+/*
+ * Markdown colours for themes that do not style these classes. app.js fills the variables with colours of the active
+ * theme; :where() gives the rules no specificity, so a theme's own rule always wins.
+ */
+:where(.cm-header) {
+    color: var(--nqq-md-header, currentColor);
+}
+
+:where(.cm-strong) {
+    color: var(--nqq-md-strong, currentColor);
+}
+
+:where(.cm-em) {
+    color: var(--nqq-md-em, currentColor);
+}
+
+:where(.cm-link, .cm-url) {
+    color: var(--nqq-md-link, currentColor);
+}
+
+:where(.cm-quote) {
+    color: var(--nqq-md-quote, currentColor);
+}
+
+:where(.cm-formatting) {
+    color: var(--nqq-md-formatting, currentColor);
+}

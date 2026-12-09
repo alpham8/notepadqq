@@ -2,6 +2,10 @@ var editor;
 var changeGeneration;
 var forceDirty = false;
 
+// Markdown is highlighted as GitHub Flavored Markdown (task lists, strikethrough, fenced code in its own language),
+// with the formatting marks such as "#" and "**" tagged, so that they can be dimmed.
+CodeMirror.defineMIME("text/x-markdown", { name: "gfm", highlightFormatting: true });
+
 UiDriver.registerEventHandler("C_CMD_SET_VALUE", function(msg, data, prevReturn) {
     editor.setValue(data);
 });
@@ -458,6 +462,37 @@ function readCodeMirrorAccentColors(themedElement) {
     return colors;
 }
 
+// Markdown classes and the theme classes whose colours they borrow when a theme does not style them itself.
+var markdownColorSources = {
+    "--nqq-md-header": "cm-keyword",
+    "--nqq-md-strong": "cm-atom",
+    "--nqq-md-em": "cm-variable-2",
+    "--nqq-md-link": "cm-string",
+    "--nqq-md-quote": "cm-comment",
+    "--nqq-md-formatting": "cm-comment"
+};
+
+// Reads the colours of the active theme and hands them to the Markdown fallback rules in styles/app.css.
+function updateMarkdownColors() {
+    var wrapper = editor.getWrapperElement();
+    var probe = document.createElement("div");
+    probe.className = wrapper.className;
+    probe.style.position = "absolute";
+    probe.style.visibility = "hidden";
+    var spans = {};
+    for (var variable in markdownColorSources) {
+        var span = document.createElement("span");
+        span.className = markdownColorSources[variable];
+        probe.appendChild(span);
+        spans[variable] = span;
+    }
+    document.body.appendChild(probe);
+    for (var name in spans) {
+        wrapper.style.setProperty(name, window.getComputedStyle(spans[name]).color);
+    }
+    probe.remove();
+}
+
 UiDriver.registerEventHandler("C_CMD_SET_THEME", function(msg, data, prevReturn) {
     var link = undefined;
     if (data.path != "") {
@@ -476,11 +511,13 @@ UiDriver.registerEventHandler("C_CMD_SET_THEME", function(msg, data, prevReturn)
         editor.setOption("theme", data.name);
         ScrollbarTheme.update(".CodeMirror");
         ThemeColors.report(".CodeMirror", readCodeMirrorAccentColors);
+        updateMarkdownColors();
     } else {
         link.onload = function () {
             editor.setOption("theme", data.name);
             ScrollbarTheme.update(".CodeMirror");
             ThemeColors.report(".CodeMirror", readCodeMirrorAccentColors);
+            updateMarkdownColors();
         }
     }
 });

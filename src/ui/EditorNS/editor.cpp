@@ -656,6 +656,9 @@ QList<Editor::Theme> Editor::themes()
 
     QList<Theme> out;
     for (auto&& theme : bundledThemesDir.entryInfoList()) {
+        // Not a theme of its own: CodeMirror's addition to "ambiance" for small screens, without any colours.
+        if (theme.completeBaseName() == "ambiance-mobile")
+            continue;
         out.append(Theme(theme.completeBaseName(), theme.filePath()));
     }
     return out;
