@@ -20,6 +20,11 @@ class TopEditorContainer : public QSplitter {
     Q_OBJECT
 public:
     explicit TopEditorContainer(QWidget* parent = nullptr);
+
+    /**
+     * @brief Adds a view at the right and gives all views the same width.
+     * @return The new view; it takes the zoom of the current view, so its documents look the same.
+     */
     EditorTabWidget* addTabWidget();
     EditorTabWidget* tabWidget(int index);
     EditorTabWidget* currentTabWidget();

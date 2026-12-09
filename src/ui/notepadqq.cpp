@@ -7,6 +7,8 @@
 #include <QCheckBox>
 #include <QDir>
 #include <QFileInfo>
+#include <QLibraryInfo>
+#include <QLocale>
 #include <QMessageBox>
 
 const QString Notepadqq::version = POINTVERSION;
@@ -110,6 +112,14 @@ QString Notepadqq::extensionsPath()
 
     QFileInfo f = QFileInfo(settings.fileName());
     return f.absoluteDir().absoluteFilePath("extensions");
+}
+
+bool Notepadqq::loadQtTranslation(QTranslator* translator, const QString& languageCode)
+{
+    return translator->load(QLocale(languageCode),
+        QStringLiteral("qtbase"),
+        QStringLiteral("_"),
+        QLibraryInfo::path(QLibraryInfo::TranslationsPath));
 }
 
 QList<QString> Notepadqq::translations()

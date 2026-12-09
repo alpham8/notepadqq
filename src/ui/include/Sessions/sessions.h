@@ -9,6 +9,13 @@ class TopEditorContainer;
 
 namespace Sessions {
 
+/** What loadSession() found. */
+enum class LoadResult {
+    Loaded,    ///< The session was read; its tabs are loading.
+    Missing,   ///< There is no session file, or it holds no tabs.
+    Unreadable ///< The session file exists but cannot be opened or parsed; nothing was loaded.
+};
+
 /**
  * @brief Saves a session as an XML file. Every editor page is asked for its state first, without waiting; the files
  *        are written once all pages have answered.
@@ -31,8 +38,19 @@ QtPromise::QPromise<bool> saveSession(
  * @param docEngine The DocEngine used to load all files.
  * @param editorContainer The TopEditorContainer which will receive all newly created Tabs.
  * @param sessionPath Path to where the XML file is located.
+ * @return Whether the session was loaded. An unreadable session must not be saved over without setting it aside
+ *         first (setAsideSession()): saving deletes every cache file the new session does not use.
  */
-void loadSession(DocEngine* docEngine, TopEditorContainer* editorContainer, QString sessionPath);
+LoadResult loadSession(DocEngine* docEngine, TopEditorContainer* editorContainer, QString sessionPath);
+
+/**
+ * @brief Moves a session file and its cache directory into a new directory next to the session file, so that the
+ *        next save does not delete the cached text of its unsaved tabs.
+ * @param sessionPath Session file; moved if it exists.
+ * @param cacheDirPath Cache directory of the session; moved if it exists.
+ * @return Path of the new directory, or an empty string if there was nothing to move or moving failed.
+ */
+QString setAsideSession(const QString& sessionPath, const QString& cacheDirPath);
 
 } // namespace Sessions
 
