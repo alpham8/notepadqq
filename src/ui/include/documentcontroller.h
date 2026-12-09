@@ -107,6 +107,13 @@ public:
     /// Handles a document becoming changed or removed on disk.
     void fileOnDiskChanged(EditorTabWidget* tabWidget, int tab, bool removed);
 
+    /**
+     * @brief Gives an editor page that was loaded again after its renderer crashed the text of its file, read from
+     *        disk. A document without a file, or whose file is gone, stays empty.
+     * @param editor Editor whose page was loaded again.
+     */
+    void restoreDocumentAfterCrash(EditorNS::Editor* editor);
+
     /// Clears disk-change UI after a successful save and puts the file at the top of the recent documents.
     void documentSaved(EditorTabWidget* tabWidget, int tab);
 

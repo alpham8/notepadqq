@@ -106,6 +106,13 @@ public:
     /// Shows or hides the wrap symbol in every editor and persists the setting.
     void setWrapSymbolVisible(bool visible);
 
+    /**
+     * @brief Gives an editor page the settings of the window: wrapping, visible symbols, font, line numbers and the
+     *        like. Used for a new editor and for an editor page loaded again after its renderer crashed.
+     * @param editor Editor whose page gets the settings.
+     */
+    void applyEditorSettings(EditorNS::Editor* editor);
+
     /// Enables or disables line wrapping in every editor and persists the setting.
     void setWordWrap(bool enabled);
 

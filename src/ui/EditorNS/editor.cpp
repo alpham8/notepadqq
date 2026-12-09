@@ -100,6 +100,7 @@ void Editor::fullConstructor(const Theme& theme)
     connect(m_webView, &QWebEngineView::loadFinished, m_pageWatch, &EditorPageWatch::pageLoaded);
     connect(m_pageWatch, &EditorPageWatch::failed, this, &Editor::showPageFailedBanner);
     connect(m_pageWatch, &EditorPageWatch::recovered, this, &Editor::removePageFailedBanner);
+    connect(m_webView->page(), &QWebEnginePage::renderProcessTerminated, this, &Editor::onRenderProcessTerminated);
     loadPage();
 
     // To load the page in the background (http://stackoverflow.com/a/10520029):
@@ -152,6 +153,39 @@ void Editor::showPageFailedBanner(EditorPageWatch::Failure failure)
     m_pageFailedBanner = banner;
 }
 
+void Editor::onRenderProcessTerminated(QWebEnginePage::RenderProcessTerminationStatus status, int)
+{
+    if (status == QWebEnginePage::NormalTerminationStatus)
+        return;
+
+    qWarning() << "The renderer of the editor page ended:" << status;
+    m_rendererCrashed = true;
+    m_loaded = false;
+    if (m_crashBanner)
+        return;
+
+    auto* banner = new BannerBasicMessage(this);
+    banner->setObjectName("editorcrashed");
+    banner->setMessage(
+        tr("The editor of this tab crashed. Reloading reads the file again from disk; changes that "
+           "were not saved are lost."));
+    QPushButton* reload = banner->addButton(tr("Reload"));
+    connect(reload, &QPushButton::clicked, this, &Editor::reloadAfterCrash);
+
+    insertBanner(banner);
+    m_crashBanner = banner;
+}
+
+void Editor::reloadAfterCrash()
+{
+    if (m_crashBanner) {
+        m_layout->removeWidget(m_crashBanner);
+        m_crashBanner->deleteLater();
+    }
+    m_loaded = false;
+    loadPage();
+}
+
 void Editor::removePageFailedBanner()
 {
     if (!m_pageFailedBanner)
@@ -195,6 +229,14 @@ void Editor::on_proxyMessageReceived(QString msg, QVariant data)
         } else if (msg == "J_EVT_READY") {
             m_pageWatch->pageReady();
             m_loaded = true;
+            if (m_rendererCrashed) {
+                m_rendererCrashed = false;
+                // setLanguage() skips the language the editor already has, but the new page has none yet.
+                if (m_currentLanguage != nullptr)
+                    asyncSendMessageWithResultP("C_CMD_SET_LANGUAGE",
+                        m_currentLanguage->mime.isEmpty() ? m_currentLanguage->mode : m_currentLanguage->mime);
+                emit pageRestoredAfterCrash();
+            }
             notifyReadyAndFlushOneWayMessages(
                 m_pendingOneWayMessages,
                 [this] { emit editorReady(); },
