@@ -54,6 +54,50 @@ EditorUiController::EditorUiController(MainWindow& window,
         &m_editorContainer, &TopEditorContainer::currentEditorChanged, this, &EditorUiController::currentEditorChanged);
     connect(&m_editorContainer, &TopEditorContainer::editorAdded, this, &EditorUiController::connectEditor);
     connect(&m_editorContainer, &TopEditorContainer::editorMouseWheel, this, &EditorUiController::handleMouseWheel);
+
+    m_forwardedShortcuts = collectForwardedShortcuts();
+    for (QAction* action : m_window.getActions())
+        connect(action, &QAction::changed, this, &EditorUiController::refreshForwardedShortcuts);
+}
+
+QList<QKeySequence> EditorUiController::collectForwardedShortcuts() const
+{
+    static const QStringList kActionsThePageCarriesOut = {
+        "actionUndo", "actionRedo", "actionCut", "actionCopy", "actionPaste", "actionDelete", "actionSelect_All"};
+
+    QList<QKeySequence> shortcuts;
+    for (const QAction* action : m_window.getActions()) {
+        if (!kActionsThePageCarriesOut.contains(action->objectName()))
+            shortcuts.append(action->shortcuts());
+    }
+    return shortcuts;
+}
+
+void EditorUiController::refreshForwardedShortcuts()
+{
+    QList<QKeySequence> shortcuts = collectForwardedShortcuts();
+    if (shortcuts == m_forwardedShortcuts)
+        return;
+
+    m_forwardedShortcuts = std::move(shortcuts);
+    m_editorContainer.forEachEditor([this](const int, const int, EditorTabWidget*, Editor* editor) {
+        editor->setForwardedShortcuts(m_forwardedShortcuts);
+        return true;
+    });
+}
+
+void EditorUiController::triggerActionFor(const QKeySequence& shortcut)
+{
+    // The page is not trusted to name any action: only the keys it was given come back.
+    if (!m_forwardedShortcuts.contains(shortcut))
+        return;
+
+    for (QAction* action : m_window.getActions()) {
+        if (action->isEnabled() && action->shortcuts().contains(shortcut)) {
+            action->trigger();
+            return;
+        }
+    }
 }
 
 void EditorUiController::configureUiFromSettings()
@@ -135,6 +179,7 @@ void EditorUiController::connectEditor(EditorTabWidget* tabWidget, int tab)
         m_window.m_documentController->openDroppedUrls(urls, editor);
     });
     connect(editor, &Editor::themeColorsChanged, this, &EditorUiController::applyThemeColors);
+    connect(editor, &Editor::shortcutPressed, this, &EditorUiController::triggerActionFor);
     connect(editor, &Editor::pageRestoredAfterCrash, this, [this, editor] {
         applyEditorSettings(editor);
         m_window.m_documentController->restoreDocumentAfterCrash(editor);
@@ -158,6 +203,7 @@ void EditorUiController::applyEditorSettings(Editor* editor)
     editor->setLineNumbersVisible(m_settings.Appearance.getShowLineNumbers());
     editor->setSmartIndent(m_settings.General.getSmartIndentation());
     editor->setMathEnabled(m_ui.actionMath_Rendering->isChecked());
+    editor->setForwardedShortcuts(m_forwardedShortcuts);
 }
 
 void EditorUiController::currentEditorChanged(EditorTabWidget* tabWidget, int tab)

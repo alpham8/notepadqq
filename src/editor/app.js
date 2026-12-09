@@ -255,6 +255,25 @@ UiDriver.registerEventHandler("C_CMD_SHOW_WRAP_SYMBOL", function (msg, data, pre
     editor.getWrapperElement().classList.toggle("nqq-wrap-symbol", !!data);
 });
 
+/* Keys of the application's shortcuts. Qt WebEngine gives text editing keys such as Ctrl+U and Ctrl+D to the page
+   before the application sees them, so the page hands them back instead of running a command of its own. */
+var forwardedShortcutsKeyMap = null;
+
+UiDriver.registerEventHandler("C_CMD_SET_FORWARDED_SHORTCUTS", function(msg, data, prevReturn) {
+    if (forwardedShortcutsKeyMap !== null)
+        editor.removeKeyMap(forwardedShortcutsKeyMap);
+
+    var keyMap = {};
+    Object.keys(data).forEach(function(keyName) {
+        var shortcut = data[keyName];
+        keyMap[keyName] = function() {
+            UiDriver.sendMessage("J_EVT_SHORTCUT", shortcut);
+        };
+    });
+    forwardedShortcutsKeyMap = CodeMirror.normalizeKeyMap(keyMap);
+    editor.addKeyMap(forwardedShortcutsKeyMap);
+});
+
 UiDriver.registerEventHandler("C_CMD_SET_TABS_VISIBLE", function(msg, data, prevReturn) {
     editor.setOption("showTab", !!data);
     editor.refresh();
@@ -269,6 +288,25 @@ UiDriver.registerEventHandler("C_CMD_SET_TABS_VISIBLE", function(msg, data, prev
    regexModifiers: contains the regex modifiers (e.g. "ig")
    forward: true if you want to search forward, false if backwards
 */
+/* The match the last search selected, with the groups it captured in its context, so that "Replace" can replace
+   exactly that match even when it is empty. */
+var lastMatch = null;
+
+/* Where the last empty match was found or replaced. Searching on from there must not stop at the same place again. */
+var emptyMatchAt = null;
+
+function findWith(searchCursor, forward) {
+    return forward ? searchCursor.findNext() : searchCursor.findPrevious();
+}
+
+function isRepeatedEmptyMatch(searchCursor) {
+    return emptyMatchAt !== null
+        && !editor.somethingSelected()
+        && CodeMirror.cmpPos(editor.getCursor(), emptyMatchAt) == 0
+        && CodeMirror.cmpPos(searchCursor.from(), searchCursor.to()) == 0
+        && CodeMirror.cmpPos(searchCursor.from(), emptyMatchAt) == 0;
+}
+
 function Search(regexStr, regexModifiers, forward) {
     var startPos;
 
@@ -283,7 +321,10 @@ function Search(regexStr, regexModifiers, forward) {
     var searchRegex = new RegExp(regexStr, regexModifiers);
     var searchCursor = editor.getSearchCursor(searchRegex, startPos, false);
 
-    var ret = forward ? searchCursor.findNext() : searchCursor.findPrevious();
+    var ret = findWith(searchCursor, forward);
+    // The cursor skips an empty match it has just returned, so asking it again moves on.
+    if (ret && isRepeatedEmptyMatch(searchCursor))
+        ret = findWith(searchCursor, forward);
 
     if (!ret) {
         // Maybe the end was reached. Try again from the start.
@@ -295,14 +336,21 @@ function Search(regexStr, regexModifiers, forward) {
             searchCursor = editor.getSearchCursor(searchRegex, {line: line, ch: ch}, false);
         }
 
-        ret = forward ? searchCursor.findNext() : searchCursor.findPrevious();
+        ret = findWith(searchCursor, forward);
     }
 
+    lastMatch = null;
+    emptyMatchAt = null;
     if (ret) {
         if (forward)
              editor.setSelection(searchCursor.from(), searchCursor.to());
         else
              editor.setSelection(searchCursor.to(), searchCursor.from());
+
+        lastMatch = {regexStr: regexStr, regexModifiers: regexModifiers, from: searchCursor.from(),
+                     to: searchCursor.to(), groups: ret};
+        if (CodeMirror.cmpPos(lastMatch.from, lastMatch.to) == 0)
+            emptyMatchAt = lastMatch.from;
     }
 
     return ret;
@@ -370,12 +418,38 @@ SearchMode = {
    data[2]: true if you want to search forward, false if backwards
    data[3]: string to use as replacement
 */
+/* The match the last search selected, if it is still selected and was found with the same regex; null otherwise. */
+function selectedMatch(regexStr, regexModifiers) {
+    if (lastMatch === null || lastMatch.regexStr !== regexStr || lastMatch.regexModifiers !== regexModifiers)
+        return null;
+    if (CodeMirror.cmpPos(editor.getCursor("from"), lastMatch.from) != 0
+        || CodeMirror.cmpPos(editor.getCursor("to"), lastMatch.to) != 0)
+        return null;
+    return lastMatch;
+}
+
+/* Replaces the selected match, and leaves the cursor where the search in that direction goes on: an empty match
+   would otherwise be found again right next to its replacement. */
+function replaceMatch(match, replacement, forward) {
+    var isEmpty = CodeMirror.cmpPos(match.from, match.to) == 0;
+    editor.replaceRange(replacement, match.from, match.to);
+    var end = editor.posFromIndex(editor.indexFromPos(match.from) + replacement.length);
+    var cursor = forward ? end : match.from;
+    editor.setCursor(cursor);
+    lastMatch = null;
+    emptyMatchAt = isEmpty ? cursor : null;
+}
+
 UiDriver.registerEventHandler("C_FUN_REPLACE", function(msg, data, prevReturn) {
     var regexStr = data[0];
     var regexModifiers = data[1];
     var forward = data[2];
     var searchMode = Number(data[4]);
-    if (editor.somethingSelected()) {
+    var match = selectedMatch(regexStr, regexModifiers);
+    if (match !== null) {
+        var withGroups = searchMode == SearchMode.Regex && hasGroupReuseTokens(data[3]);
+        replaceMatch(match, withGroups ? applyReusedGroups(data[3], match.groups) : data[3], forward);
+    } else if (editor.somethingSelected()) {
         var replacement = data[3];
         // Replace
         if (searchMode == SearchMode.Regex && hasGroupReuseTokens(replacement)) {
@@ -913,9 +987,12 @@ $(document).ready(function () {
         "Shift-Tab": function (cm) {
             cm.indentSelection("subtract");
         },
-        "Ctrl-D": function(cm) {
-            duplicateCurrentLine(cm);
-        }
+        // CodeMirror's own commands on keys of Notepadqq's default shortcuts. While an action has the key, the page
+        // hands it back; once the key is free, it does nothing rather than something unexpected.
+        "Ctrl-D": function() {},
+        "Ctrl-U": function() {},
+        "Shift-Ctrl-U": function() {},
+        "Ctrl-Y": function() {}
     });
 
     changeGeneration = editor.changeGeneration(true);

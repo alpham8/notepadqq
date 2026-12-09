@@ -343,6 +343,10 @@ UiDriver.registerEventHandler("C_CMD_SHOW_WRAP_SYMBOL", function(msg, data, prev
     // Monaco has no wrap symbol; it indents wrapped lines instead.
 });
 
+UiDriver.registerEventHandler("C_CMD_SET_FORWARDED_SHORTCUTS", function(msg, data, prevReturn) {
+    // Not handled yet: Monaco keeps its own key bindings.
+});
+
 UiDriver.registerEventHandler("C_CMD_SET_TABS_VISIBLE", function(msg, data, prevReturn) {
     editor.updateOptions({ renderWhitespace: data ? "all" : "selection" });
 });
