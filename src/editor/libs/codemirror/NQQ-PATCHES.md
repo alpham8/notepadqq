@@ -1,0 +1,14 @@
+# Notepadqq changes to CodeMirror
+
+This directory holds CodeMirror 5.65.21 from the npm package `codemirror@5.65.21`
+(integrity `sha512-6teYk0bA0nR3QP0ihGMoxuK…`, checked on 2026-12-10), with these changes:
+
+- `addon/search/searchcursor.js`: `replace()` does not pass `origin` on to `replaceRange()`, as in Notepadqq's
+  earlier CodeMirror (5.48.4-nqq).
+- `mode/meta.js`: entries for the Notepadqq modes `m4` and `Makefile`.
+- Added by Notepadqq: `addon/show-invisibles/`, `mode/m4/`, `mode/makefile/`.
+
+`getHistoryGeneration()` used to be patched into the core. It is now added by `src/editor/app.js` with
+`CodeMirror.defineExtension()`, so `lib/codemirror.js` is the unchanged upstream build.
+
+To update: replace the directory with the new npm package, then apply the changes above again.

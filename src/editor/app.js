@@ -2,6 +2,12 @@ var editor;
 var changeGeneration;
 var forceDirty = false;
 
+// The history generation of the document, which changes with every edit and every undo; the C++ side compares it to
+// see whether a document changed since it was saved.
+CodeMirror.defineExtension("getHistoryGeneration", function () {
+    return this.getDoc().history.generation;
+});
+
 // Markdown is highlighted as GitHub Flavored Markdown (task lists, strikethrough, fenced code in its own language),
 // with the formatting marks such as "#" and "**" tagged, so that they can be dimmed.
 CodeMirror.defineMIME("text/x-markdown", { name: "gfm", highlightFormatting: true });
