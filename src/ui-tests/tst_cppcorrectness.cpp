@@ -8,6 +8,7 @@
 #include "include/Search/filereplacer.h"
 #include "include/Search/filesearcher.h"
 #include "include/Search/searchhelpers.h"
+#include "include/Search/searchstring.h"
 #include "include/commandlineopenruntime.h"
 #include "include/dbusactivation.h"
 #include "include/docengine.h"
@@ -183,6 +184,10 @@ private Q_SLOTS:
     void fileReplacerStopsAfterCancelFromAnotherThread();
     void searchPlainText_handlesContentEndingInLf();
     void searchResultDetectsChangedContent();
+    void unescapeKeepsUnknownEscapes_data();
+    void unescapeKeepsUnknownEscapes();
+    void regexReplacementKeepsBackReferences_data();
+    void regexReplacementKeepsBackReferences();
     void dbusActivationHandsCommandLineToRunningInstance();
     void dbusActivationFindsNoRunningInstance();
     void dbusActivationLetsOnlyOneInstanceRegister();
@@ -1234,6 +1239,50 @@ void CppCorrectnessTest::searchPlainText_handlesContentEndingInLf()
 }
 
 // Ensures a search result notices when the searched text changed, so replace does not use stale positions.
+void CppCorrectnessTest::unescapeKeepsUnknownEscapes_data()
+{
+    QTest::addColumn<QString>("typed");
+    QTest::addColumn<QString>("expected");
+
+    QTest::newRow("control characters") << "a\\tb\\nc" << "a\tb\nc";
+    QTest::newRow("escaped backslash") << "C:\\\\dir" << "C:\\dir";
+    QTest::newRow("code points") << "\\x41\\u00e9" << QString("A") + QChar(0xE9);
+    QTest::newRow("unknown escape keeps its character") << "\\1 and \\q" << "\\1 and \\q";
+    QTest::newRow("backslash at the end") << "end\\" << "end\\";
+    QTest::newRow("short code point stays") << "\\x4" << "\\x4";
+}
+
+// Ensures "special characters" replacements keep what they do not understand. Before the fix an unknown escape lost
+// the character after the backslash ("\1" became "\"), and a backslash at the very end read past the string.
+void CppCorrectnessTest::unescapeKeepsUnknownEscapes()
+{
+    QFETCH(QString, typed);
+    QFETCH(QString, expected);
+
+    QCOMPARE(SearchString::unescape(typed), expected);
+}
+
+void CppCorrectnessTest::regexReplacementKeepsBackReferences_data()
+{
+    QTest::addColumn<QString>("typed");
+    QTest::addColumn<QString>("expected");
+
+    QTest::newRow("new line between groups") << "\\1\\n\\2" << "\\1\n\\2";
+    QTest::newRow("tab") << "a\\tb" << "a\tb";
+    QTest::newRow("escaped backslash stays") << "\\\\1" << "\\\\1";
+    QTest::newRow("plain text") << "pin" << "pin";
+}
+
+// Ensures "\n" and "\t" in a regular expression replacement become line breaks and tabs, while back references such
+// as "\1" stay for the editor page to resolve. Before the fix regex replacements were not unescaped at all.
+void CppCorrectnessTest::regexReplacementKeepsBackReferences()
+{
+    QFETCH(QString, typed);
+    QFETCH(QString, expected);
+
+    QCOMPARE(SearchString::unescapeRegexReplacement(typed), expected);
+}
+
 void CppCorrectnessTest::searchResultDetectsChangedContent()
 {
     SearchConfig config;

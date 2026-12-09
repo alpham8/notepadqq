@@ -137,6 +137,8 @@ void frmSearchReplace::replace(QString string,
         QString rawSearch = SearchString::format(string, searchMode, searchOptions);
         if (searchMode == SearchHelpers::SearchMode::SpecialChars) {
             replacement = SearchString::unescape(replacement);
+        } else if (searchMode == SearchHelpers::SearchMode::Regex) {
+            replacement = SearchString::unescapeRegexReplacement(replacement);
         }
 
         auto editor = currentEditor();
@@ -163,6 +165,8 @@ QtPromise::QPromise<int> frmSearchReplace::replaceAll(QString string,
     QString rawSearch = SearchString::format(string, searchMode, searchOptions);
     if (searchMode == SearchHelpers::SearchMode::SpecialChars) {
         replacement = SearchString::unescape(replacement);
+    } else if (searchMode == SearchHelpers::SearchMode::Regex) {
+        replacement = SearchString::unescapeRegexReplacement(replacement);
     }
 
     QList<QVariant> data = QList<QVariant>();
