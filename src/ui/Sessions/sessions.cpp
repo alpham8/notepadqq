@@ -574,20 +574,23 @@ QtPromise::QPromise<bool> saveSession(
         .fail([]() { return false; });
 }
 
-void loadSession(DocEngine* docEngine, TopEditorContainer* editorContainer, QString sessionPath)
+LoadResult loadSession(DocEngine* docEngine, TopEditorContainer* editorContainer, QString sessionPath)
 {
     QFile file(sessionPath);
+    if (!file.exists())
+        return LoadResult::Missing;
     if (!file.open(QIODevice::ReadOnly))
-        return;
+        return LoadResult::Unreadable;
 
     SessionReader reader(file);
 
     bool success = false;
     const auto& views = reader.readData(&success);
 
-    if (!success || views.empty()) {
-        return;
-    }
+    if (!success)
+        return LoadResult::Unreadable;
+    if (views.empty())
+        return LoadResult::Missing;
 
     int viewCounter = 0;
     for (const auto& view : views) {
@@ -731,7 +734,7 @@ void loadSession(DocEngine* docEngine, TopEditorContainer* editorContainer, QStr
 
     // Stop if we haven't added any views at all, otherwise we have to clean up after ourselves.
     if (viewCounter <= 0)
-        return;
+        return LoadResult::Loaded;
 
     // Give focus to the first tab widget
     EditorTabWidget* firstTabW = editorContainer->tabWidget(0);
@@ -741,6 +744,27 @@ void loadSession(DocEngine* docEngine, TopEditorContainer* editorContainer, QStr
     // If the last tabwidget still has no tabs in it at this point, we'll have to delete it.
     EditorTabWidget* lastTabW = editorContainer->tabWidget(editorContainer->count() - 1);
     lastTabW->deleteIfEmpty();
+    return LoadResult::Loaded;
+}
+
+QString setAsideSession(const QString& sessionPath, const QString& cacheDirPath)
+{
+    const bool hasSession = QFileInfo::exists(sessionPath);
+    const bool hasCache = QFileInfo(cacheDirPath).isDir();
+    if (!hasSession && !hasCache)
+        return QString();
+
+    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+    const QString keptPath = QFileInfo(sessionPath).dir().filePath(QStringLiteral("unreadableSession-") + stamp);
+    if (!QDir().mkpath(keptPath))
+        return QString();
+
+    const QDir kept(keptPath);
+    if (hasSession && !QFile::rename(sessionPath, kept.filePath(QFileInfo(sessionPath).fileName())))
+        return QString();
+    if (hasCache && !QDir().rename(cacheDirPath, kept.filePath(QFileInfo(cacheDirPath).fileName())))
+        return QString();
+    return keptPath;
 }
 
 } // namespace Sessions
