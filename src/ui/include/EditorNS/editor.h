@@ -8,6 +8,7 @@
 #include "include/EditorNS/languageservice.h"
 #include "include/uithemepalette.h"
 
+#include <QKeySequence>
 #include <QObject>
 #include <QPageLayout>
 #include <QPointer>
@@ -228,6 +229,15 @@ public:
      * @param visible Whether to show the arrows.
      */
     Q_INVOKABLE void setWrapSymbolVisible(bool visible);
+
+    /**
+     * @brief Hands the keys of the application's shortcuts to the editor page. Qt WebEngine gives text editing keys
+     *        such as Ctrl+U and Ctrl+D to the page before any shortcut sees them; the page passes these keys back with
+     *        shortcutPressed() instead of running its own command for them.
+     * @param shortcuts Key sequences of the actions. Sequences of more than one key combination and keys the page
+     *                  cannot name (punctuation, whose key codes depend on the keyboard layout) are left out.
+     */
+    void setForwardedShortcuts(const QList<QKeySequence>& shortcuts);
     Q_INVOKABLE void setMathEnabled(const bool enabled);
 
     /**
@@ -554,6 +564,12 @@ signals:
      *        file, its text have to be given to it again.
      */
     void pageRestoredAfterCrash();
+
+    /**
+     * @brief A key the page was given with setForwardedShortcuts() was pressed in the editor.
+     * @param shortcut The key sequence, as the action has it.
+     */
+    void shortcutPressed(const QKeySequence& shortcut);
 
 public slots:
 

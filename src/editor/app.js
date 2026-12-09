@@ -255,6 +255,25 @@ UiDriver.registerEventHandler("C_CMD_SHOW_WRAP_SYMBOL", function (msg, data, pre
     editor.getWrapperElement().classList.toggle("nqq-wrap-symbol", !!data);
 });
 
+/* Keys of the application's shortcuts. Qt WebEngine gives text editing keys such as Ctrl+U and Ctrl+D to the page
+   before the application sees them, so the page hands them back instead of running a command of its own. */
+var forwardedShortcutsKeyMap = null;
+
+UiDriver.registerEventHandler("C_CMD_SET_FORWARDED_SHORTCUTS", function(msg, data, prevReturn) {
+    if (forwardedShortcutsKeyMap !== null)
+        editor.removeKeyMap(forwardedShortcutsKeyMap);
+
+    var keyMap = {};
+    Object.keys(data).forEach(function(keyName) {
+        var shortcut = data[keyName];
+        keyMap[keyName] = function() {
+            UiDriver.sendMessage("J_EVT_SHORTCUT", shortcut);
+        };
+    });
+    forwardedShortcutsKeyMap = CodeMirror.normalizeKeyMap(keyMap);
+    editor.addKeyMap(forwardedShortcutsKeyMap);
+});
+
 UiDriver.registerEventHandler("C_CMD_SET_TABS_VISIBLE", function(msg, data, prevReturn) {
     editor.setOption("showTab", !!data);
     editor.refresh();
@@ -968,9 +987,12 @@ $(document).ready(function () {
         "Shift-Tab": function (cm) {
             cm.indentSelection("subtract");
         },
-        "Ctrl-D": function(cm) {
-            duplicateCurrentLine(cm);
-        }
+        // CodeMirror's own commands on keys of Notepadqq's default shortcuts. While an action has the key, the page
+        // hands it back; once the key is free, it does nothing rather than something unexpected.
+        "Ctrl-D": function() {},
+        "Ctrl-U": function() {},
+        "Shift-Ctrl-U": function() {},
+        "Ctrl-Y": function() {}
     });
 
     changeGeneration = editor.changeGeneration(true);

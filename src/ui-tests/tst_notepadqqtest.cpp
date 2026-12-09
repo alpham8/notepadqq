@@ -119,6 +119,7 @@ private Q_SLOTS:
     void replaceStepsThroughZeroLengthMatches_data();
     void replaceStepsThroughZeroLengthMatches();
     void findNextMovesPastEmptyMatches();
+    void editorKeysRunTheConfiguredActions();
     void savingNewFileAddsItToRecentDocuments();
     void qtTranslationCoversStandardButtons();
     void helpNoLongerOffersRunningAsRoot();
@@ -2115,6 +2116,58 @@ void NotepadqqTest::findNextMovesPastEmptyMatches()
     };
     QCOMPARE(cursorLinesAfterSearching(true), QStringList({"0", "1", "2", "0"}));
     QCOMPARE(cursorLinesAfterSearching(false), QStringList({"2", "1", "0", "2"}));
+}
+
+/** How long a test waits to be sure that something does not happen. */
+static constexpr int kNoReactionWaitMs = 2000;
+
+/** Key code of the letter D in a browser key event. */
+static constexpr int kKeyCodeD = 68;
+
+/** Key code of the letter U in a browser key event. */
+static constexpr int kKeyCodeU = 85;
+
+// Presses Ctrl and the given key in the editor page, as CodeMirror sees a key press.
+static void pressCtrlKeyInEditor(EditorNS::Editor* editor, int keyCode)
+{
+    evaluateInEditor(editor,
+        QString("editor.triggerOnKeyDown({type: 'keydown', keyCode: %1, ctrlKey: true,"
+                " preventDefault: function () {}, stopPropagation: function () {}}); 'done'")
+            .arg(keyCode));
+}
+
+// Ensures keys that Qt WebEngine hands to the editor page first, such as Ctrl+U and Ctrl+D on Linux, run the action
+// they are configured for. Before the fix CodeMirror's own bindings ran instead: Ctrl+U undid the selection instead of
+// converting it to lower case, and Ctrl+D duplicated the line whatever action it was configured for.
+void NotepadqqTest::editorKeysRunTheConfiguredActions()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    auto typing = editor->setValue("ABC");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+    evaluateInEditor(editor, "editor.execCommand('selectAll'); 'done'");
+
+    pressCtrlKeyInEditor(editor, kKeyCodeU);
+    QVERIFY(waitUntil([editor] { return valueOf(editor) == "abc"; }, kEditorPageTimeoutMs));
+
+    // Ctrl+D now converts to upper case, and duplicating a line has moved elsewhere.
+    auto* upperCase = window->findChild<QAction*>("actionUPPERCASE");
+    auto* duplicateLine = window->findChild<QAction*>("actionDuplicate_Line");
+    QVERIFY(upperCase && duplicateLine);
+    duplicateLine->setShortcut(QKeySequence("Ctrl+Shift+D"));
+    upperCase->setShortcut(QKeySequence("Ctrl+D"));
+    evaluateInEditor(editor, "editor.execCommand('selectAll'); 'done'");
+
+    pressCtrlKeyInEditor(editor, kKeyCodeD);
+    QVERIFY(waitUntil([editor] { return valueOf(editor) == "ABC"; }, kEditorPageTimeoutMs));
+
+    // The page only gets back what it was given: "Select All" stays with the page, so its key runs no action.
+    evaluateInEditor(
+        editor, "editor.setCursor({line: 0, ch: 0}); UiDriver.sendMessage('J_EVT_SHORTCUT', 'Ctrl+A'); 'x'");
+    QVERIFY(!waitUntil([editor] { return evaluateInEditor(editor, "String(editor.somethingSelected())") == "true"; },
+        kNoReactionWaitMs));
 }
 
 // Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.
