@@ -106,6 +106,13 @@ private Q_SLOTS:
     void closingTabWhileSessionSavesIsSafe();
     void autosaveWritesAndRemovesBackup();
     void newViewTakesCurrentZoom();
+    void newDocumentsTakeLowestFreeNumber();
+    void savingUnencodableTextAsks_data();
+    void savingUnencodableTextAsks();
+    void crashRecoveryRestoresEachWindowOnce();
+    void decliningCrashRecoveryDiscardsBackups();
+    void loadingSessionReportsUnreadableFile();
+    void settingAsideSessionKeepsItsCache();
     void keyGrabberReportsFirstConflictInMenuOrder();
     void writeFromStringWritesUtf8BomOnRequest_data();
     void writeFromStringWritesUtf8BomOnRequest();
@@ -158,6 +165,8 @@ private Q_SLOTS:
     void dismissingRootAuthenticationCancelsSave();
     void editingWhileSavingAsRootKeepsDocumentDirty();
     void failedEditorPageShowsBannerUntilReloaded();
+    void editorPageDoesNotFollowLinks();
+    void mathRenderingDropsScriptLinks();
     void extensionGetsAnswersOfPromiseMethods();
     void extensionCannotCallMethodReturningUnknownType();
     void installDialogRejectsBrokenManifest_data();
@@ -1754,6 +1763,144 @@ void NotepadqqTest::closingTabWhileSessionSavesIsSafe()
     QCOMPARE(fileText(cacheFiles.first()), QString("kept text"));
 }
 
+// Ensures loading a session tells a damaged session file apart from a missing one. Before the fix both returned
+// silently, and the next save deleted the cached text of every unsaved tab of the damaged session.
+void NotepadqqTest::loadingSessionReportsUnreadableFile()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString sessionPath = directory.filePath("session.xml");
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+
+    QCOMPARE(Sessions::loadSession(window->getDocEngine(), window->topEditorContainer(), sessionPath),
+        Sessions::LoadResult::Missing);
+
+    QFile damaged(sessionPath);
+    QVERIFY(damaged.open(QIODevice::WriteOnly));
+    damaged.write("<notepadqq><view><tab filePath=");
+    damaged.close();
+    QCOMPARE(Sessions::loadSession(window->getDocEngine(), window->topEditorContainer(), sessionPath),
+        Sessions::LoadResult::Unreadable);
+}
+
+// Ensures a session set aside keeps its file and its cached texts, also when a new session is saved to the same
+// place afterwards, which deletes every cache file it does not use.
+void NotepadqqTest::settingAsideSessionKeepsItsCache()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString sessionPath = directory.filePath("session.xml");
+    const QString cacheDir = directory.filePath("tabCache");
+    QVERIFY(QDir().mkpath(cacheDir + "/generation"));
+    QFile damaged(sessionPath);
+    QVERIFY(damaged.open(QIODevice::WriteOnly));
+    damaged.write("<notepadqq><view><tab filePath=");
+    damaged.close();
+    QFile cached(cacheDir + "/generation/new 1.txt");
+    QVERIFY(cached.open(QIODevice::WriteOnly));
+    cached.write("unsaved text");
+    cached.close();
+
+    const QString kept = Sessions::setAsideSession(sessionPath, cacheDir);
+    QVERIFY(!kept.isEmpty());
+    QVERIFY(!QFileInfo::exists(sessionPath));
+    QVERIFY(!QFileInfo::exists(cacheDir));
+
+    // A new session saved to the same place leaves the set-aside files alone.
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    auto typing = window->currentEditor()->setValue("new text");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+    QVERIFY(answerOf(Sessions::saveSession(window->getDocEngine(), window->topEditorContainer(), sessionPath, cacheDir))
+            .value_or(false));
+
+    QCOMPARE(fileText(kept + "/tabCache/generation/new 1.txt"), QString("unsaved text"));
+    QVERIFY(QFileInfo::exists(kept + "/session.xml"));
+}
+
+void NotepadqqTest::savingUnencodableTextAsks_data()
+{
+    QTest::addColumn<QString>("answer");
+    QTest::addColumn<bool>("saved");
+    QTest::addColumn<QByteArray>("fileContent");
+
+    QTest::newRow("save as UTF-8") << "Save as UTF-8" << true << QByteArray("Preis: 5 \xE2\x82\xAC\n");
+    QTest::newRow("cancel") << "Cancel" << false << QByteArray();
+}
+
+// Ensures saving asks before characters get lost that the document's encoding cannot represent. Before the fix "€"
+// in an ISO-8859-1 document was silently written as "?".
+void NotepadqqTest::savingUnencodableTextAsks()
+{
+    QFETCH(QString, answer);
+    QFETCH(bool, saved);
+    QFETCH(QByteArray, fileContent);
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath("price.txt");
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    EditorNS::Editor* editor = window->currentEditor();
+    editor->setCodec(QTextCodec::codecForName("ISO-8859-1"));
+    auto typing = editor->setValue("Preis: 5 €\n");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+
+    QStringList boxTexts;
+    QTimer answerer;
+    connect(&answerer, &QTimer::timeout, this, [&boxTexts, answer] {
+        auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (box == nullptr || !box->isVisible())
+            return;
+        boxTexts.append(box->text());
+        for (QAbstractButton* button : box->buttons()) {
+            if (button->text().remove('&') == answer) {
+                button->click();
+                return;
+            }
+        }
+    });
+    answerer.start(10);
+
+    const std::optional<int> result = answerOf(
+        window->getDocEngine()->saveDocument(tabWidget, tabWidget->indexOf(editor), QUrl::fromLocalFile(path)));
+
+    QCOMPARE(boxTexts.size(), 1);
+    QVERIFY2(boxTexts.first().contains("ISO-8859-1"), qPrintable(boxTexts.first()));
+    QCOMPARE(result.value_or(-1),
+        static_cast<int>(saved ? DocEngine::saveFileResult_Saved : DocEngine::saveFileResult_Canceled));
+    QFile file(path);
+    QCOMPARE(file.exists(), saved);
+    if (saved) {
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), fileContent);
+        QCOMPARE(QByteArray(editor->codec()->name()), QByteArray("UTF-8"));
+    }
+}
+
+// Ensures a new document takes the lowest number no tab of the window uses. Before the fix the number came from a
+// counter that never went back, so after the start-up tab was replaced by an opened file, the first new document was
+// "new 2".
+void NotepadqqTest::newDocumentsTakeLowestFreeNumber()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    DocEngine* docEngine = window->getDocEngine();
+    QCOMPARE(tabWidget->count(), 1);
+    QCOMPARE(tabWidget->tabText(0), QString("new 1"));
+
+    QCOMPARE(docEngine->getNewDocumentName(), QString("new 2"));
+    docEngine->addNewDocument(docEngine->getNewDocumentName(), false, tabWidget);
+    QCOMPARE(docEngine->getNewDocumentName(), QString("new 3"));
+
+    // The number of a closed tab is free again.
+    tabWidget->closeEditorTab(0);
+    QCOMPARE(docEngine->getNewDocumentName(), QString("new 1"));
+}
+
 // Ensures a second view shows its documents with the zoom of the view the user works in. Before the fix a new view
 // started at 100 %, although the zoom was saved for all views.
 void NotepadqqTest::newViewTakesCurrentZoom()
@@ -1794,6 +1941,136 @@ void NotepadqqTest::autosaveWritesAndRemovesBackup()
 
     BackupService::disableAutosave();
     QTRY_VERIFY_WITH_TIMEOUT(!QDir(backupPath).exists(), kEditorPageTimeoutMs);
+}
+
+// Directories in the backup directory that hold a window backup, by name.
+static QStringList windowBackupsIn(const QString& backupPath)
+{
+    QStringList backups;
+    for (const QString& windowDir : QDir(backupPath).entryList(QStringList("window_*"), QDir::Dirs)) {
+        if (QFileInfo::exists(QDir(backupPath).filePath(windowDir + "/window.xml")))
+            backups.append(windowDir);
+    }
+    return backups;
+}
+
+// Leaves the backup of a window with unsaved text in the given directory, as the autosave leaves it behind when
+// Notepadqq crashes; false if it could not be written.
+static bool leaveCrashedWindowBackup(const QString& windowDir, const QString& text)
+{
+    const auto crashed = std::make_unique<MainWindow>(QStringList());
+    crashed->setAttribute(Qt::WA_DeleteOnClose, false);
+    auto typing = crashed->currentEditor()->setValue(text);
+    if (!waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs))
+        return false;
+    return answerOf(Sessions::saveSession(
+                        crashed->getDocEngine(), crashed->topEditorContainer(), windowDir + "/window.xml", windowDir))
+        .value_or(false);
+}
+
+// Answers the question whether to recover unsaved changes with the given button.
+static void answerRecovery(QTimer& timer, QMessageBox::StandardButton answer)
+{
+    QObject::connect(&timer, &QTimer::timeout, &timer, [answer] {
+        auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (box != nullptr && box->isVisible() && box->button(answer) != nullptr)
+            box->button(answer)->click();
+    });
+    timer.start(10);
+}
+
+// Texts of all documents of a window, once none of them is loading any more; empty if loading did not end in time.
+static QStringList documentTextsOf(MainWindow* window)
+{
+    QList<QPointer<EditorNS::Editor>> editors;
+    window->topEditorContainer()->forEachEditor([&editors](int, int, EditorTabWidget*, EditorNS::Editor* editor) {
+        editors.append(editor);
+        return true;
+    });
+    const auto loading = [&editors] {
+        return std::any_of(editors.begin(), editors.end(), [](const QPointer<EditorNS::Editor>& editor) {
+            return editor && editor->isLoading;
+        });
+    };
+    if (!waitUntil([&loading] { return !loading(); }, kEditorPageTimeoutMs))
+        return {};
+
+    QStringList texts;
+    for (const QPointer<EditorNS::Editor>& editor : editors) {
+        if (editor)
+            texts.append(valueOf(editor));
+    }
+    return texts;
+}
+
+// The windows that were opened since the given list of windows was taken. restoreFromBackup() shows them; they are
+// hidden again because Qt Quick 6.4 crashes rendering a visible web view on the offscreen platform.
+static QList<MainWindow*> windowsOpenedSince(const QList<MainWindow*>& before)
+{
+    QList<MainWindow*> opened;
+    for (MainWindow* window : MainWindow::instances()) {
+        if (!before.contains(window)) {
+            window->hide();
+            opened.append(window);
+        }
+    }
+    return opened;
+}
+
+// Ensures a second crash restores every window once, with its last text. Before the fix the backups a start restored
+// from stayed next to the backups of the restored windows, so every further crash doubled the windows and brought
+// back old text.
+void NotepadqqTest::crashRecoveryRestoresEachWindowOnce()
+{
+    const QString backupPath = PersistentCache::backupDirPath();
+    QDir(backupPath).removeRecursively();
+    const QString crashedDir = QDir(backupPath).filePath("window_1");
+    QVERIFY(leaveCrashedWindowBackup(crashedDir, "text before the crash"));
+
+    // The first start after the crash restores the window and backs it up under its own name.
+    QList<MainWindow*> before = MainWindow::instances();
+    QTimer answerer;
+    answerRecovery(answerer, QMessageBox::Yes);
+    QVERIFY(BackupService::restoreFromBackup());
+    QList<MainWindow*> restored = windowsOpenedSince(before);
+    const auto closeRestored = qScopeGuard([&restored] { qDeleteAll(restored); });
+    QCOMPARE(restored.size(), 1);
+
+    BackupService::enableAutosave(1);
+    const auto stopAutosave = qScopeGuard([] {
+        BackupService::resume();
+        BackupService::disableAutosave();
+    });
+    // The backup the window came from goes once the window has a complete backup of its own.
+    QVERIFY(waitUntil([&] { return !QFileInfo::exists(crashedDir) && windowBackupsIn(backupPath).size() == 1; },
+        kEditorPageTimeoutMs));
+
+    // A second crash: the next start finds only the backup of the restored window.
+    BackupService::pause();
+    before = MainWindow::instances();
+    QVERIFY(BackupService::restoreFromBackup());
+    const QList<MainWindow*> restoredAgain = windowsOpenedSince(before);
+    restored.append(restoredAgain);
+    QCOMPARE(restoredAgain.size(), 1);
+    const QStringList texts = documentTextsOf(restoredAgain.first());
+    QVERIFY2(texts.contains("text before the crash"), qPrintable(texts.join(" | ")));
+}
+
+// Ensures answering "No" to the recovery question discards the backups. Before the fix they stayed, and the next
+// crash brought the declined text back together with the new one.
+void NotepadqqTest::decliningCrashRecoveryDiscardsBackups()
+{
+    const QString backupPath = PersistentCache::backupDirPath();
+    QDir(backupPath).removeRecursively();
+    QVERIFY(leaveCrashedWindowBackup(QDir(backupPath).filePath("window_1"), "declined text"));
+
+    const QList<MainWindow*> before = MainWindow::instances();
+    QTimer answerer;
+    answerRecovery(answerer, QMessageBox::No);
+
+    QVERIFY(!BackupService::restoreFromBackup());
+    QVERIFY(windowsOpenedSince(before).isEmpty());
+    QVERIFY(!QDir(backupPath).exists());
 }
 
 // Ensures switching tabs does not run a nested event loop for the window title, and the title still marks a document
@@ -2105,12 +2382,13 @@ void NotepadqqTest::replacingInOpenDocumentsReplacesMatches()
     QVERIFY(replaceSelected != nullptr);
 
     // Every message box is accepted and recorded: the confirmation is expected, and a warning about documents that
-    // were not modified makes the test fail instead of blocking it.
-    QStringList boxTitles;
+    // were not modified makes the test fail instead of blocking it. The texts are recorded, not the titles, which
+    // macOS does not show and Qt reports as empty there.
+    QStringList boxTexts;
     QTimer acceptBoxes;
-    connect(&acceptBoxes, &QTimer::timeout, this, [&boxTitles] {
+    connect(&acceptBoxes, &QTimer::timeout, this, [&boxTexts] {
         if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
-            boxTitles.append(box->windowTitle());
+            boxTexts.append(box->text());
             box->button(QMessageBox::Ok)->click();
         }
     });
@@ -2119,7 +2397,7 @@ void NotepadqqTest::replacingInOpenDocumentsReplacesMatches()
 
     QTRY_COMPARE_WITH_TIMEOUT(valueOf(editor), QString("pin one\npin two\n"), kEditorPageTimeoutMs);
     acceptBoxes.stop();
-    QCOMPARE(boxTitles, QStringList({"Confirm Replacement"}));
+    QCOMPARE(boxTexts, QStringList({"This will replace 2 selected matches with \"pin\". Continue?"}));
 }
 
 // Writes an extension for the Node.js runtime into the directory. Its main script is never read: the fake runtime of
@@ -2399,6 +2677,72 @@ void NotepadqqTest::editingWhileSavingAsRootKeepsDocumentDirty()
     QVERIFY(!isCleanOf(document.editor));
     QCOMPARE(valueOf(document.editor), QString("newer text\n"));
 #endif
+}
+
+// Ensures content shown in the editor page cannot replace the page. Before the fix a link, for example one in rendered
+// math, loaded any address into the editor's web view, and that page stayed connected to Notepadqq through the web
+// channel, so it could read and answer the editor's requests.
+void NotepadqqTest::editorPageDoesNotFollowLinks()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    auto* view = editor->findChild<QWebEngineView*>();
+    QVERIFY(view != nullptr);
+    const QUrl editorPage = view->url();
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QFile otherPage(directory.filePath("other.html"));
+    QVERIFY(otherPage.open(QIODevice::WriteOnly));
+    otherPage.write("<html><body>Not the editor</body></html>");
+    otherPage.close();
+    QSignalSpy urlChanges(view, &QWebEngineView::urlChanged);
+
+    // Clicks a link the way a user clicks one in rendered math.
+    const QString click =
+        "var link = document.createElement('a'); link.href = '%1'; document.body.appendChild(link);"
+        " link.click(); 'clicked'";
+    QCOMPARE(
+        evaluateInEditor(editor, click.arg(QUrl::fromLocalFile(otherPage.fileName()).toString())), QString("clicked"));
+
+    // A navigation that goes ahead changes the address within milliseconds. Qt reports loadStarted even for a
+    // navigation that is refused afterwards, so only the address tells.
+    QVERIFY(!waitUntil([&urlChanges] { return !urlChanges.isEmpty(); }, 2000));
+    QCOMPARE(view->url(), editorPage);
+    QVERIFY(waitForEditorPage(editor));
+}
+
+// Ensures rendered math cannot carry script links. File content in comments is rendered with MathJax, and \href
+// took any address before the fix, including javascript: ones that run in the editor page when clicked.
+void NotepadqqTest::mathRenderingDropsScriptLinks()
+{
+    // MathJax loads its extensions and fonts the first time math is rendered.
+    constexpr int mathTimeoutMs = 60000;
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    editor->setLanguage("c");
+    auto typing =
+        editor->setValue("// $\\href{javascript:void(0)}{unsafe}$ and $\\href{https://example.org/}{safe}$\n");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+
+    editor->setMathEnabled(true);
+
+    // The safe link proves that the formulas were rendered; only then does the missing unsafe one mean anything.
+    const QString links =
+        "Array.prototype.map.call(document.querySelectorAll('a[href]'),"
+        " function (link) { return link.getAttribute('href'); }).join(' ')";
+    QString rendered;
+    QVERIFY(waitUntil(
+        [&] {
+            rendered = evaluateInEditor(editor, links);
+            return rendered.contains("https://example.org/");
+        },
+        mathTimeoutMs));
+    QVERIFY2(!rendered.contains("javascript:"), qPrintable(rendered));
 }
 
 // Ensures a tab whose editor page cannot be loaded says so and can reload the page. Before, the tab stayed empty and

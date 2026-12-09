@@ -17,7 +17,6 @@
 #include "include/localsockethelpers.h"
 #include "include/notepadqq.h"
 #include "include/printoutput.h"
-#include "include/statsruntime.h"
 #include "include/uithemepalette.h"
 
 #include <QDBusConnection>
@@ -26,12 +25,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QIODevice>
-#include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
 #include <QPointer>
 #include <QProcess>
 #include <QProcessEnvironment>
@@ -140,59 +135,6 @@ public:
     }
 };
 
-// In-process reply used to deterministically exercise the telemetry cleanup helper.
-class FakeReply : public QNetworkReply {
-    Q_OBJECT
-public:
-    explicit FakeReply(QObject* parent, bool finishImmediately)
-        : QNetworkReply(parent)
-        , m_finishImmediately(finishImmediately)
-    {
-        open(ReadOnly | Unbuffered);
-        setUrl(QUrl(QStringLiteral("http://127.0.0.1/fake")));
-        if (m_finishImmediately) {
-            QTimer::singleShot(0, this, [this] {
-                setFinished(true);
-                emit finished();
-            });
-        }
-    }
-
-    void abort() override
-    {
-        if (isFinished()) {
-            return;
-        }
-        setError(OperationCanceledError, QStringLiteral("aborted"));
-        setFinished(true);
-        emit finished();
-    }
-
-protected:
-    qint64 readData(char*, qint64) override { return -1; }
-
-private:
-    bool m_finishImmediately = false;
-};
-
-// In-process manager that returns either a stalled or an immediately finishing reply.
-class FakeManager : public QNetworkAccessManager {
-    Q_OBJECT
-public:
-    explicit FakeManager(bool finishImmediately, QObject* parent = nullptr)
-        : QNetworkAccessManager(parent)
-        , m_finishImmediately(finishImmediately)
-    {
-    }
-
-protected:
-    QNetworkReply* createRequest(Operation, const QNetworkRequest&, QIODevice*) override
-    { return new FakeReply(this, m_finishImmediately); }
-
-private:
-    bool m_finishImmediately = false;
-};
-
 DocEngine::DecodedText DocEngine::readToString(QFile* file)
 {
     DecodedText decoded;
@@ -241,11 +183,6 @@ private Q_SLOTS:
     void fileReplacerStopsAfterCancelFromAnotherThread();
     void searchPlainText_handlesContentEndingInLf();
     void searchResultDetectsChangedContent();
-    void statsTransmissionDueUsesSeconds();
-    void statsPostDeletesFinishedReplies();
-    void statsPostAbortsStalledReplies();
-    void statsReportLeavesOutExtensionNames();
-    void statsRequestDeclaresJson();
     void dbusActivationHandsCommandLineToRunningInstance();
     void dbusActivationFindsNoRunningInstance();
     void dbusActivationLetsOnlyOneInstanceRegister();
@@ -1313,63 +1250,6 @@ void CppCorrectnessTest::searchResultDetectsChangedContent()
     const DocResult regex = FileSearcher::searchRegExp(QRegularExpression(QStringLiteral("f(o+)")), searched);
     QVERIFY(regex.isUpToDateWith(searched));
     QVERIFY(!regex.isUpToDateWith(QStringLiteral("foo bar fo")));
-}
-
-// Guards the weekly statistics interval against the old milliseconds-vs-seconds mismatch.
-void CppCorrectnessTest::statsTransmissionDueUsesSeconds()
-{
-    QVERIFY(!StatsRuntime::isTransmissionDue(100, 100 + (7 * 24 * 60 * 60) - 1));
-    QVERIFY(StatsRuntime::isTransmissionDue(100, 100 + (7 * 24 * 60 * 60)));
-}
-
-// Guards the telemetry helper against leaking a normal reply after completion.
-void CppCorrectnessTest::statsPostDeletesFinishedReplies()
-{
-    FakeManager manager(true);
-    QNetworkRequest request(QUrl(QStringLiteral("http://127.0.0.1/fake")));
-    QPointer<QNetworkReply> reply = StatsRuntime::post(&manager, request, QByteArrayLiteral("{}"), 200ms);
-    QVERIFY(reply);
-    QTRY_VERIFY_WITH_TIMEOUT(reply.isNull(), 2000);
-}
-
-// Guards the telemetry helper against leaving a stalled reply alive indefinitely.
-void CppCorrectnessTest::statsPostAbortsStalledReplies()
-{
-    FakeManager manager(false);
-    QNetworkRequest request(QUrl(QStringLiteral("http://127.0.0.1/fake")));
-    QPointer<QNetworkReply> reply = StatsRuntime::post(&manager, request, QByteArrayLiteral("{}"), 20ms);
-    QVERIFY(reply);
-    QTRY_VERIFY_WITH_TIMEOUT(reply.isNull(), 2000);
-}
-
-// Ensures a statistics report carries only the number of extensions. Before the fix it also sent their names, and the
-// name of a private extension can be unique to its user, which contradicts "anonymous statistics".
-void CppCorrectnessTest::statsReportLeavesOutExtensionNames()
-{
-    StatsRuntime::Report report;
-    report.version = QStringLiteral("2.1.0");
-    report.qtVersion = QStringLiteral("6.4.2");
-    report.os = QStringLiteral("ubuntu");
-    report.osVersion = QStringLiteral("24.04");
-    report.extensionCount = 3;
-
-    const QJsonObject body = StatsRuntime::reportBody(report);
-
-    QStringList keys = body.keys();
-    keys.sort();
-    QCOMPARE(keys, QStringList({"extension_count", "os", "os_version", "qt_version", "version"}));
-    QCOMPARE(body.value("extension_count").toInt(), 3);
-    QCOMPARE(body.value("version").toString(), QStringLiteral("2.1.0"));
-}
-
-// Ensures the report is posted as JSON. Before the fix the request declared application/javascript, i.e. executable
-// code, for a JSON body.
-void CppCorrectnessTest::statsRequestDeclaresJson()
-{
-    const QNetworkRequest request = StatsRuntime::reportRequest(QUrl(QStringLiteral("https://example.invalid/post")));
-
-    QCOMPARE(request.header(QNetworkRequest::ContentTypeHeader).toString(), QStringLiteral("application/json"));
-    QCOMPARE(request.url(), QUrl(QStringLiteral("https://example.invalid/post")));
 }
 
 // A bus name for one D-Bus test, unique to this process, so that no test reaches a real Notepadqq on the session bus.

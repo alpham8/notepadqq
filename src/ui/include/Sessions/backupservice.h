@@ -4,6 +4,7 @@
 #include <QPointer>
 #include <QSharedPointer>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 #include <QtPromise>
 
@@ -24,8 +25,12 @@ class MainWindow;
 class BackupService {
 public:
     /**
-     * @brief restoreFromAutosave Reads the autosave sessions and recreates
-     *        all windows and their tabs.
+     * @brief Asks whether to recover the backups of an improper shutdown and recreates their windows and tabs.
+     *
+     * The backups that were read stay on disk until the restored windows have been backed up themselves, so a crash
+     * in between still finds them, and are removed afterwards, so a later crash does not restore them a second time.
+     * Declining the recovery discards the backups.
+     * @return true if windows were restored; false if there were no backups or the user declined.
      */
     static bool restoreFromBackup();
 
@@ -77,6 +82,7 @@ private:
         MainWindow* ptr; ///< Identifies the window and names its backup directory; never dereferenced.
         std::vector<std::pair<EditorNS::Editor*, int>> editors;
         QPointer<MainWindow> window; ///< The same window for access; null once it is closed.
+        bool loading = false;        ///< An editor was still loading its document, so the window is not backed up yet.
 
         // Note this is only a shallow comparison. Do deep compares using isFullyEqual().
         bool operator==(const WindowData& other) const { return ptr == other.ptr; }
@@ -89,6 +95,9 @@ private:
      * @brief s_backupWindowData contains the WindowData at the time of the last backup.
      */
     static std::set<WindowData> s_backupWindowData;
+
+    /** Backup directories read by restoreFromBackup(); removed once every window has a complete backup of its own. */
+    static QStringList s_restoredBackupDirs;
 
     /**
      * @brief executeAutosave Updates the data inside s_autosaveData and executes saveSession
@@ -112,10 +121,26 @@ private:
 
     /**
      * @brief Removes the backups of closed windows and writes those of new or changed windows.
+     *
+     * A window whose editors are still loading keeps its previous backup and is backed up on a later run; its text
+     * may not be complete yet.
      * @param newData Current state of all windows, from collectWindowData().
      * @return Settles once all backups are written; s_backupWindowData then holds the windows that were saved.
      */
     static QtPromise::QPromise<void> writeChangedBackups(const std::set<WindowData>& newData);
+
+    /**
+     * @brief Removes the backups read at start-up once they are no longer needed.
+     * @param currentDirs Backup directories of the windows that are open now; never removed, a new window may reuse
+     *                    the address, and so the directory name, of a restored one.
+     */
+    static void removeRestoredBackups(const QStringList& currentDirs);
+
+    /**
+     * @param window Window whose backup directory is wanted; only its address is used.
+     * @return Path of the directory that holds the backup of the window.
+     */
+    static QString backupDirOf(const MainWindow* window);
 };
 
 /**
