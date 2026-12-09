@@ -117,6 +117,7 @@ private Q_SLOTS:
     void decliningCrashRecoveryDiscardsBackups();
     void loadingSessionReportsUnreadableFile();
     void settingAsideSessionKeepsItsCache();
+    void sessionCacheKeepsCharactersOfLegacyEncoding();
     void keyGrabberReportsFirstConflictInMenuOrder();
     void writeFromStringWritesUtf8BomOnRequest_data();
     void writeFromStringWritesUtf8BomOnRequest();
@@ -2129,6 +2130,45 @@ void NotepadqqTest::crashRecoveryRestoresEachWindowOnce()
     QCOMPARE(restoredAgain.size(), 1);
     const QStringList texts = documentTextsOf(restoredAgain.first());
     QVERIFY2(texts.contains("text before the crash"), qPrintable(texts.join(" | ")));
+}
+
+// Ensures the session cache keeps every character of an unsaved document and gives it back its encoding. Before the
+// fix the cache was written in the document's encoding, so "€" in an ISO-8859-1 document came back as "?".
+void NotepadqqTest::sessionCacheKeepsCharactersOfLegacyEncoding()
+{
+    const QString text = "Preis: 5 € – Ärger\n";
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString sessionPath = directory.filePath("session.xml");
+    const QString cacheDir = directory.filePath("tabCache");
+    {
+        const auto window = std::make_unique<MainWindow>(QStringList());
+        window->setAttribute(Qt::WA_DeleteOnClose, false);
+        EditorNS::Editor* editor = window->currentEditor();
+        editor->setCodec(QTextCodec::codecForName("ISO-8859-1"));
+        auto typing = editor->setValue(text);
+        QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+        QVERIFY(
+            answerOf(Sessions::saveSession(window->getDocEngine(), window->topEditorContainer(), sessionPath, cacheDir))
+                .value_or(false));
+    }
+    const QStringList cacheFiles = cacheFilePathsIn(sessionPath);
+    QCOMPARE(cacheFiles.size(), 1);
+    QCOMPARE(fileText(cacheFiles.first()), text);
+
+    const auto restored = std::make_unique<MainWindow>(QStringList());
+    restored->setAttribute(Qt::WA_DeleteOnClose, false);
+    QCOMPARE(Sessions::loadSession(restored->getDocEngine(), restored->topEditorContainer(), sessionPath),
+        Sessions::LoadResult::Loaded);
+    QVERIFY2(documentTextsOf(restored.get()).contains(text), "the restored document lost characters");
+    QByteArray codec;
+    restored->topEditorContainer()->forEachEditor([&codec](int, int, EditorTabWidget*, EditorNS::Editor* editor) {
+        if (!editor->filePath().isEmpty() || editor->codec() == nullptr)
+            return true;
+        codec = editor->codec()->name();
+        return codec != "UTF-8";
+    });
+    QCOMPARE(codec, QByteArray("ISO-8859-1"));
 }
 
 // Ensures answering "No" to the recovery question discards the backups. Before the fix they stayed, and the next

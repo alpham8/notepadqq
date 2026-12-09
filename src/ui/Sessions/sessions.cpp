@@ -42,6 +42,9 @@
  * -> string language - the display language of the document.
  * -> long int lastModified - optional, last modification date (in msecs since epoch) of the file point to in filePath
  * -> int active - optional, value is "1" if this tab is the open one in the tabview, otherwise "0".
+ * -> string cacheCodec, int cacheBom - optional, encoding of the cache file: UTF-8, or UTF-16 with a byte order mark.
+ *    Sessions of older versions lack them; their cache files are in the encoding of the document.
+ * -> string codec, int bom - optional, with cacheCodec: the document's own encoding, given back to it on restore.
  *
  * */
 
@@ -62,6 +65,10 @@ struct TabData {
     bool customIndent = false;
     bool useTabs = false;
     int tabSize = 0;
+    QString cacheCodec;
+    bool cacheBom = false;
+    QString codec;
+    bool bom = false;
 };
 
 struct ViewData {
@@ -188,6 +195,10 @@ std::vector<TabData> SessionReader::readTabData()
             td.customIndent = attrs.value("customIndent").toInt() != 0;
             td.useTabs = attrs.value("useTabs").toInt() != 0;
             td.tabSize = attrs.value("tabSize").toInt();
+            td.cacheCodec = attrs.value("cacheCodec").toString();
+            td.cacheBom = attrs.value("cacheBom").toInt() != 0;
+            td.codec = attrs.value("codec").toString();
+            td.bom = attrs.value("bom").toInt() != 0;
 
             result.push_back(td);
 
@@ -255,6 +266,13 @@ void SessionWriter::addTabData(const TabData& td)
         attrs.push_back(QXmlStreamAttribute("customIndent", "1"));
         attrs.push_back(QXmlStreamAttribute("useTabs", td.useTabs ? "1" : "0"));
         attrs.push_back(QXmlStreamAttribute("tabSize", QString::number(td.tabSize)));
+    }
+
+    if (!td.cacheCodec.isEmpty()) {
+        attrs.push_back(QXmlStreamAttribute("cacheCodec", td.cacheCodec));
+        attrs.push_back(QXmlStreamAttribute("cacheBom", td.cacheBom ? "1" : "0"));
+        attrs.push_back(QXmlStreamAttribute("codec", td.codec));
+        attrs.push_back(QXmlStreamAttribute("bom", td.bom ? "1" : "0"));
     }
 
     m_writer.writeAttributes(attrs);
@@ -492,7 +510,17 @@ bool writeSession(DocEngine* docEngine,
 
                 td.cacheFilePath = cacheFilePath.toLocalFile();
 
-                if (!docEngine->write(cacheFilePath, snapshot.content)) {
+                // The cache is always Unicode, so that it keeps every character; the document keeps its encoding.
+                DocEngine::DecodedText cached = snapshot.content;
+                const DocEngine::UnicodeEncoding unicode = DocEngine::unicodeEncodingFor(cached.text);
+                cached.codec = unicode.codec;
+                cached.bom = unicode.bom;
+                td.cacheCodec = QString::fromLatin1(unicode.codec->name());
+                td.cacheBom = unicode.bom;
+                td.codec = QString::fromLatin1(snapshot.content.codec->name());
+                td.bom = snapshot.content.bom;
+
+                if (!docEngine->write(cacheFilePath, cached)) {
                     discardGeneration();
                     return false;
                 }
@@ -638,6 +666,11 @@ LoadResult loadSession(DocEngine* docEngine, TopEditorContainer* editorContainer
                                   if (cacheFileExists) {
                                       editor->markDirty();
                                       editor->setLanguageFromFilePath();
+                                      QTextCodec* documentCodec = QTextCodec::codecForName(tab.codec.toLatin1());
+                                      if (!tab.cacheCodec.isEmpty() && documentCodec != nullptr) {
+                                          editor->setCodec(documentCodec);
+                                          editor->setBom(tab.bom);
+                                      }
                                   }
 
                                   // Set the correct dirty/clean icon immediately based on what we already know,
@@ -687,7 +720,10 @@ LoadResult loadSession(DocEngine* docEngine, TopEditorContainer* editorContainer
                                   }
                               });
 
-            if (tab.filePath.isEmpty()) {
+            QTextCodec* cacheCodec = QTextCodec::codecForName(tab.cacheCodec.toLatin1());
+            if (cacheFileExists && cacheCodec != nullptr) {
+                loader.setTextCodec(cacheCodec).setBOM(tab.cacheBom);
+            } else if (tab.filePath.isEmpty()) {
                 loader.setTextCodec(QTextCodec::codecForName("UTF-8")).setBOM(false);
             }
 
