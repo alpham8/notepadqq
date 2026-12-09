@@ -3,6 +3,7 @@
 
 #include "include/uithemepalette.h"
 
+#include <QKeySequence>
 #include <QMap>
 #include <QObject>
 #include <QPair>
@@ -211,6 +212,24 @@ public:
 
 private:
     /**
+     * @brief Shortcuts of the window's actions that the editor pages hand back instead of handling them; see
+     *        EditorNS::Editor::setForwardedShortcuts(). Left out are the actions the page carries out the same way
+     *        itself: undo, redo, cut, copy, paste, delete and select all.
+     * @return One entry per shortcut of each action, in menu order.
+     */
+    QList<QKeySequence> collectForwardedShortcuts() const;
+
+    /** Gives every editor of the window the actions' current shortcuts, if they changed since the last time. */
+    void refreshForwardedShortcuts();
+
+    /**
+     * @brief Runs the action a key pressed in an editor page belongs to.
+     * @param shortcut The key sequence the page handed back; nothing happens unless it is one of the forwarded
+     *                 shortcuts and an enabled action has it.
+     */
+    void triggerActionFor(const QKeySequence& shortcut);
+
+    /**
      * @brief Sets the window title if it changed.
      * @param title New title; the application name if null.
      */
@@ -229,6 +248,7 @@ private:
     bool m_overwrite = false;
     QPair<int, int> m_beginSelectPosition;
     bool m_beginSelectPositionSet = false;
+    QList<QKeySequence> m_forwardedShortcuts;
 };
 
 #endif // EDITORUICONTROLLER_H

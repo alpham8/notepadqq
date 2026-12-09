@@ -258,6 +258,8 @@ void Editor::on_proxyMessageReceived(QString msg, QVariant data)
                 colorFromRgb(colors.value("foreground")),
                 colorFromRgb(colors.value("selection")),
                 colorFromRgb(colors.value("link"))});
+        } else if (msg == "J_EVT_SHORTCUT") {
+            emit shortcutPressed(QKeySequence::fromString(data.toString(), QKeySequence::PortableText));
         }
     });
 }
@@ -537,6 +539,89 @@ void Editor::setIndentGuidesVisible(bool visible)
 
 void Editor::setWrapSymbolVisible(bool visible)
 { asyncSendMessageWithResultP("C_CMD_SHOW_WRAP_SYMBOL", visible); }
+
+namespace {
+
+/** Qt's modifier for the key CodeMirror calls "Ctrl": on macOS Qt reports the Control key as Meta. */
+#ifdef Q_OS_MACOS
+constexpr Qt::KeyboardModifier kCodeMirrorCtrlModifier = Qt::MetaModifier;
+constexpr Qt::KeyboardModifier kCodeMirrorCmdModifier = Qt::ControlModifier;
+#else
+constexpr Qt::KeyboardModifier kCodeMirrorCtrlModifier = Qt::ControlModifier;
+constexpr Qt::KeyboardModifier kCodeMirrorCmdModifier = Qt::MetaModifier;
+#endif
+
+/** Number of function keys CodeMirror names. */
+constexpr int kFunctionKeyCount = 12;
+
+/**
+ * @brief CodeMirror's name of a key without modifiers.
+ * @param key A Qt::Key.
+ * @return The name, such as "U", "F5" or "PageDown"; empty for keys whose name depends on the keyboard layout.
+ */
+QString codeMirrorKeyName(int key)
+{
+    static const QHash<int, QString> kNamedKeys = {{Qt::Key_Up, "Up"},
+        {Qt::Key_Down, "Down"},
+        {Qt::Key_Left, "Left"},
+        {Qt::Key_Right, "Right"},
+        {Qt::Key_Home, "Home"},
+        {Qt::Key_End, "End"},
+        {Qt::Key_PageUp, "PageUp"},
+        {Qt::Key_PageDown, "PageDown"},
+        {Qt::Key_Insert, "Insert"},
+        {Qt::Key_Delete, "Delete"},
+        {Qt::Key_Backspace, "Backspace"},
+        {Qt::Key_Tab, "Tab"},
+        {Qt::Key_Return, "Enter"},
+        {Qt::Key_Enter, "Enter"},
+        {Qt::Key_Escape, "Esc"},
+        {Qt::Key_Space, "Space"}};
+
+    if ((key >= Qt::Key_A && key <= Qt::Key_Z) || (key >= Qt::Key_0 && key <= Qt::Key_9))
+        return QString(QChar(key));
+    if (key >= Qt::Key_F1 && key < Qt::Key_F1 + kFunctionKeyCount)
+        return QStringLiteral("F%1").arg(key - Qt::Key_F1 + 1);
+    return kNamedKeys.value(key);
+}
+
+/**
+ * @brief CodeMirror's name of a key combination, such as "Shift-Ctrl-U".
+ * @param combination Key and modifiers, as a QKeySequence holds them.
+ * @return The name; empty if CodeMirror's name of the key depends on the keyboard layout.
+ */
+QString codeMirrorKeyName(QKeyCombination combination)
+{
+    QString name = codeMirrorKeyName(combination.key());
+    if (name.isEmpty())
+        return name;
+
+    const Qt::KeyboardModifiers modifiers = combination.keyboardModifiers();
+    if (modifiers.testFlag(Qt::ShiftModifier))
+        name.prepend("Shift-");
+    if (modifiers.testFlag(kCodeMirrorCmdModifier))
+        name.prepend("Cmd-");
+    if (modifiers.testFlag(kCodeMirrorCtrlModifier))
+        name.prepend("Ctrl-");
+    if (modifiers.testFlag(Qt::AltModifier))
+        name.prepend("Alt-");
+    return name;
+}
+
+} // namespace
+
+void Editor::setForwardedShortcuts(const QList<QKeySequence>& shortcuts)
+{
+    QVariantMap keys;
+    for (const QKeySequence& shortcut : shortcuts) {
+        if (shortcut.count() != 1)
+            continue;
+        const QString name = codeMirrorKeyName(shortcut[0]);
+        if (!name.isEmpty())
+            keys.insert(name, shortcut.toString(QKeySequence::PortableText));
+    }
+    asyncSendMessageWithResultP("C_CMD_SET_FORWARDED_SHORTCUTS", keys);
+}
 
 void Editor::setMathEnabled(const bool enabled)
 { asyncSendMessageWithResultP("C_CMD_ENABLE_MATH", enabled); }
