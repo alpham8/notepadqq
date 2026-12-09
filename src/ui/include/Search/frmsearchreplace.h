@@ -48,6 +48,13 @@ public:
 protected:
     void keyPressEvent(QKeyEvent* evt);
 
+    /**
+     * @brief Gives the focus back to the main window and its current editor when the search window is closed or
+     *        hidden; window managers do not always do so for a window of the same application.
+     * @param event The hide event; a spontaneous one (the window manager minimizing) changes nothing.
+     */
+    void hideEvent(QHideEvent* event) override;
+
 signals:
     void toggleAdvancedSearch();
 
