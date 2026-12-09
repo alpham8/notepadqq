@@ -93,7 +93,10 @@ QSharedPointer<QCommandLineParser> Notepadqq::getCommandLineArgumentsParser(cons
     QCommandLineOption setCol({"c", "column"}, QObject::tr("Open file at specified column."), "column", "0");
     parser->addOption(setCol);
 
-    QCommandLineOption allowRootOption("allow-root", QObject::tr("Allows Notepadqq to be run as root."));
+    // Still accepted so that existing scripts do not fail on an unknown option; Notepadqq refuses to run as root
+    // anyway.
+    QCommandLineOption allowRootOption("allow-root", QString());
+    allowRootOption.setFlags(QCommandLineOption::HiddenFromHelp);
     parser->addOption(allowRootOption);
 
     QCommandLineOption printDebugOption("print-debug-info", QObject::tr("Print system information for debugging."));
