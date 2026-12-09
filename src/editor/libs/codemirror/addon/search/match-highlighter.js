@@ -129,25 +129,20 @@
       var selection = cm.getRange(from, to)
       if (state.options.trim) selection = selection.replace(/^\s+|\s+$/g, "")
       if (selection.length >= state.options.minChars)
-        addOverlay(cm, selection, false, state.options.style);
+        addOverlay(cm, selection, state.options.wordsOnly ? wordChar : false, state.options.style);
     });
   }
 
+  // Notepadqq: letters and digits of every script count as word characters, not only ASCII ones (\w).
+  var wordChar = /[\p{L}\p{M}\p{N}_]/u;
+
   function isWord(cm, from, to) {
     var str = cm.getRange(from, to);
-    if (str.match(/^\w+$/) !== null) {
-        if (from.ch > 0) {
-            var pos = {line: from.line, ch: from.ch - 1};
-            var chr = cm.getRange(pos, from);
-            if (chr.match(/\W/) === null) return false;
-        }
-        if (to.ch < cm.getLine(from.line).length) {
-            var pos = {line: to.line, ch: to.ch + 1};
-            var chr = cm.getRange(to, pos);
-            if (chr.match(/\W/) === null) return false;
-        }
-        return true;
-    } else return false;
+    if (!/^[\p{L}\p{M}\p{N}_]+$/u.test(str)) return false;
+    var line = cm.getLine(from.line);
+    if (from.ch > 0 && wordChar.test(line.charAt(from.ch - 1))) return false;
+    if (to.ch < line.length && wordChar.test(line.charAt(to.ch))) return false;
+    return true;
   }
 
   function boundariesAround(stream, re) {
