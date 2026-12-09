@@ -12,6 +12,7 @@ QTimer BackupService::s_autosaveTimer;
 bool BackupService::s_autosaveEnabled = false;
 bool BackupService::s_backupRunning = false;
 std::set<BackupService::WindowData> BackupService::s_backupWindowData;
+QStringList BackupService::s_restoredBackupDirs;
 
 void BackupService::executeBackup()
 {
@@ -42,6 +43,8 @@ QtPromise::QPromise<std::shared_ptr<std::set<BackupService::WindowData>>> Backup
         const std::size_t windowIndex = windows->size() - 1;
 
         wnd->topEditorContainer()->forEachEditor([&](int, int, EditorTabWidget*, Editor* ed) {
+            if (ed->isLoading)
+                (*windows)[windowIndex].loading = true;
             auto& editors = (*windows)[windowIndex].editors;
             editors.push_back(std::make_pair(ed, -1));
             const std::size_t editorIndex = editors.size() - 1;
@@ -60,8 +63,6 @@ QtPromise::QPromise<std::shared_ptr<std::set<BackupService::WindowData>>> Backup
 
 QtPromise::QPromise<void> BackupService::writeChangedBackups(const std::set<WindowData>& newData)
 {
-    const auto& backupPath = PersistentCache::backupDirPath();
-
     std::set<WindowData> temp;
     auto savedData = std::make_shared<std::set<WindowData>>();
     QVector<QtPromise::QPromise<void>> writes;
@@ -82,11 +83,8 @@ QtPromise::QPromise<void> BackupService::writeChangedBackups(const std::set<Wind
         newData.end(),
         std::inserter(temp, temp.end()));
 
-    for (const auto& item : temp) {
-        const auto ptrToInt = reinterpret_cast<uintptr_t>(item.ptr);
-        const QString cachePath = backupPath + QString("/window_%1").arg(ptrToInt);
-        QDir(cachePath).removeRecursively();
-    }
+    for (const auto& item : temp)
+        QDir(backupDirOf(item.ptr)).removeRecursively();
 
     // Find all newly created windows and create their backups
     temp.clear();
@@ -96,8 +94,10 @@ QtPromise::QPromise<void> BackupService::writeChangedBackups(const std::set<Wind
         s_backupWindowData.end(),
         std::inserter(temp, temp.end()));
 
-    for (const auto& item : temp)
-        writeAndRemember(item);
+    for (const auto& item : temp) {
+        if (!item.loading)
+            writeAndRemember(item);
+    }
 
     // Find all persisting windows and re-check whether to save them
     temp.clear();
@@ -110,9 +110,10 @@ QtPromise::QPromise<void> BackupService::writeChangedBackups(const std::set<Wind
     for (const auto& oldItem : temp) { // oldItem is always from the first set (s_backupWindowData)
         const auto& newItem = *newData.find(oldItem);
 
-        // If oldItem and newItem are fully equal, their contents haven't changed and need not be backed up...
-        if (oldItem.isFullyEqual(newItem)) {
-            savedData->insert(newItem);
+        // If oldItem and newItem are fully equal, their contents haven't changed and need not be backed up. A window
+        // that is still loading keeps its previous backup until its text is complete...
+        if (oldItem.isFullyEqual(newItem) || newItem.loading) {
+            savedData->insert(oldItem);
             continue;
         }
 
@@ -120,7 +121,33 @@ QtPromise::QPromise<void> BackupService::writeChangedBackups(const std::set<Wind
         writeAndRemember(newItem);
     }
 
-    return QtPromise::all(writes).then([savedData]() { s_backupWindowData = *savedData; });
+    QStringList currentDirs;
+    bool anyLoading = false;
+    for (const auto& item : newData) {
+        currentDirs.append(backupDirOf(item.ptr));
+        anyLoading = anyLoading || item.loading;
+    }
+
+    return QtPromise::all(writes).then([savedData, currentDirs, anyLoading, windowCount = newData.size()]() {
+        s_backupWindowData = *savedData;
+        if (!anyLoading && savedData->size() == windowCount)
+            removeRestoredBackups(currentDirs);
+    });
+}
+
+void BackupService::removeRestoredBackups(const QStringList& currentDirs)
+{
+    for (const QString& dir : std::as_const(s_restoredBackupDirs)) {
+        if (!currentDirs.contains(dir))
+            QDir(dir).removeRecursively();
+    }
+    s_restoredBackupDirs.clear();
+}
+
+QString BackupService::backupDirOf(const MainWindow* window)
+{
+    const auto ptrToInt = reinterpret_cast<uintptr_t>(window);
+    return QDir::cleanPath(QDir(PersistentCache::backupDirPath()).absoluteFilePath(QString("window_%1").arg(ptrToInt)));
 }
 
 QtPromise::QPromise<bool> BackupService::writeBackup(MainWindow* wnd)
@@ -131,10 +158,8 @@ QtPromise::QPromise<bool> BackupService::writeBackup(MainWindow* wnd)
 
     // Save this MainWindow as a session inside the autosave path.
     // MainWindow's address is used to have a unique path name.
-    const auto& backupPath = PersistentCache::backupDirPath();
-    const auto ptrToInt = reinterpret_cast<uintptr_t>(wnd);
-    const QString cachePath = backupPath + QString("/window_%1").arg(ptrToInt);
-    const QString sessPath = backupPath + QString("/window_%1/window.xml").arg(ptrToInt);
+    const QString cachePath = backupDirOf(wnd);
+    const QString sessPath = cachePath + "/window.xml";
 
     TopEditorContainer* topEdCon = wnd->topEditorContainer();
     if (topEdCon == nullptr) {
@@ -163,11 +188,14 @@ bool BackupService::restoreFromBackup()
         QMessageBox::Yes | QMessageBox::No,
         QMessageBox::Yes);
 
-    if (ret == QMessageBox::No)
+    if (ret == QMessageBox::No) {
+        clearBackupData();
         return false;
+    }
 
     for (const auto& dirInfo : dirs) {
         const auto sessPath = dirInfo.filePath() + "/window.xml";
+        s_restoredBackupDirs.append(QDir::cleanPath(dirInfo.absoluteFilePath()));
 
         MainWindow* wnd = new MainWindow(QStringList(), nullptr);
         Sessions::loadSession(wnd->getDocEngine(), wnd->topEditorContainer(), sessPath);
@@ -235,6 +263,7 @@ void BackupService::clearBackupData()
         backupDir.removeRecursively();
 
     s_backupWindowData.clear();
+    s_restoredBackupDirs.clear();
 }
 
 void BackupService::pause()
