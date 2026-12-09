@@ -105,6 +105,8 @@ private Q_SLOTS:
     void sessionSaveRunsWithoutNestedEventLoop();
     void closingTabWhileSessionSavesIsSafe();
     void autosaveWritesAndRemovesBackup();
+    void savingUnencodableTextAsks_data();
+    void savingUnencodableTextAsks();
     void crashRecoveryRestoresEachWindowOnce();
     void decliningCrashRecoveryDiscardsBackups();
     void loadingSessionReportsUnreadableFile();
@@ -1813,6 +1815,67 @@ void NotepadqqTest::settingAsideSessionKeepsItsCache()
 
     QCOMPARE(fileText(kept + "/tabCache/generation/new 1.txt"), QString("unsaved text"));
     QVERIFY(QFileInfo::exists(kept + "/session.xml"));
+}
+
+void NotepadqqTest::savingUnencodableTextAsks_data()
+{
+    QTest::addColumn<QString>("answer");
+    QTest::addColumn<bool>("saved");
+    QTest::addColumn<QByteArray>("fileContent");
+
+    QTest::newRow("save as UTF-8") << "Save as UTF-8" << true << QByteArray("Preis: 5 \xE2\x82\xAC\n");
+    QTest::newRow("cancel") << "Cancel" << false << QByteArray();
+}
+
+// Ensures saving asks before characters get lost that the document's encoding cannot represent. Before the fix "€"
+// in an ISO-8859-1 document was silently written as "?".
+void NotepadqqTest::savingUnencodableTextAsks()
+{
+    QFETCH(QString, answer);
+    QFETCH(bool, saved);
+    QFETCH(QByteArray, fileContent);
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath("price.txt");
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    EditorNS::Editor* editor = window->currentEditor();
+    editor->setCodec(QTextCodec::codecForName("ISO-8859-1"));
+    auto typing = editor->setValue("Preis: 5 €\n");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+
+    QStringList boxTexts;
+    QTimer answerer;
+    connect(&answerer, &QTimer::timeout, this, [&boxTexts, answer] {
+        auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (box == nullptr || !box->isVisible())
+            return;
+        boxTexts.append(box->text());
+        for (QAbstractButton* button : box->buttons()) {
+            if (button->text().remove('&') == answer) {
+                button->click();
+                return;
+            }
+        }
+    });
+    answerer.start(10);
+
+    const std::optional<int> result = answerOf(
+        window->getDocEngine()->saveDocument(tabWidget, tabWidget->indexOf(editor), QUrl::fromLocalFile(path)));
+
+    QCOMPARE(boxTexts.size(), 1);
+    QVERIFY2(boxTexts.first().contains("ISO-8859-1"), qPrintable(boxTexts.first()));
+    QCOMPARE(result.value_or(-1),
+        static_cast<int>(saved ? DocEngine::saveFileResult_Saved : DocEngine::saveFileResult_Canceled));
+    QFile file(path);
+    QCOMPARE(file.exists(), saved);
+    if (saved) {
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), fileContent);
+        QCOMPARE(QByteArray(editor->codec()->name()), QByteArray("UTF-8"));
+    }
 }
 
 // Ensures the autosave, which now collects the editor states without waiting, still writes a backup of a window with
