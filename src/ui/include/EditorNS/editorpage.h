@@ -18,12 +18,12 @@ class EditorPage : public QWebEnginePage {
     Q_OBJECT
 public:
     /**
-     * @param editorUrl Address of the editor page. Navigations to it are allowed with any query and fragment.
+     * @param editorUrl Address of the editor page. Navigations to it are allowed with any query and fragment, and with
+     *                  "." and ".." in its path resolved.
      * @param parent Owner of the page, usually the web view that shows it.
      */
     EditorPage(const QUrl& editorUrl, QObject* parent);
 
-protected:
     /**
      * @brief Allows a navigation only if it leads to the editor page; logs every other one.
      * @param url Address the page would navigate to.
