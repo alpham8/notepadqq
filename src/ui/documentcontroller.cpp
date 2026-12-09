@@ -622,6 +622,7 @@ void DocumentController::documentSaved(EditorTabWidget* tabWidget, int tab)
     editor->removeBanner("fileremoved");
     if (editor == m_window.currentEditor())
         m_window.ui->actionRename->setEnabled(true);
+    addRecentDocument(editor->filePath());
 }
 
 void DocumentController::documentReloaded(EditorTabWidget* tabWidget, int tab)
@@ -639,23 +640,26 @@ void DocumentController::documentLoaded(
     EditorTabWidget* tabWidget, int tab, bool wasAlreadyOpened, bool updateRecentDocs)
 {
     EditorNS::Editor* editor = tabWidget->editor(tab);
-    constexpr int maxRecentEntries = 10;
-    if (updateRecentDocs) {
-        const QUrl newUrl = editor->filePath();
-        QList<QVariant> recentDocs = m_settings.General.getRecentDocuments();
-        recentDocs.insert(0, QVariant(newUrl));
-        for (qsizetype i = recentDocs.count() - 1; i >= 1; --i) {
-            if (newUrl == recentDocs[i].toUrl())
-                recentDocs.removeAt(i);
-        }
-        while (recentDocs.count() > maxRecentEntries)
-            recentDocs.removeLast();
-        m_settings.General.setRecentDocuments(recentDocs);
-        m_window.updateRecentDocsInMenu();
-    }
+    if (updateRecentDocs)
+        addRecentDocument(editor->filePath());
 
     if (!wasAlreadyOpened && m_settings.General.getWarnForDifferentIndentation())
         m_window.checkIndentationMode(editor);
+}
+
+void DocumentController::addRecentDocument(const QUrl& url)
+{
+    constexpr int maxRecentEntries = 10;
+    QList<QVariant> recentDocs = m_settings.General.getRecentDocuments();
+    recentDocs.insert(0, QVariant(url));
+    for (qsizetype i = recentDocs.count() - 1; i >= 1; --i) {
+        if (url == recentDocs[i].toUrl())
+            recentDocs.removeAt(i);
+    }
+    while (recentDocs.count() > maxRecentEntries)
+        recentDocs.removeLast();
+    m_settings.General.setRecentDocuments(recentDocs);
+    m_window.updateRecentDocsInMenu();
 }
 
 void DocumentController::reloadCurrentDocument()
