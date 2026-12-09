@@ -114,6 +114,7 @@ private Q_SLOTS:
     void savingUnencodableTextAsks();
     void crashRecoveryRestoresEachWindowOnce();
     void decliningCrashRecoveryDiscardsBackups();
+    void unreadableBackupIsKeptNotRestored();
     void loadingSessionReportsUnreadableFile();
     void settingAsideSessionKeepsItsCache();
     void keyGrabberReportsFirstConflictInMenuOrder();
@@ -2131,6 +2132,54 @@ void NotepadqqTest::decliningCrashRecoveryDiscardsBackups()
     QVERIFY(!BackupService::restoreFromBackup());
     QVERIFY(windowsOpenedSince(before).isEmpty());
     QVERIFY(!QDir(backupPath).exists());
+}
+
+// Ensures a backup that cannot be loaded neither replaces the saved session nor gets lost. Before the fix the recovery
+// counted as done as soon as a backup directory existed: an empty window opened instead of the saved session, and its
+// next save deleted the session's cached tabs, while the unreadable backup went at the next proper shutdown.
+void NotepadqqTest::unreadableBackupIsKeptNotRestored()
+{
+    const QString backupPath = PersistentCache::backupDirPath();
+    QDir(backupPath).removeRecursively();
+    // A window that crashed while its backup was written: the cached text is there, window.xml is not.
+    const QString brokenDir = QDir(backupPath).filePath("window_1");
+    QVERIFY(QDir().mkpath(brokenDir));
+    QFile cached(brokenDir + "/new 1.txt");
+    QVERIFY(cached.open(QIODevice::WriteOnly));
+    cached.write("text in a broken backup");
+    cached.close();
+    const QDir configDir = QFileInfo(backupPath).dir();
+    const auto removeKept = qScopeGuard([&configDir] {
+        for (const QString& kept : configDir.entryList(QStringList("unreadableBackup-*"), QDir::Dirs))
+            QDir(configDir.filePath(kept)).removeRecursively();
+    });
+
+    // Answers the recovery question with "Yes" and acknowledges the warning that follows.
+    QStringList boxTexts;
+    QTimer answerer;
+    connect(&answerer, &QTimer::timeout, this, [&boxTexts] {
+        auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (box == nullptr || !box->isVisible())
+            return;
+        boxTexts.append(box->text());
+        QAbstractButton* button =
+            box->button(QMessageBox::Yes) ? box->button(QMessageBox::Yes) : box->button(QMessageBox::Ok);
+        if (button != nullptr)
+            button->click();
+    });
+    answerer.start(10);
+    const QList<MainWindow*> before = MainWindow::instances();
+
+    QVERIFY(!BackupService::restoreFromBackup());
+
+    const QList<MainWindow*> opened = windowsOpenedSince(before);
+    qDeleteAll(opened);
+    QVERIFY(opened.isEmpty());
+    QCOMPARE(boxTexts.size(), 2);
+    QVERIFY(!QFileInfo::exists(brokenDir));
+    const QStringList kept = configDir.entryList(QStringList("unreadableBackup-*"), QDir::Dirs);
+    QCOMPARE(kept.size(), 1);
+    QCOMPARE(fileText(configDir.filePath(kept.first() + "/window_1/new 1.txt")), QString("text in a broken backup"));
 }
 
 // Ensures switching tabs does not run a nested event loop for the window title, and the title still marks a document
