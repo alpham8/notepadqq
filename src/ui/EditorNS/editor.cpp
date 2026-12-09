@@ -2,6 +2,7 @@
 
 #include "include/EditorNS/bannerbasicmessage.h"
 #include "include/EditorNS/defer.h"
+#include "include/EditorNS/editorpage.h"
 #include "include/notepadqq.h"
 #include "include/nqqsettings.h"
 
@@ -86,6 +87,7 @@ void Editor::fullConstructor(const Theme& theme)
 
     m_pageUrl = QUrl("file://" + htmlFile);
     m_pageUrl.setQuery(query);
+    m_webView->setPage(new EditorPage(m_pageUrl, m_webView));
 
     QWebChannel* channel = new QWebChannel(this);
     m_webView->page()->setWebChannel(channel);
