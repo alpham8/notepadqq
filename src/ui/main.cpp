@@ -31,6 +31,7 @@ void keepUnreadableSession(QWidget* parent);
 int main(int argc, char* argv[])
 {
     QTranslator translator;
+    QTranslator qtTranslator;
 #ifdef QT_DEBUG
     QElapsedTimer __aet_timer;
     __aet_timer.start();
@@ -84,6 +85,8 @@ int main(int argc, char* argv[])
             QString("_"),
             QString(":/translations"))) {
         a.installTranslator(&translator);
+        if (Notepadqq::loadQtTranslation(&qtTranslator, langCode))
+            a.installTranslator(&qtTranslator);
     } else {
         settings.General.setLocalization("en");
     }
