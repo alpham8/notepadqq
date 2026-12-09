@@ -122,6 +122,7 @@ private Q_SLOTS:
     void loadingSessionReportsUnreadableFile();
     void settingAsideSessionKeepsItsCache();
     void sessionCacheKeepsCharactersOfLegacyEncoding();
+    void restoredUntitledTabKeepsItsName();
     void keyGrabberReportsFirstConflictInMenuOrder();
     void writeFromStringWritesUtf8BomOnRequest_data();
     void writeFromStringWritesUtf8BomOnRequest();
@@ -2214,6 +2215,40 @@ void NotepadqqTest::sessionCacheKeepsCharactersOfLegacyEncoding()
         return codec != "UTF-8";
     });
     QCOMPARE(codec, QByteArray("ISO-8859-1"));
+}
+
+// Ensures an untitled document keeps its tab name across a restart. Before the fix the session gave every untitled
+// tab a new name, so "new 3" came back as "new 2" next to the start-up tab "new 1".
+void NotepadqqTest::restoredUntitledTabKeepsItsName()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString sessionPath = directory.filePath("session.xml");
+    const QString cacheDir = directory.filePath("tabCache");
+    {
+        const auto window = std::make_unique<MainWindow>(QStringList());
+        window->setAttribute(Qt::WA_DeleteOnClose, false);
+        EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+        const int tab = window->getDocEngine()->addNewDocument("new 3", true, tabWidget);
+        auto typing = tabWidget->editor(tab)->setValue("third document");
+        QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+        QVERIFY(
+            answerOf(Sessions::saveSession(window->getDocEngine(), window->topEditorContainer(), sessionPath, cacheDir))
+                .value_or(false));
+    }
+
+    const auto restored = std::make_unique<MainWindow>(QStringList());
+    restored->setAttribute(Qt::WA_DeleteOnClose, false);
+    QCOMPARE(Sessions::loadSession(restored->getDocEngine(), restored->topEditorContainer(), sessionPath),
+        Sessions::LoadResult::Loaded);
+    QVERIFY(documentTextsOf(restored.get()).contains("third document"));
+    QStringList titles;
+    restored->topEditorContainer()->forEachEditor(
+        [&titles](int, int tab, EditorTabWidget* tabWidget, EditorNS::Editor*) {
+            titles.append(tabWidget->tabText(tab));
+            return true;
+        });
+    QVERIFY2(titles.contains("new 3"), qPrintable(titles.join(", ")));
 }
 
 // Ensures answering "No" to the recovery question discards the backups. Before the fix they stayed, and the next

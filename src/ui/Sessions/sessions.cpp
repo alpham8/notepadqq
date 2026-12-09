@@ -45,6 +45,7 @@
  * -> string cacheCodec, int cacheBom - optional, encoding of the cache file: UTF-8, or UTF-16 with a byte order mark.
  *    Sessions of older versions lack them; their cache files are in the encoding of the document.
  * -> string codec, int bom - optional, with cacheCodec: the document's own encoding, given back to it on restore.
+ * -> string title - optional, the tab title of a document without a file, such as "new 3"; kept on restore.
  *
  * */
 
@@ -69,6 +70,7 @@ struct TabData {
     bool cacheBom = false;
     QString codec;
     bool bom = false;
+    QString title;
 };
 
 struct ViewData {
@@ -199,6 +201,7 @@ std::vector<TabData> SessionReader::readTabData()
             td.cacheBom = attrs.value("cacheBom").toInt() != 0;
             td.codec = attrs.value("codec").toString();
             td.bom = attrs.value("bom").toInt() != 0;
+            td.title = attrs.value("title").toString();
 
             result.push_back(td);
 
@@ -267,6 +270,9 @@ void SessionWriter::addTabData(const TabData& td)
         attrs.push_back(QXmlStreamAttribute("useTabs", td.useTabs ? "1" : "0"));
         attrs.push_back(QXmlStreamAttribute("tabSize", QString::number(td.tabSize)));
     }
+
+    if (!td.title.isEmpty())
+        attrs.push_back(QXmlStreamAttribute("title", td.title));
 
     if (!td.cacheCodec.isEmpty()) {
         attrs.push_back(QXmlStreamAttribute("cacheCodec", td.cacheCodec));
@@ -531,6 +537,8 @@ bool writeSession(DocEngine* docEngine,
             // Else tab is an opened unmodified file, we don't have to do anything special.
 
             td.filePath = !isOrphan ? editor->filePath().toLocalFile() : "";
+            if (isOrphan)
+                td.title = tabWidget->tabText(j);
 
             // Finally save other misc information about the tab.
             const auto& cursorPos = snapshot.cursorPosition;
@@ -745,7 +753,7 @@ LoadResult loadSession(DocEngine* docEngine, TopEditorContainer* editorContainer
             }
             QString tabText;
             if (tab.filePath.isEmpty()) {
-                tabText = docEngine->getNewDocumentName();
+                tabText = tab.title.isEmpty() ? docEngine->getNewDocumentName() : tab.title;
             } else {
                 tabText = tabW->generateTabTitleForUrl(QUrl(tab.filePath));
             }
