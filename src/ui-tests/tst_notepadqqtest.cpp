@@ -2205,7 +2205,8 @@ static QStringList documentTextsOf(MainWindow* window)
     });
     const auto loading = [&editors] {
         return std::any_of(editors.begin(), editors.end(), [](const QPointer<EditorNS::Editor>& editor) {
-            return editor && editor->isLoading;
+            const EditorNS::Editor* alive = editor.data();
+            return alive != nullptr && alive->isLoading;
         });
     };
     if (!waitUntil([&loading] { return !loading(); }, kEditorPageTimeoutMs))
