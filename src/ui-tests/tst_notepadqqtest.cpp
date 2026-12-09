@@ -1,4 +1,5 @@
 #include "include/EditorNS/editor.h"
+#include "include/EditorNS/editorpage.h"
 #include "include/Extensions/Stubs/editorstub.h"
 #include "include/Extensions/extension.h"
 #include "include/Extensions/extensionproblems.h"
@@ -173,6 +174,7 @@ private Q_SLOTS:
     void editingWhileSavingAsRootKeepsDocumentDirty();
     void failedEditorPageShowsBannerUntilReloaded();
     void editorPageDoesNotFollowLinks();
+    void editorPageAcceptsItsResolvedAddress();
     void mathRenderingDropsScriptLinks();
     void extensionGetsAnswersOfPromiseMethods();
     void extensionCannotCallMethodReturningUnknownType();
@@ -2887,6 +2889,20 @@ void NotepadqqTest::editorPageDoesNotFollowLinks()
     QVERIFY(!waitUntil([&urlChanges] { return !urlChanges.isEmpty(); }, 2000));
     QCOMPARE(view->url(), editorPage);
     QVERIFY(waitForEditorPage(editor));
+}
+
+// Ensures the editor page is not refused its own address when that address contains "..". On macOS, and on Linux for
+// an installed build, the page lives below "<program dir>/../…"; Chromium navigates to the resolved path, and before
+// the fix the comparison refused it, so the editor stayed empty.
+void NotepadqqTest::editorPageAcceptsItsResolvedAddress()
+{
+    EditorNS::EditorPage page(QUrl("file:///usr/bin/../share/notepadqq/editor/index.html?themeName=default"), nullptr);
+
+    QVERIFY(page.acceptNavigationRequest(QUrl("file:///usr/share/notepadqq/editor/index.html?themeName=default"),
+        QWebEnginePage::NavigationTypeTyped,
+        true));
+    QVERIFY(!page.acceptNavigationRequest(
+        QUrl("file:///usr/share/notepadqq/other.html"), QWebEnginePage::NavigationTypeLinkClicked, true));
 }
 
 // Ensures rendered math cannot carry script links. File content in comments is rendered with MathJax, and \href

@@ -6,8 +6,11 @@ namespace EditorNS {
 
 namespace {
 
-/** The parts of an address that identify a page; query and fragment only parameterise it. */
-constexpr QUrl::FormattingOptions kPageOnly = QUrl::RemoveQuery | QUrl::RemoveFragment;
+/**
+ * The parts of an address that identify a page; query and fragment only parameterise it. Path segments are
+ * normalised: the editor page's address can contain "..", which Chromium resolves before it navigates.
+ */
+constexpr QUrl::FormattingOptions kPageOnly = QUrl::RemoveQuery | QUrl::RemoveFragment | QUrl::NormalizePathSegments;
 
 } // namespace
 
