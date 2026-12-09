@@ -112,6 +112,7 @@ private Q_SLOTS:
     void newDocumentsTakeLowestFreeNumber();
     void savingUnencodableTextAsks_data();
     void savingUnencodableTextAsks();
+    void unicodeFallbackPrefersUtf8();
     void crashRecoveryRestoresEachWindowOnce();
     void decliningCrashRecoveryDiscardsBackups();
     void unreadableBackupIsKeptNotRestored();
@@ -1977,6 +1978,20 @@ void NotepadqqTest::changingFontRefreshesEditor()
 
     QVERIFY(waitUntil(
         [editor] { return evaluateInEditor(editor, "String(window.nqqTestRefreshes > 0)") == "true"; }, 5000));
+}
+
+// Ensures the encoding chosen for "Save as UTF-8" is UTF-8 whenever UTF-8 can represent the text, and UTF-16 with a
+// byte order mark only for text that not even UTF-8 can represent, such as an unpaired surrogate.
+void NotepadqqTest::unicodeFallbackPrefersUtf8()
+{
+    const DocEngine::UnicodeEncoding ordinary = DocEngine::unicodeEncodingFor("Preis: 5 € 漢字");
+    QCOMPARE(QByteArray(ordinary.codec->name()), QByteArray("UTF-8"));
+    QVERIFY(!ordinary.bom);
+
+    const QString unpairedSurrogate = QString("a") + QChar(0xD800) + QString("b");
+    const DocEngine::UnicodeEncoding fallback = DocEngine::unicodeEncodingFor(unpairedSurrogate);
+    QVERIFY(DocEngine::isUtf16Codec(fallback.codec));
+    QVERIFY(fallback.bom);
 }
 
 // Ensures the autosave, which now collects the editor states without waiting, still writes a backup of a window with
