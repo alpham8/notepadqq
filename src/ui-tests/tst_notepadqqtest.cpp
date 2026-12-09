@@ -3011,12 +3011,15 @@ void NotepadqqTest::failedEditorPageShowsBannerUntilReloaded()
     const auto window = std::make_unique<MainWindow>(QStringList());
     window->setAttribute(Qt::WA_DeleteOnClose, false);
     EditorNS::Editor* editor = window->currentEditor();
-    auto* view = editor->findChild<QWebEngineView*>();
-    QVERIFY(view != nullptr);
+    QVERIFY(waitForEditorPage(editor));
+    auto* watch = editor->findChild<EditorNS::EditorPageWatch*>();
+    QVERIFY(watch != nullptr);
 
-    // Points the page at a file that does not exist, as in a broken installation.
-    view->setUrl(QUrl::fromLocalFile(QDir::temp().filePath("notepadqq-missing-editor-page.html")));
-    QTRY_VERIFY_WITH_TIMEOUT(editor->findChild<QWidget*>("editorpagefailed") != nullptr, pageTimeoutMs);
+    // Reports a page that could not be loaded, as in a broken installation. Pointing the view at a missing file no
+    // longer works for this: the editor page refuses to navigate anywhere else, and only on Linux does Qt then report
+    // a failed load.
+    watch->pageLoaded(false);
+    QVERIFY(editor->findChild<QWidget*>("editorpagefailed") != nullptr);
 
     QPushButton* reload = nullptr;
     for (QPushButton* button : editor->findChild<QWidget*>("editorpagefailed")->findChildren<QPushButton*>()) {
