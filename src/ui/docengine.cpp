@@ -804,6 +804,14 @@ bool DocEngine::canEncode(const QTextCodec* codec, const QString& text)
     return state.invalidChars == 0;
 }
 
+DocEngine::UnicodeEncoding DocEngine::unicodeEncodingFor(const QString& text)
+{
+    QTextCodec* utf8 = QTextCodec::codecForName("UTF-8");
+    if (canEncode(utf8, text))
+        return {utf8, false};
+    return {QTextCodec::codecForName("UTF-16"), true};
+}
+
 bool DocEngine::isUtf16Codec(const QTextCodec* codec)
 {
     const int mib = codec->mibEnum();
@@ -1041,11 +1049,17 @@ QtPromise::QPromise<int> DocEngine::saveDocument(EditorTabWidget* tabWidget, int
                     return QtPromise::QPromise<int>::resolve(DocEngine::saveFileResult_Canceled);
                 }
                 if (choice == UnencodableChoice::SaveAsUtf8) {
-                    save.content.codec = QTextCodec::codecForName("UTF-8");
-                    save.content.bom = false;
+                    const UnicodeEncoding unicode = unicodeEncodingFor(content.text);
+                    if (isUtf16Codec(unicode.codec)) {
+                        self->tellSavedAsUtf16(pending.outFileName.toLocalFile());
+                        if (!self || !save.editor || !save.tabWidget)
+                            return QtPromise::QPromise<int>::resolve(DocEngine::saveFileResult_Canceled);
+                    }
+                    save.content.codec = unicode.codec;
+                    save.content.bom = unicode.bom;
                     if (!save.copy) {
-                        save.editor->setCodec(save.content.codec);
-                        save.editor->setBom(false);
+                        save.editor->setCodec(unicode.codec);
+                        save.editor->setBom(unicode.bom);
                     }
                 }
             }
@@ -1113,6 +1127,16 @@ DocEngine::UnencodableChoice DocEngine::askAboutUnencodableText(const QString& f
     } else {
         return UnencodableChoice::Cancel;
     }
+}
+
+void DocEngine::tellSavedAsUtf16(const QString& fileName)
+{
+    QMessageBox msgBox;
+    msgBox.setWindowTitle(QCoreApplication::applicationName());
+    msgBox.setIcon(QMessageBox::Information);
+    msgBox.setText(tr("\"%1\" is saved as UTF-16, because not even UTF-8 can represent its text.").arg(fileName));
+    msgBox.setStandardButtons(QMessageBox::Ok);
+    msgBox.exec();
 }
 
 QtPromise::QPromise<int> DocEngine::writeSavedDocument(const PendingSave& save)

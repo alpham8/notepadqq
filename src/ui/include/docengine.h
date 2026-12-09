@@ -243,6 +243,20 @@ public:
      */
     static bool canEncode(const QTextCodec* codec, const QString& text);
 
+    /** A Unicode encoding for a text, with whether to write a byte order mark. */
+    struct UnicodeEncoding {
+        QTextCodec* codec = nullptr; ///< UTF-8, or UTF-16 if not even UTF-8 can represent the text.
+        bool bom = false;            ///< true for UTF-16, so that readers detect the byte order.
+    };
+
+    /**
+     * @brief The encoding to fall back to for a text its own encoding cannot represent: UTF-8, or UTF-16 if not even
+     *        UTF-8 can, for example with an unpaired surrogate.
+     * @param text Text to write.
+     * @return Codec and byte order mark setting to write the text with.
+     */
+    static UnicodeEncoding unicodeEncodingFor(const QString& text);
+
     /**
      * @brief Builds the command that pkexec runs to copy a prepared file over the target as root.
      *
@@ -428,6 +442,12 @@ private:
      * @return The user's choice; closing the dialog counts as Cancel.
      */
     UnencodableChoice askAboutUnencodableText(const QString& fileName, const QTextCodec* codec);
+
+    /**
+     * @brief Tells the user that a file is saved as UTF-16 because not even UTF-8 could represent its text.
+     * @param fileName File that is about to be written.
+     */
+    void tellSavedAsUtf16(const QString& fileName);
 
     /**
      * @brief Saves a document through pkexec, without waiting for it in the GUI thread. The text is written to a
