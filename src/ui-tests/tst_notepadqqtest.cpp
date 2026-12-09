@@ -105,6 +105,8 @@ private Q_SLOTS:
     void sessionSaveRunsWithoutNestedEventLoop();
     void closingTabWhileSessionSavesIsSafe();
     void autosaveWritesAndRemovesBackup();
+    void crashRecoveryRestoresEachWindowOnce();
+    void decliningCrashRecoveryDiscardsBackups();
     void keyGrabberReportsFirstConflictInMenuOrder();
     void writeFromStringWritesUtf8BomOnRequest_data();
     void writeFromStringWritesUtf8BomOnRequest();
@@ -1778,6 +1780,136 @@ void NotepadqqTest::autosaveWritesAndRemovesBackup()
 
     BackupService::disableAutosave();
     QTRY_VERIFY_WITH_TIMEOUT(!QDir(backupPath).exists(), kEditorPageTimeoutMs);
+}
+
+// Directories in the backup directory that hold a window backup, by name.
+static QStringList windowBackupsIn(const QString& backupPath)
+{
+    QStringList backups;
+    for (const QString& windowDir : QDir(backupPath).entryList(QStringList("window_*"), QDir::Dirs)) {
+        if (QFileInfo::exists(QDir(backupPath).filePath(windowDir + "/window.xml")))
+            backups.append(windowDir);
+    }
+    return backups;
+}
+
+// Leaves the backup of a window with unsaved text in the given directory, as the autosave leaves it behind when
+// Notepadqq crashes; false if it could not be written.
+static bool leaveCrashedWindowBackup(const QString& windowDir, const QString& text)
+{
+    const auto crashed = std::make_unique<MainWindow>(QStringList());
+    crashed->setAttribute(Qt::WA_DeleteOnClose, false);
+    auto typing = crashed->currentEditor()->setValue(text);
+    if (!waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs))
+        return false;
+    return answerOf(Sessions::saveSession(
+                        crashed->getDocEngine(), crashed->topEditorContainer(), windowDir + "/window.xml", windowDir))
+        .value_or(false);
+}
+
+// Answers the question whether to recover unsaved changes with the given button.
+static void answerRecovery(QTimer& timer, QMessageBox::StandardButton answer)
+{
+    QObject::connect(&timer, &QTimer::timeout, &timer, [answer] {
+        auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (box != nullptr && box->isVisible() && box->button(answer) != nullptr)
+            box->button(answer)->click();
+    });
+    timer.start(10);
+}
+
+// Texts of all documents of a window, once none of them is loading any more; empty if loading did not end in time.
+static QStringList documentTextsOf(MainWindow* window)
+{
+    QList<QPointer<EditorNS::Editor>> editors;
+    window->topEditorContainer()->forEachEditor([&editors](int, int, EditorTabWidget*, EditorNS::Editor* editor) {
+        editors.append(editor);
+        return true;
+    });
+    const auto loading = [&editors] {
+        return std::any_of(editors.begin(), editors.end(), [](const QPointer<EditorNS::Editor>& editor) {
+            return editor && editor->isLoading;
+        });
+    };
+    if (!waitUntil([&loading] { return !loading(); }, kEditorPageTimeoutMs))
+        return {};
+
+    QStringList texts;
+    for (const QPointer<EditorNS::Editor>& editor : editors) {
+        if (editor)
+            texts.append(valueOf(editor));
+    }
+    return texts;
+}
+
+// The windows that were opened since the given list of windows was taken. restoreFromBackup() shows them; they are
+// hidden again because Qt Quick 6.4 crashes rendering a visible web view on the offscreen platform.
+static QList<MainWindow*> windowsOpenedSince(const QList<MainWindow*>& before)
+{
+    QList<MainWindow*> opened;
+    for (MainWindow* window : MainWindow::instances()) {
+        if (!before.contains(window)) {
+            window->hide();
+            opened.append(window);
+        }
+    }
+    return opened;
+}
+
+// Ensures a second crash restores every window once, with its last text. Before the fix the backups a start restored
+// from stayed next to the backups of the restored windows, so every further crash doubled the windows and brought
+// back old text.
+void NotepadqqTest::crashRecoveryRestoresEachWindowOnce()
+{
+    const QString backupPath = PersistentCache::backupDirPath();
+    QDir(backupPath).removeRecursively();
+    const QString crashedDir = QDir(backupPath).filePath("window_1");
+    QVERIFY(leaveCrashedWindowBackup(crashedDir, "text before the crash"));
+
+    // The first start after the crash restores the window and backs it up under its own name.
+    QList<MainWindow*> before = MainWindow::instances();
+    QTimer answerer;
+    answerRecovery(answerer, QMessageBox::Yes);
+    QVERIFY(BackupService::restoreFromBackup());
+    QList<MainWindow*> restored = windowsOpenedSince(before);
+    const auto closeRestored = qScopeGuard([&restored] { qDeleteAll(restored); });
+    QCOMPARE(restored.size(), 1);
+
+    BackupService::enableAutosave(1);
+    const auto stopAutosave = qScopeGuard([] {
+        BackupService::resume();
+        BackupService::disableAutosave();
+    });
+    // The backup the window came from goes once the window has a complete backup of its own.
+    QVERIFY(waitUntil([&] { return !QFileInfo::exists(crashedDir) && windowBackupsIn(backupPath).size() == 1; },
+        kEditorPageTimeoutMs));
+
+    // A second crash: the next start finds only the backup of the restored window.
+    BackupService::pause();
+    before = MainWindow::instances();
+    QVERIFY(BackupService::restoreFromBackup());
+    const QList<MainWindow*> restoredAgain = windowsOpenedSince(before);
+    restored.append(restoredAgain);
+    QCOMPARE(restoredAgain.size(), 1);
+    const QStringList texts = documentTextsOf(restoredAgain.first());
+    QVERIFY2(texts.contains("text before the crash"), qPrintable(texts.join(" | ")));
+}
+
+// Ensures answering "No" to the recovery question discards the backups. Before the fix they stayed, and the next
+// crash brought the declined text back together with the new one.
+void NotepadqqTest::decliningCrashRecoveryDiscardsBackups()
+{
+    const QString backupPath = PersistentCache::backupDirPath();
+    QDir(backupPath).removeRecursively();
+    QVERIFY(leaveCrashedWindowBackup(QDir(backupPath).filePath("window_1"), "declined text"));
+
+    const QList<MainWindow*> before = MainWindow::instances();
+    QTimer answerer;
+    answerRecovery(answerer, QMessageBox::No);
+
+    QVERIFY(!BackupService::restoreFromBackup());
+    QVERIFY(windowsOpenedSince(before).isEmpty());
+    QVERIFY(!QDir(backupPath).exists());
 }
 
 // Ensures switching tabs does not run a nested event loop for the window title, and the title still marks a document
