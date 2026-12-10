@@ -521,6 +521,24 @@ signals:
 
 private slots:
     void documentChanged(QString fileName);
+
+private:
+    /**
+     * @brief Tells about a file changed or removed on disk: marks its tab as changed and emits fileOnDiskChanged(),
+     *        which shows the bar that asks whether to reload it.
+     * @param tabWidget View of the tab.
+     * @param editor Editor of the file.
+     * @param removed Whether the file no longer exists.
+     */
+    void reportChangedDocument(EditorTabWidget* tabWidget, Editor* editor, bool removed);
+
+    /**
+     * @brief Reloads a file changed on disk without asking, keeping the cursor and scroll position; a cursor on the
+     *        last line moves to the new last line. For General/ReloadChangedFiles and tabs without unsaved changes.
+     * @param tabWidget View of the tab.
+     * @param editor Editor of the file.
+     */
+    void reloadChangedDocument(EditorTabWidget* tabWidget, Editor* editor);
 };
 
 #endif // DOCENGINE_H

@@ -63,6 +63,7 @@ frmPreferences::frmPreferences(TopEditorContainer* topEditorContainer, QWidget* 
     ui->chkWarnForDifferentIndentation->setChecked(m_settings.General.getWarnForDifferentIndentation());
     ui->chkRememberSession->setChecked(m_settings.General.getRememberTabsOnExit());
     ui->chkExitOnLastTabClose->setChecked(m_settings.General.getExitOnLastTabClose());
+    ui->chkReloadChangedFiles->setChecked(m_settings.General.getReloadChangedFiles());
     ui->chkUseNativeFilePicker->setChecked(m_settings.General.getUseNativeFilePicker());
     ui->chkShowHiddenFiles->setChecked(m_settings.General.getShowHiddenFiles());
 
@@ -415,6 +416,7 @@ bool frmPreferences::applySettings()
     m_settings.General.setWarnForDifferentIndentation(ui->chkWarnForDifferentIndentation->isChecked());
     m_settings.General.setRememberTabsOnExit(ui->chkRememberSession->isChecked());
     m_settings.General.setExitOnLastTabClose(ui->chkExitOnLastTabClose->isChecked());
+    m_settings.General.setReloadChangedFiles(ui->chkReloadChangedFiles->isChecked());
     m_settings.General.setUseNativeFilePicker(ui->chkUseNativeFilePicker->isChecked());
     m_settings.General.setShowHiddenFiles(ui->chkShowHiddenFiles->isChecked());
 

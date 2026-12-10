@@ -130,6 +130,9 @@ private Q_SLOTS:
     void searchWindowRemembersItsOptions();
     void statusBarAndTabBarCanBeHidden();
     void hiddenMenuBarCanBeBroughtBack();
+    void changedFileIsReloadedAutomatically_data();
+    void changedFileIsReloadedAutomatically();
+    void changedFileWithUnsavedChangesAsks();
     void multipleSelectionActionsSelect_data();
     void multipleSelectionActionsSelect();
     void commentActionsToggleComments_data();
@@ -2826,6 +2829,83 @@ void NotepadqqTest::hiddenMenuBarCanBeBroughtBack()
     const QString hint = window->statusBar()->currentMessage();
     menuBarAction->setChecked(true);
     QVERIFY2(hint.contains(menuBarAction->shortcut().toString(QKeySequence::NativeText)), qPrintable(hint));
+}
+
+// Appends text to a file on disk, as another program would.
+static bool appendToFile(const QString& path, const QByteArray& text)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::Append))
+        return false;
+    return file.write(text) == text.size();
+}
+
+void NotepadqqTest::changedFileIsReloadedAutomatically_data()
+{
+    QTest::addColumn<int>("cursorLine");
+    QTest::addColumn<int>("cursorLineAfter");
+
+    // "one\ntwo\n" has three lines, the last one empty; appending a line makes it four.
+    QTest::newRow("cursor at the end follows it") << 2 << 3;
+    QTest::newRow("cursor elsewhere stays") << 0 << 0;
+}
+
+// Ensures that, with "Reload files changed on disk automatically" on, a file another program appends to is reloaded
+// without asking, and that the cursor follows the end of the file if it was on the last line, as with tail -f.
+void NotepadqqTest::changedFileIsReloadedAutomatically()
+{
+    QFETCH(int, cursorLine);
+    QFETCH(int, cursorLineAfter);
+
+    NqqSettings& settings = NqqSettings::getInstance();
+    const bool savedReload = settings.General.getReloadChangedFiles();
+    settings.General.setReloadChangedFiles(true);
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    QVERIFY(openFilesIn(window.get(), directory, {"log.txt"}));
+    EditorNS::Editor* editor = window->topEditorContainer()->currentTabWidget()->editor(0);
+    const QString path = directory.filePath("log.txt");
+    QVERIFY(appendToFile(path, "\none\ntwo\n"));
+    QVERIFY(waitUntil([editor] { return valueOf(editor) == "log.txt\none\ntwo\n"; }, kEditorPageTimeoutMs));
+    // The cursor was on the only, and so the last, line: it follows the end of this first change too.
+    QVERIFY(waitUntil([&] { return answerOf(editor->cursorPositionP())->first == 3; }, kEditorPageTimeoutMs));
+
+    editor->setCursorPosition(cursorLine + 1, 0);
+    QVERIFY(
+        waitUntil([&] { return answerOf(editor->cursorPositionP())->first == cursorLine + 1; }, kEditorPageTimeoutMs));
+    QVERIFY(appendToFile(path, "three\n"));
+    QVERIFY(waitUntil([editor] { return valueOf(editor) == "log.txt\none\ntwo\nthree\n"; }, kEditorPageTimeoutMs));
+    QVERIFY(waitUntil(
+        [&] { return answerOf(editor->cursorPositionP())->first == cursorLineAfter + 1; }, kEditorPageTimeoutMs));
+    QVERIFY(answerOf(editor->isCleanP()).value_or(false));
+    QVERIFY(editor->findChild<QWidget*>("filechanged") == nullptr);
+
+    settings.General.setReloadChangedFiles(savedReload);
+}
+
+// Ensures a tab with unsaved changes is not reloaded automatically: it gets the bar that asks, and keeps its text.
+void NotepadqqTest::changedFileWithUnsavedChangesAsks()
+{
+    NqqSettings& settings = NqqSettings::getInstance();
+    const bool savedReload = settings.General.getReloadChangedFiles();
+    settings.General.setReloadChangedFiles(true);
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    QVERIFY(openFilesIn(window.get(), directory, {"notes.txt"}));
+    EditorNS::Editor* editor = window->topEditorContainer()->currentTabWidget()->editor(0);
+    auto typing = editor->setValue("my unsaved text");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+
+    QVERIFY(appendToFile(directory.filePath("notes.txt"), "\nchanged elsewhere"));
+    QVERIFY(
+        waitUntil([editor] { return editor->findChild<QWidget*>("filechanged") != nullptr; }, kEditorPageTimeoutMs));
+    QCOMPARE(valueOf(editor), QString("my unsaved text"));
+
+    settings.General.setReloadChangedFiles(savedReload);
 }
 
 // Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.

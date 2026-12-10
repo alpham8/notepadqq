@@ -110,6 +110,8 @@ public:
     NQQ_SETTING(ShowIndentGuides, bool, true)
     NQQ_SETTING(ShowWrapSymbol, bool, false)
     NQQ_SETTING(ShowColumnRulers, bool, false)
+    // Reload a file changed on disk without asking, unless its tab has unsaved changes.
+    NQQ_SETTING(ReloadChangedFiles, bool, false)
     NQQ_SETTING(UseNativeFilePicker, bool, true)
     // Forces the non-native dialog when enabled: a platform file picker ignores QDir::Hidden. Off by default, so that
     // the desktop's own file dialog stays.

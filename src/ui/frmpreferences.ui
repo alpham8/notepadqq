@@ -166,6 +166,16 @@
           </widget>
          </item>
          <item>
+          <widget class="QCheckBox" name="chkReloadChangedFiles">
+           <property name="toolTip">
+            <string>A tab with unsaved changes still asks. If the cursor is on the last line, it follows the end of the file.</string>
+           </property>
+           <property name="text">
+            <string>Reload files changed on disk automatically, unless they have unsaved changes</string>
+           </property>
+          </widget>
+         </item>
+         <item>
           <widget class="QCheckBox" name="chkUseNativeFilePicker">
            <property name="toolTip">
             <string>Use the file dialog provided by your desktop environment instead of the one built into Notepadqq.</string>

@@ -19,6 +19,7 @@
 #include <QTextCodec>
 
 #include <algorithm>
+#include <limits>
 
 #include <uchardet.h>
 
@@ -1213,15 +1214,64 @@ void DocEngine::documentChanged(QString fileName)
     unmonitorDocument(fileName);
 
     QPair<int, int> pos = findOpenEditorByUrl(QUrl::fromLocalFile(fileName));
-    if (pos.first != -1) {
-        QFile file(fileName);
-        EditorTabWidget* tabWidget = m_topEditorContainer->tabWidget(pos.first);
+    if (pos.first == -1)
+        return;
 
-        auto editor = tabWidget->editor(pos.second);
-        editor->markDirty();
-        editor->setFileOnDiskChanged(true);
-        emit fileOnDiskChanged(tabWidget, pos.second, !file.exists());
+    EditorTabWidget* tabWidget = m_topEditorContainer->tabWidget(pos.first);
+    Editor* editor = tabWidget->editor(pos.second);
+    const bool removed = !QFile::exists(fileName);
+    if (removed || !NqqSettings::getInstance().General.getReloadChangedFiles()) {
+        reportChangedDocument(tabWidget, editor, removed);
+        return;
     }
+
+    QPointer<DocEngine> self = this;
+    QPointer<EditorTabWidget> guardedTabWidget = tabWidget;
+    QPointer<Editor> guardedEditor = editor;
+    editor->isCleanP().then([self, guardedTabWidget, guardedEditor](bool isClean) {
+        if (!self || !guardedTabWidget || !guardedEditor)
+            return;
+        if (isClean)
+            self->reloadChangedDocument(guardedTabWidget, guardedEditor);
+        else
+            self->reportChangedDocument(guardedTabWidget, guardedEditor, false);
+    });
+}
+
+void DocEngine::reportChangedDocument(EditorTabWidget* tabWidget, Editor* editor, bool removed)
+{
+    editor->markDirty();
+    editor->setFileOnDiskChanged(true);
+    emit fileOnDiskChanged(tabWidget, tabWidget->indexOf(editor), removed);
+}
+
+void DocEngine::reloadChangedDocument(EditorTabWidget* tabWidget, Editor* editor)
+{
+    QPointer<DocEngine> self = this;
+    QPointer<EditorTabWidget> guardedTabWidget = tabWidget;
+    QPointer<Editor> guardedEditor = editor;
+    editor->cursorPositionP()
+        .then([guardedEditor](const QPair<int, int>& cursor) {
+            if (!guardedEditor)
+                return QtPromise::QPromise<bool>::reject(0);
+            return guardedEditor->lineCount().then([cursor](int lines) { return cursor.first >= lines - 1; });
+        })
+        .then([self, guardedTabWidget, guardedEditor](bool cursorOnLastLine) {
+            if (!self || !guardedTabWidget || !guardedEditor)
+                return;
+            self->getDocumentLoader()
+                .setUrl(guardedEditor->filePath())
+                .setTabWidget(guardedTabWidget)
+                .setReloadAction(ReloadActionDo)
+                .setRememberLastDir(false)
+                .execute()
+                .then([guardedEditor, cursorOnLastLine]() {
+                    // Like tail -f: a cursor that was on the last line follows the end of the file; the page clips
+                    // the line to the last one.
+                    if (cursorOnLastLine && guardedEditor)
+                        guardedEditor->setCursorPosition(std::numeric_limits<int>::max(), 0);
+                });
+        });
 }
 
 void DocEngine::closeDocument(EditorTabWidget* tabWidget, int tab)
