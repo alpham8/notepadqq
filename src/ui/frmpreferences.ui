@@ -370,7 +370,27 @@
              </property>
             </widget>
            </item>
-           <item row="4" column="0" colspan="2">
+           <item row="4" column="0">
+            <widget class="QLabel" name="lblColumnRulers">
+             <property name="text">
+              <string>Column rulers at:</string>
+             </property>
+             <property name="buddy">
+              <cstring>txtColumnRulers</cstring>
+             </property>
+            </widget>
+           </item>
+           <item row="4" column="1">
+            <widget class="QLineEdit" name="txtColumnRulers">
+             <property name="toolTip">
+              <string>Columns separated by commas, such as 80, 120. Shown with View → Show Column Ruler.</string>
+             </property>
+             <property name="placeholderText">
+              <string>80, 120</string>
+             </property>
+            </widget>
+           </item>
+           <item row="5" column="0" colspan="2">
             <widget class="QCheckBox" name="chkApplyThemeToUi">
              <property name="text">
               <string>Apply the color scheme to the whole user interface</string>

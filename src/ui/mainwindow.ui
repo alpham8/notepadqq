@@ -185,6 +185,7 @@
      <addaction name="separator"/>
      <addaction name="actionShow_Indent_Guide"/>
      <addaction name="actionShow_Wrap_Symbol"/>
+     <addaction name="actionShow_Column_Ruler"/>
     </widget>
     <widget class="QMenu" name="menuZoom">
      <property name="title">
@@ -555,6 +556,17 @@
    </property>
    <property name="text">
     <string>Show &amp;Wrap Symbol</string>
+   </property>
+  </action>
+  <action name="actionShow_Column_Ruler">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Show Column &amp;Ruler</string>
+   </property>
+   <property name="toolTip">
+    <string>Show a vertical line at the columns set in the preferences</string>
    </property>
   </action>
   <action name="actionWord_wrap">

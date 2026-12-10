@@ -10,6 +10,7 @@
 #include "include/Search/filesearcher.h"
 #include "include/Search/searchhelpers.h"
 #include "include/Search/searchstring.h"
+#include "include/columnrulers.h"
 #include "include/commandlineopenruntime.h"
 #include "include/dbusactivation.h"
 #include "include/docengine.h"
@@ -186,6 +187,8 @@ private Q_SLOTS:
     void searchPlainText_handlesContentEndingInLf();
     void searchResultDetectsChangedContent();
     void deferredPageStateStandsInForThePage();
+    void columnRulersKeepValidColumns_data();
+    void columnRulersKeepValidColumns();
     void unescapeKeepsUnknownEscapes_data();
     void unescapeKeepsUnknownEscapes();
     void regexReplacementKeepsBackReferences_data();
@@ -1660,6 +1663,31 @@ void CppCorrectnessTest::deferredPageStateStandsInForThePage()
             "C_CMD_SET_INDENTATION_MODE",
             "C_CMD_MARK_DIRTY"}));
     QVERIFY(state.takeCommands().isEmpty());
+}
+
+void CppCorrectnessTest::columnRulersKeepValidColumns_data()
+{
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<QList<int>>("columns");
+    QTest::addColumn<QString>("formatted");
+
+    QTest::newRow("one") << "80" << QList<int>({80}) << "80";
+    QTest::newRow("two, as typed") << " 120 ,80" << QList<int>({120, 80}) << "120, 80";
+    QTest::newRow("empty") << "" << QList<int>() << "";
+    // Words, zero, negative and too large columns and duplicates are dropped; the rest keeps its order.
+    QTest::newRow("invalid entries") << "abc, 0, 72, -5, 72, 5000, 100" << QList<int>({72, 100}) << "72, 100";
+}
+
+// Ensures the "Column rulers at" setting keeps the valid columns once, in the order given, so that a typo never
+// draws a ruler at a strange place or stops the others from being drawn.
+void CppCorrectnessTest::columnRulersKeepValidColumns()
+{
+    QFETCH(QString, text);
+    QFETCH(QList<int>, columns);
+    QFETCH(QString, formatted);
+
+    QCOMPARE(ColumnRulers::parse(text), columns);
+    QCOMPARE(ColumnRulers::format(columns), formatted);
 }
 
 QTEST_GUILESS_MAIN(CppCorrectnessTest)

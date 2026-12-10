@@ -349,6 +349,12 @@ void MainWindow::on_actionShow_Indent_Guide_toggled(bool on)
 void MainWindow::on_actionShow_Wrap_Symbol_toggled(bool on)
 { m_editorUiController->setWrapSymbolVisible(on); }
 
+void MainWindow::on_actionShow_Column_Ruler_toggled(bool on)
+{ m_editorUiController->setColumnRulersVisible(on); }
+
+void MainWindow::applyColumnRulerSettings()
+{ m_editorUiController->setColumnRulersVisible(ui->actionShow_Column_Ruler->isChecked()); }
+
 void MainWindow::on_actionMove_to_Other_View_triggered()
 {
     EditorTabWidget* curTabWidget = m_topEditorContainer->currentTabWidget();

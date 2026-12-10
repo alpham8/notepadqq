@@ -70,6 +70,9 @@ public:
     QAction* addExtensionMenuItem(QString extensionId, QString text);
     void showExtensionsMenu(bool show);
 
+    /** Gives every editor of the window the column rulers as the settings now have them; after the preferences. */
+    void applyColumnRulerSettings();
+
     /**
      * @brief getDefaultToolBarString
      * @return Returns a string with all default toolbar actions and separators, split by a '|'
@@ -213,6 +216,9 @@ private slots:
     void on_actionMath_Rendering_toggled(bool on);
     void on_actionShow_Indent_Guide_toggled(bool on);
     void on_actionShow_Wrap_Symbol_toggled(bool on);
+
+    /** Shows or hides the column rulers in every editor of the window and remembers the choice. */
+    void on_actionShow_Column_Ruler_toggled(bool on);
     void on_actionToggle_To_Former_Tab_triggered();
 
 private:

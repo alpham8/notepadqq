@@ -122,6 +122,7 @@ private Q_SLOTS:
     void commentActionsToggleComments();
     void cursorInTagMarksItsPartner();
     void typingBracketSurroundsSelection();
+    void columnRulerFollowsMenuAndPreferences();
     void selectAllCountsEveryMatch_data();
     void selectAllCountsEveryMatch();
     void openEditorIsFoundByRelativePath();
@@ -2452,6 +2453,45 @@ void NotepadqqTest::typingBracketSurroundsSelection()
         kEditorPageTimeoutMs));
     typeCharacterInEditor(editor, kCharCodeOpenParenthesis);
     QCOMPARE(valueOf(editor), QString("a (word) here"));
+}
+
+// Ensures "Show Column Ruler" shows and hides the ruler at the configured columns and remembers the choice, and that
+// new columns from the preferences reach an open editor.
+void NotepadqqTest::columnRulerFollowsMenuAndPreferences()
+{
+    NqqSettings& settings = NqqSettings::getInstance();
+    const QString savedColumns = settings.Appearance.getColumnRulers();
+    const bool savedVisible = settings.General.getShowColumnRulers();
+    settings.Appearance.setColumnRulers("80");
+    settings.General.setShowColumnRulers(false);
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    auto* toggle = window->findChild<QAction*>("actionShow_Column_Ruler");
+    QVERIFY(toggle);
+    const QString rulers =
+        "JSON.stringify((editor.getOption('rulers') || []).map(function (ruler) { return ruler.column; }))";
+    const auto rulersBecome = [&](const QString& expected) {
+        return waitUntil([&] { return evaluateInEditor(editor, rulers) == expected; }, kEditorPageTimeoutMs);
+    };
+    QVERIFY(rulersBecome("[]"));
+
+    toggle->setChecked(true);
+    QVERIFY(rulersBecome("[80]"));
+    QVERIFY(settings.General.getShowColumnRulers());
+
+    settings.Appearance.setColumnRulers("72, 100");
+    window->applyColumnRulerSettings();
+    QVERIFY(rulersBecome("[72,100]"));
+
+    toggle->setChecked(false);
+    QVERIFY(rulersBecome("[]"));
+    QVERIFY(!settings.General.getShowColumnRulers());
+
+    settings.Appearance.setColumnRulers(savedColumns);
+    settings.General.setShowColumnRulers(savedVisible);
 }
 
 // Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.

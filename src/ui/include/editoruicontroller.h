@@ -108,6 +108,13 @@ public:
     void setWrapSymbolVisible(bool visible);
 
     /**
+     * @brief Shows or hides the column rulers in every editor, at the columns of the settings, and persists whether
+     *        they are shown.
+     * @param visible Whether to show the rulers.
+     */
+    void setColumnRulersVisible(bool visible);
+
+    /**
      * @brief Gives an editor page the settings of the window: wrapping, visible symbols, font, line numbers and the
      *        like. Used for a new editor and for an editor page loaded again after its renderer crashed.
      * @param editor Editor whose page gets the settings.

@@ -595,6 +595,14 @@ void Editor::setIndentGuidesVisible(bool visible)
 void Editor::setWrapSymbolVisible(bool visible)
 { asyncSendMessageWithResultP("C_CMD_SHOW_WRAP_SYMBOL", visible); }
 
+void Editor::setColumnRulers(const QList<int>& columns)
+{
+    QVariantList list;
+    for (int column : columns)
+        list.append(column);
+    asyncSendMessageWithResultP("C_CMD_SET_COLUMN_RULERS", list);
+}
+
 namespace {
 
 /** Qt's modifier for the key CodeMirror calls "Ctrl": on macOS Qt reports the Control key as Meta. */
