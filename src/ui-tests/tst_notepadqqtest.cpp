@@ -120,6 +120,8 @@ private Q_SLOTS:
     void juliaModeDoesNotHang();
     void commentActionsToggleComments_data();
     void commentActionsToggleComments();
+    void cursorInTagMarksItsPartner();
+    void typingBracketSurroundsSelection();
     void selectAllCountsEveryMatch_data();
     void selectAllCountsEveryMatch();
     void openEditorIsFoundByRelativePath();
@@ -2392,6 +2394,64 @@ void NotepadqqTest::commentActionsToggleComments()
     QVERIFY(answerOf(editor->asyncSendMessageWithResultP("C_CMD_SELECT_ALL")).has_value());
     toggle->trigger();
     QVERIFY(waitUntil([&] { return valueOf(editor) == text; }, kEditorPageTimeoutMs));
+}
+
+// Ensures the cursor in a tag marks that tag and its partner, as brackets are. Before, tags were not matched.
+void NotepadqqTest::cursorInTagMarksItsPartner()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    editor->setLanguage("html");
+    auto typing = editor->setValue("<p><b>x</b></p>");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+
+    editor->setCursorPosition(0, 4);
+    const QString markedTags =
+        "editor.getAllMarks().filter(function (mark) {"
+        " return mark.className === 'CodeMirror-matchingtag'; })"
+        ".map(function (mark) { var r = mark.find(); return editor.getRange(r.from, r.to); })"
+        ".join(' ')";
+    QVERIFY(waitUntil([&] { return evaluateInEditor(editor, markedTags) == "<b> </b>"; }, kEditorPageTimeoutMs));
+}
+
+/** Character code of "(" in a browser key event. */
+static constexpr int kCharCodeOpenParenthesis = 40;
+
+// Types a character in the editor page, as CodeMirror sees a key press.
+static void typeCharacterInEditor(EditorNS::Editor* editor, int charCode)
+{
+    evaluateInEditor(editor,
+        QString("editor.triggerOnKeyPress({type: 'keypress', charCode: %1, keyCode: %1,"
+                " target: editor.getInputField(), preventDefault: function () {}, stopPropagation: function () {}});"
+                " 'done'")
+            .arg(charCode));
+}
+
+// Ensures typing an opening bracket with text selected wraps the selection in the pair and keeps it selected, and
+// that without a selection no closing bracket is added. Before, the bracket replaced the selected text.
+void NotepadqqTest::typingBracketSurroundsSelection()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    auto typing = editor->setValue("a word here");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+
+    editor->setSelection(0, 2, 0, 6);
+    QVERIFY(
+        waitUntil([&] { return evaluateInEditor(editor, "editor.getSelection()") == "word"; }, kEditorPageTimeoutMs));
+    typeCharacterInEditor(editor, kCharCodeOpenParenthesis);
+    QCOMPARE(valueOf(editor), QString("a (word) here"));
+    QCOMPARE(evaluateInEditor(editor, "editor.getSelection()"), QString("word"));
+
+    editor->setCursorPosition(0, 0);
+    QVERIFY(waitUntil([&] { return evaluateInEditor(editor, "String(editor.somethingSelected())") == "false"; },
+        kEditorPageTimeoutMs));
+    typeCharacterInEditor(editor, kCharCodeOpenParenthesis);
+    QCOMPARE(valueOf(editor), QString("a (word) here"));
 }
 
 // Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.
