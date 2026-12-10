@@ -208,6 +208,12 @@ private slots:
     /** Selects every occurrence of the word at the cursor or of the selected text. */
     void on_actionSelect_All_Occurrences_triggered();
 
+    /** Indents the selected JSON, or the whole document, with the document's indentation. */
+    void on_actionFormat_JSON_triggered();
+
+    /** Indents the selected XML, or the whole document, with the document's indentation. */
+    void on_actionFormat_XML_triggered();
+
     /** Comments out the selected lines, or the current one, in the document's language, or uncomments them. */
     void on_actionToggle_Comment_triggered();
 

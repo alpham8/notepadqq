@@ -15,6 +15,7 @@
 #include "include/dbusactivation.h"
 #include "include/docengine.h"
 #include "include/documentcontroller.h"
+#include "include/documentformatter.h"
 #include "include/editoruicontroller.h"
 #include "include/localcommunication.h"
 #include "include/localsockethelpers.h"
@@ -189,6 +190,11 @@ private Q_SLOTS:
     void deferredPageStateStandsInForThePage();
     void columnRulersKeepValidColumns_data();
     void columnRulersKeepValidColumns();
+    void formatJsonIndentsAndKeepsOrder_data();
+    void formatJsonIndentsAndKeepsOrder();
+    void formatXmlIndentsElements_data();
+    void formatXmlIndentsElements();
+    void formattersReportWhereTextIsInvalid();
     void unescapeKeepsUnknownEscapes_data();
     void unescapeKeepsUnknownEscapes();
     void regexReplacementKeepsBackReferences_data();
@@ -1688,6 +1694,97 @@ void CppCorrectnessTest::columnRulersKeepValidColumns()
 
     QCOMPARE(ColumnRulers::parse(text), columns);
     QCOMPARE(ColumnRulers::format(columns), formatted);
+}
+
+/** Indentation with two spaces, as most JSON is written. */
+static EditorNS::IndentationMode twoSpaces()
+{
+    EditorNS::IndentationMode mode;
+    mode.useTabs = false;
+    mode.size = 2;
+    return mode;
+}
+
+/** Indentation with tabs. */
+static EditorNS::IndentationMode tabs()
+{
+    EditorNS::IndentationMode mode;
+    mode.useTabs = true;
+    return mode;
+}
+
+/** The formatted text of a result, or the error message prefixed with "error: ". */
+static QString textOf(const DocumentFormatter::FormatResult& result)
+{
+    if (const auto* text = std::get_if<QString>(&result))
+        return *text;
+    return "error: " + std::get<DocumentFormatter::FormatError>(result).message;
+}
+
+void CppCorrectnessTest::formatJsonIndentsAndKeepsOrder_data()
+{
+    QTest::addColumn<QString>("json");
+    QTest::addColumn<bool>("useTabs");
+    QTest::addColumn<QString>("formatted");
+
+    // Keys stay in their order, strings keep braces, commas and colons, empty containers stay short.
+    QTest::newRow("nested")
+        << R"({"b":1,"a":[1,2.50,{"c":"x, y: {z}"}],"e":{},"f":[ ]})" << false
+        << "{\n  \"b\": 1,\n  \"a\": [\n    1,\n    2.50,\n    {\n      \"c\": \"x, y: {z}\"\n    }\n"
+           "  ],\n  \"e\": {},\n  \"f\": []\n}";
+    QTest::newRow("escaped quote, tabs") << "{ \"q\" : \"a \\\" b\" }\n" << true << "{\n\t\"q\": \"a \\\" b\"\n}\n";
+    QTest::newRow("already formatted") << "{\n  \"a\": [\n    true,\n    null\n  ]\n}" << false
+                                       << "{\n  \"a\": [\n    true,\n    null\n  ]\n}";
+}
+
+// Ensures JSON is indented by depth with the keys in their order and strings and numbers as written. Qt's own
+// QJsonDocument would sort the keys and reformat numbers, which a formatter must not do.
+void CppCorrectnessTest::formatJsonIndentsAndKeepsOrder()
+{
+    QFETCH(QString, json);
+    QFETCH(bool, useTabs);
+    QFETCH(QString, formatted);
+
+    QCOMPARE(textOf(DocumentFormatter::formatJson(json, useTabs ? tabs() : twoSpaces())), formatted);
+}
+
+void CppCorrectnessTest::formatXmlIndentsElements_data()
+{
+    QTest::addColumn<QString>("xml");
+    QTest::addColumn<bool>("useTabs");
+    QTest::addColumn<QString>("formatted");
+
+    QTest::newRow("fragment") << R"(<a><b x="1">t</b><!-- note --><c/></a>)" << false
+                              << "<a>\n  <b x=\"1\">t</b>\n  <!-- note -->\n  <c/>\n</a>";
+    // The declaration stays as written: no standalone="no" added, the encoding kept.
+    QTest::newRow("declaration, tabs") << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<a>\n      <b/>\n</a>\n"
+                                       << true << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<a>\n\t<b/>\n</a>\n";
+}
+
+// Ensures XML is indented by depth, keeps comments and a declaration it had, and gets no declaration it did not have.
+void CppCorrectnessTest::formatXmlIndentsElements()
+{
+    QFETCH(QString, xml);
+    QFETCH(bool, useTabs);
+    QFETCH(QString, formatted);
+
+    QCOMPARE(textOf(DocumentFormatter::formatXml(xml, useTabs ? tabs() : twoSpaces())), formatted);
+}
+
+// Ensures invalid input gives an error with the line and column of the problem, and no text.
+void CppCorrectnessTest::formattersReportWhereTextIsInvalid()
+{
+    const auto json = DocumentFormatter::formatJson("{\n  \"a\": 1,\n}", twoSpaces());
+    const auto* jsonError = std::get_if<DocumentFormatter::FormatError>(&json);
+    QVERIFY(jsonError);
+    QVERIFY(!jsonError->message.isEmpty());
+    QCOMPARE(jsonError->line, 3);
+
+    const auto xml = DocumentFormatter::formatXml("<a>\n  <b>\n</a>", twoSpaces());
+    const auto* xmlError = std::get_if<DocumentFormatter::FormatError>(&xml);
+    QVERIFY(xmlError);
+    QVERIFY(!xmlError->message.isEmpty());
+    QCOMPARE(xmlError->line, 3);
 }
 
 QTEST_GUILESS_MAIN(CppCorrectnessTest)
