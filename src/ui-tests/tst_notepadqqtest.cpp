@@ -1,5 +1,6 @@
 #include "include/EditorNS/editor.h"
 #include "include/EditorNS/editorpage.h"
+#include "include/EditorNS/languageservice.h"
 #include "include/Extensions/Stubs/editorstub.h"
 #include "include/Extensions/extension.h"
 #include "include/Extensions/extensionproblems.h"
@@ -136,6 +137,12 @@ private Q_SLOTS:
     void searchInSelectionLimitsMatches_data();
     void searchInSelectionLimitsMatches();
     void searchWindowReportsWhatHappened();
+    void languageIsFoundByPath_data();
+    void languageIsFoundByPath();
+    void languageIsFoundByFirstLine_data();
+    void languageIsFoundByFirstLine();
+    void newLanguagesAreHighlighted_data();
+    void newLanguagesAreHighlighted();
     void multipleSelectionActionsSelect_data();
     void multipleSelectionActionsSelect();
     void commentActionsToggleComments_data();
@@ -2991,6 +2998,129 @@ void NotepadqqTest::searchWindowReportsWhatHappened()
     form.setSearchText("zzz");
     findNext->click();
     QVERIFY2(statusBecomes("No match."), qPrintable(status->text()));
+}
+
+void NotepadqqTest::languageIsFoundByPath_data()
+{
+    QTest::addColumn<QString>("path");
+    QTest::addColumn<QString>("language");
+
+    QTest::newRow("nginx by name") << "/etc/nginx/nginx.conf" << "nginx";
+    QTest::newRow("nginx by folder") << "/srv/app/docker/nginx/default.conf" << "nginx";
+    QTest::newRow("nginx site without extension") << "/etc/nginx/sites-available/example" << "nginx";
+    QTest::newRow("Apache by folder") << "/etc/apache2/sites-available/000-default.conf" << "apache";
+    QTest::newRow("Apache httpd") << "/etc/httpd/conf/httpd.conf" << "apache";
+    QTest::newRow(".htaccess") << "/var/www/html/.htaccess" << "apache";
+    QTest::newRow("extension wins over folder") << "/srv/nginx/README.md" << "markdown";
+    QTest::newRow("Vue") << "src/App.vue" << "vue";
+    QTest::newRow("GLSL") << "shaders/light.frag" << "glsl";
+    QTest::newRow("HLSL") << "shaders/post.hlsl" << "hlsl";
+    QTest::newRow("Batch") << "build.bat" << "batch";
+    QTest::newRow("Batch in capitals") << "SETUP.CMD" << "batch";
+    QTest::newRow("Nix") << "default.nix" << "nix";
+    QTest::newRow("GDScript") << "player.gd" << "gdscript";
+    QTest::newRow("NEON") << "phpstan.neon" << "neon";
+    QTest::newRow("YAML template") << "config/services.yaml.dist" << "yaml";
+    QTest::newRow("XML template") << "phpunit.xml.dist" << "xml";
+    QTest::newRow("two-part extension") << "config.cmake.in" << "cmake";
+    QTest::newRow("last extension") << "jquery.min.js" << "javascript";
+    QTest::newRow("unknown") << "data.zzz" << "";
+}
+
+// Ensures a file's language is found by its name, its extension, the extension before a template suffix such as
+// .dist, and, for configuration files named just .conf or nothing, by the folder they are in.
+void NotepadqqTest::languageIsFoundByPath()
+{
+    QFETCH(QString, path);
+    QFETCH(QString, language);
+
+    const EditorNS::Language* found = EditorNS::LanguageService::getInstance().lookupByPath(path);
+    QCOMPARE(found ? found->id : QString(), language);
+}
+
+void NotepadqqTest::languageIsFoundByFirstLine_data()
+{
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<QString>("language");
+
+    QTest::newRow("Apache section, not XML") << "<VirtualHost *:80>\n    ServerName a.example\n" << "apache";
+    QTest::newRow("nginx server block") << "server {\n    listen 80;\n}\n" << "nginx";
+    QTest::newRow("XML") << "<?xml version=\"1.0\"?>\n<a/>\n" << "xml";
+}
+
+// Ensures a configuration file without a telling name is recognised by its first line, and an Apache section is not
+// taken for XML.
+void NotepadqqTest::languageIsFoundByFirstLine()
+{
+    QFETCH(QString, text);
+    QFETCH(QString, language);
+
+    const EditorNS::Language* found = EditorNS::LanguageService::getInstance().lookupByContent(text);
+    QCOMPARE(found ? found->id : QString(), language);
+}
+
+void NotepadqqTest::newLanguagesAreHighlighted_data()
+{
+    QTest::addColumn<QString>("language");
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<int>("line");
+    QTest::addColumn<int>("column");
+    QTest::addColumn<QString>("tokenType");
+
+    const QString apache = "# virtual host\n<VirtualHost *:80>\n    ServerName example.org\n</VirtualHost>";
+    QTest::newRow("Apache comment") << "apache" << apache << 0 << 2 << "comment";
+    QTest::newRow("Apache section") << "apache" << apache << 1 << 2 << "tag";
+    QTest::newRow("Apache directive") << "apache" << apache << 2 << 6 << "keyword";
+    const QString batch = "@echo off\nrem a note\nset X=%PATH%";
+    QTest::newRow("Batch command") << "batch" << batch << 0 << 2 << "builtin";
+    QTest::newRow("Batch comment") << "batch" << batch << 1 << 1 << "comment";
+    QTest::newRow("Batch variable") << "batch" << batch << 2 << 8 << "variable-2";
+    const QString nix = "let x = \"a ${y}\"; in x";
+    QTest::newRow("Nix keyword") << "nix" << nix << 0 << 1 << "keyword";
+    // getTokenTypeAt() gives the token before a position: column 5 is the end of the one-letter name "x".
+    QTest::newRow("Nix binding") << "nix" << nix << 0 << 5 << "def";
+    QTest::newRow("Nix interpolation") << "nix" << nix << 0 << 12 << "variable-2";
+    const QString gdscript = "func _ready():\n\tvar x = 1";
+    QTest::newRow("GDScript func") << "gdscript" << gdscript << 0 << 1 << "keyword";
+    QTest::newRow("GDScript var") << "gdscript" << gdscript << 1 << 2 << "keyword";
+    QTest::newRow("GLSL type") << "glsl" << "uniform vec3 color;" << 0 << 9 << "type";
+    const QString hlsl = "float4 main() : SV_Target { return saturate(x); }";
+    QTest::newRow("HLSL type") << "hlsl" << hlsl << 0 << 2 << "type";
+    QTest::newRow("HLSL intrinsic") << "hlsl" << hlsl << 0 << 36 << "builtin";
+    const QString vue = "<template><div/></template>\n<script>\nlet a = 1;\n</script>";
+    QTest::newRow("Vue template") << "vue" << vue << 0 << 2 << "tag";
+    QTest::newRow("Vue script") << "vue" << vue << 2 << 1 << "keyword";
+    QTest::newRow("NEON key") << "neon" << "parameters:\n    level: 5" << 1 << 6 << "atom";
+}
+
+// Ensures each newly supported language is highlighted: a sample gives the expected token type at a position.
+void NotepadqqTest::newLanguagesAreHighlighted()
+{
+    QFETCH(QString, language);
+    QFETCH(QString, text);
+    QFETCH(int, line);
+    QFETCH(int, column);
+    QFETCH(QString, tokenType);
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    editor->setLanguage(language);
+    auto typing = editor->setValue(text);
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+    // setValue() may pick a language by the first line; the test is about the one set here.
+    editor->setLanguage(language);
+
+    const QString type = QString("String(editor.getTokenTypeAt(CodeMirror.Pos(%1, %2)) || '')").arg(line).arg(column);
+    QString actual;
+    QVERIFY2(waitUntil(
+                 [&] {
+                     actual = evaluateInEditor(editor, type);
+                     return actual.split(' ').contains(tokenType);
+                 },
+                 kEditorPageTimeoutMs),
+        qPrintable(actual));
 }
 
 // Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.

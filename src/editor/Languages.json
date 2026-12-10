@@ -770,7 +770,22 @@
     "mode":"nginx",
     "mime":"text/x-nginx-conf",
     "fileExtensions":[
-
+      "nginx"
+    ],
+    "fileNames":[
+      "nginx.conf",
+      "fastcgi_params",
+      "fastcgi.conf",
+      "proxy_params",
+      "scgi_params",
+      "uwsgi_params"
+    ],
+    "pathPatterns":[
+      "/nginx/"
+    ],
+    "firstNonBlankLine":[
+      "^(server|http|events|stream|upstream)\\s*\\{",
+      "^worker_processes\\s"
     ]
   },
   "nsis":{
@@ -1398,6 +1413,95 @@
     "fileExtensions":[
       "z80",
       "asm"
+    ]
+  },
+  "apache":{
+    "name":"Apache",
+    "mode":"apache",
+    "mime":"text/x-apache-conf",
+    "fileExtensions":[
+      "htaccess"
+    ],
+    "fileNames":[
+      ".htaccess",
+      "httpd.conf",
+      "apache.conf",
+      "apache2.conf",
+      "ports.conf"
+    ],
+    "pathPatterns":[
+      "/apache2?/",
+      "/httpd/"
+    ],
+    "firstNonBlankLine":[
+      "^<(VirtualHost|IfModule|IfDefine|Directory|DirectoryMatch|Files|FilesMatch|Location|LocationMatch|Proxy)\\b",
+      "^(ServerRoot|ServerName|LoadModule|RewriteEngine|DocumentRoot)\\s"
+    ]
+  },
+  "batch":{
+    "name":"Batch",
+    "mode":"batch",
+    "mime":"text/x-batch",
+    "fileExtensions":[
+      "bat",
+      "cmd"
+    ]
+  },
+  "gdscript":{
+    "name":"GDScript",
+    "mode":"python",
+    "mime":"text/x-gdscript",
+    "fileExtensions":[
+      "gd"
+    ]
+  },
+  "glsl":{
+    "name":"GLSL",
+    "mode":"clike",
+    "mime":"x-shader/x-fragment",
+    "fileExtensions":[
+      "glsl",
+      "vert",
+      "frag",
+      "geom",
+      "tesc",
+      "tese",
+      "comp"
+    ]
+  },
+  "hlsl":{
+    "name":"HLSL",
+    "mode":"clike",
+    "mime":"text/x-hlsl",
+    "fileExtensions":[
+      "hlsl",
+      "hlsli",
+      "fx",
+      "fxh"
+    ]
+  },
+  "neon":{
+    "name":"NEON",
+    "mode":"yaml",
+    "mime":"text/x-yaml",
+    "fileExtensions":[
+      "neon"
+    ]
+  },
+  "nix":{
+    "name":"Nix",
+    "mode":"nix",
+    "mime":"text/x-nix",
+    "fileExtensions":[
+      "nix"
+    ]
+  },
+  "vue":{
+    "name":"Vue",
+    "mode":"vue",
+    "mime":"text/x-vue",
+    "fileExtensions":[
+      "vue"
     ]
   }
 }

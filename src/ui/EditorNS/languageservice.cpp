@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QRegularExpression>
 #include <QTextStream>
 
 namespace EditorNS {
@@ -37,6 +38,7 @@ LanguageService::LanguageService()
         newMode.fileNames = mode.value("fileNames").toVariant().toStringList();
         newMode.fileExtensions = mode.value("fileExtensions").toVariant().toStringList();
         newMode.firstNonBlankLine = mode.value("firstNonBlankLine").toVariant().toStringList();
+        newMode.pathPatterns = mode.value("pathPatterns").toVariant().toStringList();
         m_languages.append(std::move(newMode));
     }
 
@@ -63,14 +65,45 @@ const Language* LanguageService::lookupByFileName(const QString& fileName)
 
 const Language* LanguageService::lookupByExtension(const QString& fileName)
 {
-    QFileInfo fi(fileName);
-    auto ext = fi.suffix();
-    auto it = std::find_if(m_languages.begin(), m_languages.end(), [&ext](const Language& l) {
-        return (l.fileExtensions.contains(ext, Qt::CaseInsensitive));
-    });
-    if (it == m_languages.end())
+    // Suffixes of copies and templates, such as phpunit.xml.dist: the extension before them tells the language.
+    static const QStringList kTemplateSuffixes = {"dist", "example", "sample", "template", "in", "orig"};
+
+    const QStringList parts = QFileInfo(fileName).fileName().split(QLatin1Char('.'));
+    if (parts.size() < 2)
         return nullptr;
-    return &(*it);
+
+    QStringList candidates;
+    if (parts.size() > 2)
+        candidates.append(parts.mid(parts.size() - 2).join(QLatin1Char('.')));
+    candidates.append(parts.last());
+    if (parts.size() > 2 && kTemplateSuffixes.contains(parts.last(), Qt::CaseInsensitive))
+        candidates.append(parts.at(parts.size() - 2));
+
+    for (const QString& extension : candidates) {
+        auto it = std::find_if(m_languages.begin(), m_languages.end(), [&extension](const Language& l) {
+            return l.fileExtensions.contains(extension, Qt::CaseInsensitive);
+        });
+        if (it != m_languages.end())
+            return &(*it);
+    }
+    return nullptr;
+}
+
+const Language* LanguageService::lookupByPath(const QString& filePath)
+{
+    const QString fileName = QFileInfo(filePath).fileName();
+    if (const Language* byName = lookupByFileName(fileName))
+        return byName;
+    if (const Language* byExtension = lookupByExtension(fileName))
+        return byExtension;
+
+    for (const Language& language : m_languages) {
+        for (const QString& pattern : language.pathPatterns) {
+            if (filePath.contains(QRegularExpression(pattern)))
+                return &language;
+        }
+    }
+    return nullptr;
 }
 
 const Language* LanguageService::lookupByContent(QString content)
