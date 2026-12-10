@@ -21,12 +21,14 @@
 #include <QClipboard>
 #include <QDialog>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QTextCodec>
 #include <QWheelEvent>
 
+#include <algorithm>
 #include <map>
 #include <memory>
 
@@ -588,6 +590,52 @@ void EditorUiController::transformSelectedText(const std::function<QString(const
             selections.replace(i, transform(selections.at(i)));
         editor->setSelectionsText(selections, Editor::SelectMode::Selected);
     });
+}
+
+void EditorUiController::formatSelectionOrDocument(const QString& title, const Formatter& format)
+{
+    QPointer<Editor> editor = currentEditor();
+    QPointer<EditorUiController> self = this;
+    editor->selectedTexts()
+        .then([editor](const QStringList& selections) {
+            const bool nothingSelected =
+                std::all_of(selections.begin(), selections.end(), [](const QString& text) { return text.isEmpty(); });
+            if (!nothingSelected || !editor)
+                return QtPromise::QPromise<QStringList>::resolve(selections);
+            return editor->asyncSendMessageWithResultP("C_CMD_SELECT_ALL").then([editor]() {
+                return editor ? editor->selectedTexts() : QtPromise::QPromise<QStringList>::reject(0);
+            });
+        })
+        .then([editor](const QStringList& texts) {
+            if (!editor)
+                return QtPromise::QPromise<std::pair<QStringList, IndentationMode>>::reject(0);
+            return editor->indentationModeP().then(
+                [texts](const IndentationMode& indentation) { return std::make_pair(texts, indentation); });
+        })
+        .then([self, editor, title, format](const std::pair<QStringList, IndentationMode>& input) {
+            if (!self || !editor)
+                return;
+            QStringList formatted;
+            for (const QString& text : input.first) {
+                const DocumentFormatter::FormatResult result = format(text, input.second);
+                if (const auto* error = std::get_if<DocumentFormatter::FormatError>(&result)) {
+                    self->showFormatError(title, *error);
+                    return;
+                }
+                formatted.append(std::get<QString>(result));
+            }
+            editor->setSelectionsText(formatted, Editor::SelectMode::Selected);
+        });
+}
+
+void EditorUiController::showFormatError(const QString& title, const DocumentFormatter::FormatError& error)
+{
+    QMessageBox::warning(&m_window,
+        title,
+        m_window.tr("The text could not be formatted: %1 (line %2, column %3).")
+            .arg(error.message)
+            .arg(error.line)
+            .arg(error.column));
 }
 
 void EditorUiController::removeBanner(QWidget* banner)

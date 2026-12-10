@@ -174,6 +174,9 @@
     <addaction name="separator"/>
     <addaction name="actionToggle_Comment"/>
     <addaction name="actionToggle_Block_Comment"/>
+    <addaction name="separator"/>
+    <addaction name="actionFormat_JSON"/>
+    <addaction name="actionFormat_XML"/>
    </widget>
    <widget class="QMenu" name="menu_Search">
     <property name="title">
@@ -1068,6 +1071,28 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+Alt+Shift+J</string>
+   </property>
+  </action>
+  <action name="actionFormat_JSON">
+   <property name="text">
+    <string>Format &amp;JSON</string>
+   </property>
+   <property name="toolTip">
+    <string>Indent the selected JSON, or the whole document</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Alt+M</string>
+   </property>
+  </action>
+  <action name="actionFormat_XML">
+   <property name="text">
+    <string>Format &amp;XML</string>
+   </property>
+   <property name="toolTip">
+    <string>Indent the selected XML, or the whole document</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Alt+Shift+B</string>
    </property>
   </action>
   <action name="actionToggle_Comment">

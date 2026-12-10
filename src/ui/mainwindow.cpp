@@ -9,6 +9,7 @@
 #include "include/Sessions/backupservice.h"
 #include "include/clickablelabel.h"
 #include "include/documentcontroller.h"
+#include "include/documentformatter.h"
 #include "include/editortabwidget.h"
 #include "include/editoruicontroller.h"
 #include "include/frmabout.h"
@@ -1087,6 +1088,12 @@ void MainWindow::on_actionSelect_Next_Occurrence_triggered()
 
 void MainWindow::on_actionSelect_All_Occurrences_triggered()
 { m_editorUiController->sendEditorCommand("C_CMD_SELECT_ALL_OCCURRENCES"); }
+
+void MainWindow::on_actionFormat_JSON_triggered()
+{ m_editorUiController->formatSelectionOrDocument(tr("Format JSON"), &DocumentFormatter::formatJson); }
+
+void MainWindow::on_actionFormat_XML_triggered()
+{ m_editorUiController->formatSelectionOrDocument(tr("Format XML"), &DocumentFormatter::formatXml); }
 
 void MainWindow::on_actionToggle_Comment_triggered()
 { m_editorUiController->sendEditorCommand("C_CMD_TOGGLE_LINE_COMMENT"); }

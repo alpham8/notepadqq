@@ -122,6 +122,7 @@ private Q_SLOTS:
     void juliaModeDoesNotHang();
     void reopenClosedTabBringsFilesBack();
     void moveTabActionsReorderTabs();
+    void formatActionsIndentDocumentOrSelection();
     void multipleSelectionActionsSelect_data();
     void multipleSelectionActionsSelect();
     void commentActionsToggleComments_data();
@@ -2700,6 +2701,32 @@ void NotepadqqTest::moveTabActionsReorderTabs()
     QCOMPARE(tabWidget->tabText(tabWidget->currentIndex()), QString("b.txt"));
     left->trigger();
     QCOMPARE(tabTitlesOf(tabWidget), QStringList({"b.txt", "a.txt", "c.txt"}));
+}
+
+// Ensures "Format JSON" indents the whole document when nothing is selected, and "Format XML" only the selection, both
+// with the document's indentation.
+void NotepadqqTest::formatActionsIndentDocumentOrSelection()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    auto* formatJson = window->findChild<QAction*>("actionFormat_JSON");
+    auto* formatXml = window->findChild<QAction*>("actionFormat_XML");
+    QVERIFY(formatJson && formatXml);
+
+    auto typing = editor->setValue(R"({"b":1,"a":[true]})");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+    editor->setCustomIndentationMode(false, 2);
+    formatJson->trigger();
+    QVERIFY(waitUntil(
+        [editor] { return valueOf(editor) == "{\n  \"b\": 1,\n  \"a\": [\n    true\n  ]\n}"; }, kEditorPageTimeoutMs));
+
+    auto retyping = editor->setValue("keep <this>\n<a><b/></a>");
+    QVERIFY(waitUntil([&retyping] { return retyping.isFulfilled(); }, kEditorPageTimeoutMs));
+    editor->setSelection(1, 0, 1, 11);
+    formatXml->trigger();
+    QVERIFY(waitUntil([editor] { return valueOf(editor) == "keep <this>\n<a>\n  <b/>\n</a>"; }, kEditorPageTimeoutMs));
 }
 
 // Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.

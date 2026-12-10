@@ -1,6 +1,7 @@
 #ifndef EDITORUICONTROLLER_H
 #define EDITORUICONTROLLER_H
 
+#include "include/documentformatter.h"
 #include "include/uithemepalette.h"
 
 #include <QKeySequence>
@@ -175,6 +176,18 @@ public:
     /// Replaces each active selection using @p transform while retaining the selection.
     void transformSelectedText(const std::function<QString(const QString&)>& transform);
 
+    /** Formats a text with an indentation; see DocumentFormatter. */
+    using Formatter = std::function<DocumentFormatter::FormatResult(const QString&, const EditorNS::IndentationMode&)>;
+
+    /**
+     * @brief Formats the selections of the current editor, or its whole text if nothing is selected, with the
+     *        document's indentation, and keeps the result selected. If a selection cannot be formatted, nothing
+     *        changes and a message says what is wrong and where.
+     * @param title Title of the message, naming the action, such as "Format JSON".
+     * @param format The formatter to use.
+     */
+    void formatSelectionOrDocument(const QString& title, const Formatter& format);
+
     /// Deletes a detached editor banner after its removal signal.
     void removeBanner(QWidget* banner);
 
@@ -218,6 +231,13 @@ public:
     void goToLine();
 
 private:
+    /**
+     * @brief Tells the user why a text could not be formatted.
+     * @param title Title of the message, naming the action.
+     * @param error What is wrong, and where in the formatted text.
+     */
+    void showFormatError(const QString& title, const DocumentFormatter::FormatError& error);
+
     /**
      * @brief Shortcuts of the window's actions that the editor pages hand back instead of handling them; see
      *        EditorNS::Editor::setForwardedShortcuts(). Left out are the actions the page carries out the same way
