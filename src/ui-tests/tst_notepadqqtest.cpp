@@ -118,6 +118,8 @@ private Q_SLOTS:
     void indentGuidesAndWrapSymbolCanBeShown();
     void markdownStandsOutInEveryTheme();
     void juliaModeDoesNotHang();
+    void selectAllCountsEveryMatch_data();
+    void selectAllCountsEveryMatch();
     void indentFoldKeepsTrailingComments_data();
     void indentFoldKeepsTrailingComments();
     void aboutDialogFitsLongTexts();
@@ -2297,6 +2299,36 @@ void NotepadqqTest::indentFoldKeepsTrailingComments()
 
     QCOMPARE(evaluateInEditor(editor, "String(CodeMirror.fold.indent(editor, CodeMirror.Pos(0, 0)).to.line)"),
         QString::number(lastFoldedLine));
+}
+
+void NotepadqqTest::selectAllCountsEveryMatch_data()
+{
+    QTest::addColumn<QString>("pattern");
+    QTest::addColumn<int>("matches");
+
+    QTest::newRow("letter") << "b" << 3;
+    QTest::newRow("line start") << "^" << 2;
+}
+
+// Ensures "Select All" in the search dialog selects every match and returns, in either editor engine. The dialog
+// sends the modifiers without "g"; before the fix the Monaco page then ran RegExp.exec() from the start forever.
+void NotepadqqTest::selectAllCountsEveryMatch()
+{
+    QFETCH(QString, pattern);
+    QFETCH(int, matches);
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    auto typing = editor->setValue("abcb\nbad");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+
+    const QVariantList data = {pattern, QStringLiteral("m")};
+    const std::optional<QVariant> count =
+        answerOf(editor->asyncSendMessageWithResultP("C_FUN_SEARCH_SELECT_ALL", QVariant::fromValue(data)));
+    QVERIFY(count.has_value());
+    QCOMPARE(count->toInt(), matches);
 }
 
 // Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.
