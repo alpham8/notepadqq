@@ -436,9 +436,32 @@ QtPromise::QPromise<int> DocumentController::askToClose(
 
 void DocumentController::removeTab(EditorTabWidget* tabWidget, EditorNS::Editor* editor)
 {
+    // How many closed tabs "Reopen Closed Tab" can bring back.
+    constexpr int kClosedTabsToRemember = 20;
+
     const int tab = tabWidget->indexOf(editor);
-    if (tab != -1)
-        m_docEngine.closeDocument(tabWidget, tab);
+    if (tab == -1)
+        return;
+
+    if (!editor->filePath().isEmpty()) {
+        m_closedFiles.removeAll(editor->filePath());
+        m_closedFiles.append(editor->filePath());
+        if (m_closedFiles.size() > kClosedTabsToRemember)
+            m_closedFiles.removeFirst();
+    }
+    m_docEngine.closeDocument(tabWidget, tab);
+}
+
+void DocumentController::reopenClosedTab()
+{
+    while (!m_closedFiles.isEmpty()) {
+        const QUrl url = m_closedFiles.takeLast();
+        if (url.isLocalFile() && !QFileInfo::exists(url.toLocalFile()))
+            continue;
+
+        m_docEngine.getDocumentLoader().setUrl(url).setTabWidget(m_editorContainer.currentTabWidget()).execute();
+        return;
+    }
 }
 
 int DocumentController::finishClosingTab(EditorTabWidget* tabWidget, int result)

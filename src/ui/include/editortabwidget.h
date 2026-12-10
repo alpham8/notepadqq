@@ -81,6 +81,12 @@ public:
 
     int formerTabIndex();
 
+    /**
+     * @brief Moves the current tab by some places; it stays the current tab.
+     * @param step Places to move, negative to the left; a move past either end does nothing.
+     */
+    void moveCurrentTab(int step);
+
     QString generateTabTitleForUrl(const QUrl& filename) const;
 
 private:

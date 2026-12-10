@@ -69,6 +69,7 @@
     <addaction name="actionClose"/>
     <addaction name="actionClose_All"/>
     <addaction name="actionClose_All_BUT_Current_Document"/>
+    <addaction name="actionReopen_Closed_Tab"/>
     <addaction name="separator"/>
     <addaction name="actionLoad_Session"/>
     <addaction name="actionSave_Session"/>
@@ -228,6 +229,8 @@
     <addaction name="actionWord_wrap"/>
     <addaction name="actionMath_Rendering"/>
     <addaction name="actionToggle_To_Former_Tab"/>
+    <addaction name="actionMove_Tab_Left"/>
+    <addaction name="actionMove_Tab_Right"/>
     <addaction name="separator"/>
     <addaction name="actionSet_RTL"/>
     <addaction name="actionSet_LTR"/>
@@ -1206,6 +1209,33 @@
    </property>
    <property name="text">
     <string>Begin/End Select</string>
+   </property>
+  </action>
+  <action name="actionReopen_Closed_Tab">
+   <property name="text">
+    <string>Reopen Closed &amp;Tab</string>
+   </property>
+   <property name="toolTip">
+    <string>Open the file of the tab closed last again</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Alt+Shift+T</string>
+   </property>
+  </action>
+  <action name="actionMove_Tab_Left">
+   <property name="text">
+    <string>Move Tab &amp;Left</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Shift+PgUp</string>
+   </property>
+  </action>
+  <action name="actionMove_Tab_Right">
+   <property name="text">
+    <string>Move Tab &amp;Right</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Shift+PgDown</string>
    </property>
   </action>
   <action name="actionToggle_To_Former_Tab">

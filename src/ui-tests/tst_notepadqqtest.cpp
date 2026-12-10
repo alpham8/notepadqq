@@ -120,6 +120,8 @@ private Q_SLOTS:
     void markdownInlineHtmlEndsWithItsTag_data();
     void markdownInlineHtmlEndsWithItsTag();
     void juliaModeDoesNotHang();
+    void reopenClosedTabBringsFilesBack();
+    void moveTabActionsReorderTabs();
     void multipleSelectionActionsSelect_data();
     void multipleSelectionActionsSelect();
     void commentActionsToggleComments_data();
@@ -2612,6 +2614,92 @@ void NotepadqqTest::multipleSelectionActionsSelect()
                  },
                  kEditorPageTimeoutMs),
         qPrintable(actual));
+}
+
+// Titles of the tabs of a tab widget, in their order.
+static QStringList tabTitlesOf(EditorTabWidget* tabWidget)
+{
+    QStringList titles;
+    for (int tab = 0; tab < tabWidget->count(); ++tab)
+        titles.append(tabWidget->tabText(tab));
+    return titles;
+}
+
+// Opens files of a directory in a window's current tab widget and waits until they are loaded.
+static bool openFilesIn(MainWindow* window, const QTemporaryDir& directory, const QStringList& names)
+{
+    QList<QUrl> urls;
+    for (const QString& name : names) {
+        QFile file(directory.filePath(name));
+        if (!file.open(QIODevice::WriteOnly))
+            return false;
+        file.write(name.toUtf8());
+        urls.append(QUrl::fromLocalFile(file.fileName()));
+    }
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    auto loading = window->getDocEngine()->getDocumentLoader().setUrls(urls).setTabWidget(tabWidget).execute();
+    return waitUntil([&loading] { return loading.isFulfilled(); }, kEditorPageTimeoutMs) &&
+           waitUntil([tabWidget, &names] { return tabTitlesOf(tabWidget) == names; }, kEditorPageTimeoutMs);
+}
+
+// Ensures "Reopen Closed Tab" opens the files of closed tabs again, the last closed first, and does nothing once
+// there are none left.
+void NotepadqqTest::reopenClosedTabBringsFilesBack()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    QVERIFY(openFilesIn(window.get(), directory, {"a.txt", "b.txt", "c.txt"}));
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    auto* reopen = window->findChild<QAction*>("actionReopen_Closed_Tab");
+    QVERIFY(reopen);
+
+    // As the close button of the tab does it.
+    for (const QString& name : {QStringLiteral("a.txt"), QStringLiteral("b.txt")}) {
+        emit tabWidget->tabCloseRequested(tabTitlesOf(tabWidget).indexOf(name));
+        QVERIFY(waitUntil([tabWidget, &name] { return !tabTitlesOf(tabWidget).contains(name); }, kEditorPageTimeoutMs));
+    }
+    QCOMPARE(tabTitlesOf(tabWidget), QStringList({"c.txt"}));
+
+    reopen->trigger();
+    QVERIFY(waitUntil(
+        [tabWidget] { return tabTitlesOf(tabWidget) == QStringList({"c.txt", "b.txt"}); }, kEditorPageTimeoutMs));
+    reopen->trigger();
+    QVERIFY(waitUntil([tabWidget] { return tabTitlesOf(tabWidget) == QStringList({"c.txt", "b.txt", "a.txt"}); },
+        kEditorPageTimeoutMs));
+
+    reopen->trigger();
+    QTest::qWait(kNoReactionWaitMs);
+    QCOMPARE(tabTitlesOf(tabWidget), QStringList({"c.txt", "b.txt", "a.txt"}));
+}
+
+// Ensures "Move Tab Left/Right" move the current tab one place, keep it current, and stop at the ends.
+void NotepadqqTest::moveTabActionsReorderTabs()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    QVERIFY(openFilesIn(window.get(), directory, {"a.txt", "b.txt", "c.txt"}));
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    auto* left = window->findChild<QAction*>("actionMove_Tab_Left");
+    auto* right = window->findChild<QAction*>("actionMove_Tab_Right");
+    QVERIFY(left && right);
+    tabWidget->setCurrentIndex(1);
+
+    right->trigger();
+    QCOMPARE(tabTitlesOf(tabWidget), QStringList({"a.txt", "c.txt", "b.txt"}));
+    QCOMPARE(tabWidget->tabText(tabWidget->currentIndex()), QString("b.txt"));
+    right->trigger();
+    QCOMPARE(tabTitlesOf(tabWidget), QStringList({"a.txt", "c.txt", "b.txt"}));
+
+    left->trigger();
+    left->trigger();
+    QCOMPARE(tabTitlesOf(tabWidget), QStringList({"b.txt", "a.txt", "c.txt"}));
+    QCOMPARE(tabWidget->tabText(tabWidget->currentIndex()), QString("b.txt"));
+    left->trigger();
+    QCOMPARE(tabTitlesOf(tabWidget), QStringList({"b.txt", "a.txt", "c.txt"}));
 }
 
 // Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.

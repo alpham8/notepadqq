@@ -325,6 +325,16 @@ void EditorTabWidget::on_fileNameChanged(const QUrl& /*oldFileName*/, const QUrl
 int EditorTabWidget::formerTabIndex()
 { return m_formerTabIndex; }
 
+void EditorTabWidget::moveCurrentTab(int step)
+{
+    const int from = currentIndex();
+    const int to = from + step;
+    if (from == -1 || to < 0 || to >= count())
+        return;
+
+    tabBar()->moveTab(from, to);
+}
+
 void EditorTabWidget::on_currentTabChanged(int index)
 {
     // Store current index to become former index on next tab change.
