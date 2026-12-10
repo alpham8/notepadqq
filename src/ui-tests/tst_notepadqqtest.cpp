@@ -133,6 +133,9 @@ private Q_SLOTS:
     void changedFileIsReloadedAutomatically_data();
     void changedFileIsReloadedAutomatically();
     void changedFileWithUnsavedChangesAsks();
+    void searchInSelectionLimitsMatches_data();
+    void searchInSelectionLimitsMatches();
+    void searchWindowReportsWhatHappened();
     void multipleSelectionActionsSelect_data();
     void multipleSelectionActionsSelect();
     void commentActionsToggleComments_data();
@@ -2906,6 +2909,88 @@ void NotepadqqTest::changedFileWithUnsavedChangesAsks()
     QCOMPARE(valueOf(editor), QString("my unsaved text"));
 
     settings.General.setReloadChangedFiles(savedReload);
+}
+
+void NotepadqqTest::searchInSelectionLimitsMatches_data()
+{
+    QTest::addColumn<QString>("message");
+    QTest::addColumn<bool>("inSelection");
+    QTest::addColumn<int>("count");
+    QTest::addColumn<QString>("text");
+
+    // The selection covers the first two lines; the third line has a fifth "a".
+    const QString text = "a b a\na c a\na";
+    QTest::newRow("count everywhere") << "C_FUN_COUNT_MATCHES" << false << 5 << text;
+    QTest::newRow("count in selection") << "C_FUN_COUNT_MATCHES" << true << 4 << text;
+    QTest::newRow("select all in selection") << "C_FUN_SEARCH_SELECT_ALL" << true << 4 << text;
+    QTest::newRow("replace all in selection") << "C_FUN_REPLACE_ALL" << true << 4 << "x b x\nx c x\na";
+    QTest::newRow("replace all everywhere") << "C_FUN_REPLACE_ALL" << false << 5 << "x b x\nx c x\nx";
+}
+
+// Ensures "In selection" limits counting, selecting and replacing all matches to the selected text, and that without
+// it the whole document counts.
+void NotepadqqTest::searchInSelectionLimitsMatches()
+{
+    QFETCH(QString, message);
+    QFETCH(bool, inSelection);
+    QFETCH(int, count);
+    QFETCH(QString, text);
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    auto typing = editor->setValue("a b a\na c a\na");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+    editor->setSelection(0, 0, 1, 5);
+    QVERIFY(waitUntil(
+        [&] { return evaluateInEditor(editor, "editor.getSelection()") == "a b a\na c a"; }, kEditorPageTimeoutMs));
+
+    QVariantList data = {QStringLiteral("a"), kMultilineModifiers};
+    if (message == "C_FUN_REPLACE_ALL")
+        data << QStringLiteral("x") << QStringLiteral("1");
+    data << inSelection;
+    const std::optional<QVariant> answer =
+        answerOf(editor->asyncSendMessageWithResultP(message, QVariant::fromValue(data)));
+    QVERIFY(answer.has_value());
+    QCOMPARE(answer->toInt(), count);
+    QCOMPARE(valueOf(editor), text);
+    if (message == "C_FUN_SEARCH_SELECT_ALL")
+        QCOMPARE(evaluateInEditor(editor, "String(editor.listSelections().length)"), QString::number(count));
+}
+
+// Ensures the search window says in its status line how many matches there are, when a search wraps around the end
+// of the document, and when it finds nothing.
+void NotepadqqTest::searchWindowReportsWhatHappened()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    auto typing = editor->setValue("a b a");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+
+    frmSearchReplace form(window->topEditorContainer(), window.get());
+    auto* status = form.findChild<QLabel*>("lblStatus");
+    auto* count = form.findChild<QPushButton*>("btnCount");
+    auto* findNext = form.findChild<QPushButton*>("btnFindNext");
+    QVERIFY(status && count && findNext);
+    const auto statusBecomes = [status](const QString& text) {
+        return waitUntil([status, &text] { return status->text() == text; }, kEditorPageTimeoutMs);
+    };
+
+    form.setSearchText("a");
+    count->click();
+    QVERIFY2(statusBecomes("Matches: 2"), qPrintable(status->text()));
+
+    editor->setCursorPosition(0, 5);
+    QVERIFY(waitUntil([&] { return answerOf(editor->cursorPositionP())->second == 5; }, kEditorPageTimeoutMs));
+    findNext->click();
+    QVERIFY2(statusBecomes("Reached the end of the document, continued from the start."), qPrintable(status->text()));
+
+    form.setSearchText("zzz");
+    findNext->click();
+    QVERIFY2(statusBecomes("No match."), qPrintable(status->text()));
 }
 
 // Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.

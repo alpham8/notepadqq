@@ -632,6 +632,16 @@ void MainWindow::instantiateFrmSearchReplace()
     }
 }
 
+void MainWindow::prepareSearchWindow(const QStringList& selections)
+{
+    // Text selected over several lines, or several selections, is where to search, not what to search for.
+    const bool severalLines =
+        selections.size() > 1 || (selections.size() == 1 && selections.first().contains(QLatin1Char('\n')));
+    m_frmSearchReplace->setInSelection(severalLines);
+    if (!severalLines && !selections.isEmpty() && !selections.first().isEmpty())
+        m_frmSearchReplace->setSearchText(selections.first());
+}
+
 void MainWindow::on_actionSearch_triggered()
 {
     if (!m_frmSearchReplace) {
@@ -639,10 +649,7 @@ void MainWindow::on_actionSearch_triggered()
     }
 
     currentEditor()->selectedTexts().then([=, this](QStringList sel) {
-        if (sel.length() > 0 && sel[0].length() > 0) {
-            m_frmSearchReplace->setSearchText(sel[0]);
-        }
-
+        prepareSearchWindow(sel);
         m_frmSearchReplace->show(frmSearchReplace::TabSearch);
         m_frmSearchReplace->activateWindow();
     });
@@ -704,10 +711,7 @@ void MainWindow::on_actionReplace_triggered()
     }
 
     currentEditor()->selectedTexts().then([=, this](QStringList sel) {
-        if (sel.length() > 0 && sel[0].length() > 0) {
-            m_frmSearchReplace->setSearchText(sel[0]);
-        }
-
+        prepareSearchWindow(sel);
         m_frmSearchReplace->show(frmSearchReplace::TabReplace);
         m_frmSearchReplace->activateWindow();
     });

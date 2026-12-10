@@ -330,7 +330,9 @@ function Search(regexStr, regexModifiers, forward) {
     if (ret && isRepeatedEmptyMatch(searchCursor))
         ret = findWith(searchCursor, forward);
 
+    var wrapped = false;
     if (!ret) {
+        wrapped = true;
         // Maybe the end was reached. Try again from the start.
         if (forward) {
             searchCursor = editor.getSearchCursor(searchRegex, null, false);
@@ -357,7 +359,8 @@ function Search(regexStr, regexModifiers, forward) {
             emptyMatchAt = lastMatch.from;
     }
 
-    return ret;
+    // For the status line of the search window.
+    return {found: !!ret, wrapped: !!ret && wrapped};
 }
 
 /*
@@ -471,47 +474,65 @@ UiDriver.registerEventHandler("C_FUN_REPLACE", function(msg, data, prevReturn) {
     return Search(regexStr, regexModifiers, forward);
 });
 
-UiDriver.registerEventHandler("C_FUN_REPLACE_ALL", function(msg, data, prevReturn) {
-    var regexStr = data[0];
-    var regexModifiers = data[1];
-    var replacement = data[2];
-    var searchMode = Number(data[3]);
-    var searchCursor = editor.getSearchCursor(new RegExp(regexStr, regexModifiers), undefined, false);
-
-    var count = 0;
-    var id = Math.round(Math.random() * 1000000) + "/" + Date.now();
-    
-    var hasReuseTokens = hasGroupReuseTokens(replacement) && searchMode == SearchMode.Regex;
-
-    while (groups = searchCursor.findNext()) {
-        count++;
-        // Replace
-        if (hasReuseTokens){
-            searchCursor.replace(applyReusedGroups(replacement, groups), "*C_FUN_REPLACE_ALL" + id);
-        } else {
-            searchCursor.replace(replacement, "*C_FUN_REPLACE_ALL" + id);
-        }        
+/* The ranges to search: the selections with text in them if inSelection is set and there are any, else the whole
+   document. */
+function searchRanges(inSelection) {
+    if (inSelection && editor.somethingSelected()) {
+        return editor.listSelections()
+            .filter(function(range) { return !range.empty(); })
+            .map(function(range) { return {from: range.from(), to: range.to()}; });
     }
+    var last = editor.lastLine();
+    return [{from: CodeMirror.Pos(editor.firstLine(), 0), to: CodeMirror.Pos(last, editor.getLine(last).length)}];
+}
 
+/* Calls found(cursor, match) for each match of the regex inside the ranges. The last range comes first, so that
+   replacing a match does not move the ranges before it; the end of a range moves with the replacements inside it. */
+function forEachMatchInRanges(regex, ranges, found) {
+    for (var i = ranges.length - 1; i >= 0; i--) {
+        var end = editor.setBookmark(ranges[i].to);
+        var cursor = editor.getSearchCursor(regex, ranges[i].from, false);
+        var match;
+        while ((match = cursor.findNext()) && CodeMirror.cmpPos(cursor.to(), end.find()) <= 0)
+            found(cursor, match);
+        end.clear();
+    }
+}
+
+/*
+   data[0]: regex, data[1]: modifiers, data[2]: replacement, data[3]: search mode,
+   data[4]: true to replace in the selected text only
+*/
+UiDriver.registerEventHandler("C_FUN_REPLACE_ALL", function(msg, data, prevReturn) {
+    var replacement = data[2];
+    var hasReuseTokens = hasGroupReuseTokens(replacement) && Number(data[3]) == SearchMode.Regex;
+    var count = 0;
+
+    editor.operation(function() {
+        forEachMatchInRanges(new RegExp(data[0], data[1]), searchRanges(!!data[4]), function(cursor, match) {
+            count++;
+            cursor.replace(hasReuseTokens ? applyReusedGroups(replacement, match) : replacement);
+        });
+    });
     return count;
 });
 
+/* data[0]: regex, data[1]: modifiers, data[2]: true to select the matches in the selected text only */
 UiDriver.registerEventHandler("C_FUN_SEARCH_SELECT_ALL", function(msg, data, prevReturn) {
-    var regexStr = data[0];
-    var regexModifiers = data[1];
-    var searchCursor = editor.getSearchCursor(new RegExp(regexStr, regexModifiers), undefined, false);
-
-    var count = 0;
     var selections = [];
+    forEachMatchInRanges(new RegExp(data[0], data[1]), searchRanges(!!data[2]), function(cursor) {
+        selections.push({anchor: cursor.from(), head: cursor.to()});
+    });
 
-    while (searchCursor.findNext()) {
-        count++;
+    if (selections.length > 0)
+        editor.setSelections(selections);
+    return selections.length;
+});
 
-        selections.push({anchor: searchCursor.from(), head: searchCursor.to()});
-    }
-
-    editor.setSelections(selections);
-
+/* data[0]: regex, data[1]: modifiers, data[2]: true to count the matches in the selected text only */
+UiDriver.registerEventHandler("C_FUN_COUNT_MATCHES", function(msg, data, prevReturn) {
+    var count = 0;
+    forEachMatchInRanges(new RegExp(data[0], data[1]), searchRanges(!!data[2]), function() { count++; });
     return count;
 });
 
