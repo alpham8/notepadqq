@@ -74,6 +74,12 @@ private slots:
     void on_searchStringEdited(const QString& text);
 
 private:
+    /** Sets the search mode and options as the user left them last; see storeOptions(). */
+    void restoreOptions();
+
+    /** Stores the search mode and options, so that the next search window starts with them. */
+    void storeOptions();
+
     Ui::frmSearchReplace* ui;
     TopEditorContainer* m_topEditorContainer;
     QString m_lastSearch;

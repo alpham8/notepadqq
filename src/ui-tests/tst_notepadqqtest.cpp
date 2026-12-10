@@ -33,6 +33,7 @@
 #include <QAbstractEventDispatcher>
 #include <QApplication>
 #include <QBuffer>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDateTime>
@@ -59,6 +60,7 @@
 #include <QPointer>
 #include <QProcess>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QScopeGuard>
 #include <QSettings>
 #include <QShowEvent>
@@ -123,6 +125,7 @@ private Q_SLOTS:
     void reopenClosedTabBringsFilesBack();
     void moveTabActionsReorderTabs();
     void formatActionsIndentDocumentOrSelection();
+    void searchWindowRemembersItsOptions();
     void multipleSelectionActionsSelect_data();
     void multipleSelectionActionsSelect();
     void commentActionsToggleComments_data();
@@ -2727,6 +2730,45 @@ void NotepadqqTest::formatActionsIndentDocumentOrSelection()
     editor->setSelection(1, 0, 1, 11);
     formatXml->trigger();
     QVERIFY(waitUntil([editor] { return valueOf(editor) == "keep <this>\n<a>\n  <b/>\n</a>"; }, kEditorPageTimeoutMs));
+}
+
+// Ensures the search window starts with the search mode and options it had last, and stores each change at once.
+void NotepadqqTest::searchWindowRemembersItsOptions()
+{
+    NqqSettings& settings = NqqSettings::getInstance();
+    const int savedMode = settings.Search.getMode();
+    const bool savedCase = settings.Search.getMatchCase();
+    const bool savedWord = settings.Search.getMatchWholeWord();
+    const bool savedAdvanced = settings.Search.getShowAdvancedOptions();
+    settings.Search.setMode(static_cast<int>(SearchHelpers::SearchMode::Regex));
+    settings.Search.setMatchCase(true);
+    settings.Search.setMatchWholeWord(false);
+    settings.Search.setShowAdvancedOptions(true);
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    {
+        frmSearchReplace form(window->topEditorContainer(), window.get());
+        QVERIFY(form.findChild<QRadioButton*>("radSearchWithRegex")->isChecked());
+        QVERIFY(form.findChild<QCheckBox*>("chkMatchCase")->isChecked());
+        QVERIFY(form.findChild<QCheckBox*>("chkShowAdvanced")->isChecked());
+
+        form.findChild<QRadioButton*>("radSearchPlainText")->setChecked(true);
+        form.findChild<QCheckBox*>("chkMatchWholeWord")->setChecked(true);
+        form.findChild<QCheckBox*>("chkMatchCase")->setChecked(false);
+        form.findChild<QCheckBox*>("chkShowAdvanced")->setChecked(false);
+    }
+
+    frmSearchReplace next(window->topEditorContainer(), window.get());
+    QVERIFY(next.findChild<QRadioButton*>("radSearchPlainText")->isChecked());
+    QVERIFY(next.findChild<QCheckBox*>("chkMatchWholeWord")->isChecked());
+    QVERIFY(!next.findChild<QCheckBox*>("chkMatchCase")->isChecked());
+    QVERIFY(!next.findChild<QCheckBox*>("chkShowAdvanced")->isChecked());
+
+    settings.Search.setMode(savedMode);
+    settings.Search.setMatchCase(savedCase);
+    settings.Search.setMatchWholeWord(savedWord);
+    settings.Search.setShowAdvancedOptions(savedAdvanced);
 }
 
 // Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.
