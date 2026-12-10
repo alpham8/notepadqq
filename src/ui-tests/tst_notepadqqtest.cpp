@@ -204,6 +204,7 @@ private Q_SLOTS:
     void editorPageDoesNotFollowLinks();
     void editorPageAcceptsItsResolvedAddress();
     void mathRenderingDropsScriptLinks();
+    void mathSkipsMarkdownCode();
     void extensionGetsAnswersOfPromiseMethods();
     void extensionCannotCallMethodReturningUnknownType();
     void installDialogRejectsBrokenManifest_data();
@@ -3405,6 +3406,45 @@ void NotepadqqTest::mathRenderingDropsScriptLinks()
         },
         mathTimeoutMs));
     QVERIFY2(!rendered.contains("javascript:"), qPrintable(rendered));
+}
+
+// Ensures math is rendered in Markdown text only, not in code: a fenced block in a language, an indented block or
+// inline code. Since Markdown highlights fenced code in its own language (#66), text such as "$SAVE" && cp "$VOLUME"
+// in a Bash block was taken for a formula, and MathJax showed "Misplaced &".
+void NotepadqqTest::mathSkipsMarkdownCode()
+{
+    // MathJax loads its extensions and fonts the first time math is rendered.
+    constexpr int mathTimeoutMs = 60000;
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    editor->setLanguage("markdown");
+    auto typing = editor->setValue(
+        "Text $x^2$ here.\n"
+        "```bash\n"
+        "mkdir \"$SAVE\" && cp -a \"$VOLUME/x\" \"$SAVE\"\n"
+        "```\n"
+        "\n"
+        "    echo $HOME && echo $PATH\n"
+        "\n"
+        "Run `echo $A && echo $B` now.\n");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+
+    editor->setMathEnabled(true);
+
+    // Lines that carry a math mark of the renderer; the formula on line 0 proves that rendering ran.
+    const QString mathLines =
+        "editor.getAllMarks().filter(function (mark) { return mark.xMathState !== undefined; })"
+        ".map(function (mark) { return mark.find().from.line; }).join(',')";
+    QString lines;
+    QVERIFY(waitUntil(
+        [&] {
+            lines = evaluateInEditor(editor, mathLines);
+            return lines.split(',').contains("0");
+        },
+        mathTimeoutMs));
+    QCOMPARE(lines, QString("0"));
 }
 
 // Ensures a tab whose editor page cannot be loaded says so and can reload the page. Before, the tab stayed empty and

@@ -36,6 +36,11 @@ define([], function() {
 
         // Allow Markdown if within a simple text portion
         if (editor.getMode().name === "markdown" || editor.getMode().name === "gfm") {
+            // Fenced code in a language is highlighted by that language's mode: not Markdown text.
+            var state = editor.getTokenAt(startPosition, true).state;
+            if (CodeMirror.innerMode(editor.getMode(), state).mode.name !== "markdown")
+                return false;
+
             // For some reason, code blocks are marked as comments. Make sure to
             // not display math in such cases.
             var blacklist = ['comment'];
