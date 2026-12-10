@@ -681,15 +681,17 @@ void EditorUiController::checkIndentationMode(Editor* editor)
                 &BannerIndentationDetected::useDocumentSettings,
                 guardedController,
                 [guardedController, guardedEditor, banner, detected] {
-                    if (!guardedController || !guardedEditor)
+                    EditorUiController* controller = guardedController.data();
+                    Editor* target = guardedEditor.data();
+                    if (controller == nullptr || target == nullptr)
                         return;
-                    guardedEditor->removeBanner(banner);
+                    target->removeBanner(banner);
                     if (detected.useTabs)
-                        guardedEditor->setCustomIndentationMode(true);
+                        target->setCustomIndentationMode(true);
                     else
-                        guardedEditor->setCustomIndentationMode(detected.useTabs, detected.size);
-                    guardedController->m_ui.actionIndentation_Custom->setChecked(true);
-                    guardedEditor->setFocus();
+                        target->setCustomIndentationMode(detected.useTabs, detected.size);
+                    controller->m_ui.actionIndentation_Custom->setChecked(true);
+                    target->setFocus();
                 });
         });
     });
