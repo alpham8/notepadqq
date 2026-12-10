@@ -153,6 +153,9 @@
     <addaction name="menuEOL_Conversion"/>
     <addaction name="menuBlank_Operations"/>
     <addaction name="menuIndentation"/>
+    <addaction name="separator"/>
+    <addaction name="actionToggle_Comment"/>
+    <addaction name="actionToggle_Block_Comment"/>
    </widget>
    <widget class="QMenu" name="menu_Search">
     <property name="title">
@@ -934,6 +937,28 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+Shift+T</string>
+   </property>
+  </action>
+  <action name="actionToggle_Comment">
+   <property name="text">
+    <string>Toggle &amp;Comment</string>
+   </property>
+   <property name="toolTip">
+    <string>Comment out the selected lines, or uncomment them</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+/</string>
+   </property>
+  </action>
+  <action name="actionToggle_Block_Comment">
+   <property name="text">
+    <string>Toggle &amp;Block Comment</string>
+   </property>
+   <property name="toolTip">
+    <string>Wrap the selection in a block comment, or remove it</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Shift+Q</string>
    </property>
   </action>
   <action name="actionTrim_Trailing_Space">
