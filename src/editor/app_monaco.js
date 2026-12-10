@@ -392,7 +392,9 @@ UiDriver.registerEventHandler("C_FUN_REPLACE_ALL", function(msg, data, prevRetur
 UiDriver.registerEventHandler("C_FUN_SEARCH_SELECT_ALL", function(msg, data, prevReturn) {
     var model = editor.getModel();
     var content = model.getValue();
-    var searchRegex = new RegExp(data[0], data[1]);
+    // Without "g", exec() starts from the beginning every time and never ends once there is a match.
+    var modifiers = data[1].indexOf("g") === -1 ? data[1] + "g" : data[1];
+    var searchRegex = new RegExp(data[0], modifiers);
     var selections = [];
     var match;
     searchRegex.lastIndex = 0;
@@ -400,6 +402,9 @@ UiDriver.registerEventHandler("C_FUN_SEARCH_SELECT_ALL", function(msg, data, pre
         var start = model.getPositionAt(match.index);
         var end = model.getPositionAt(match.index + match[0].length);
         selections.push(new monaco.Selection(start.lineNumber, start.column, end.lineNumber, end.column));
+        // An empty match, such as ^, would be found again at the same place.
+        if (match[0].length === 0)
+            searchRegex.lastIndex++;
     }
     if (selections.length > 0) {
         editor.setSelections(selections);
