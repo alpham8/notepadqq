@@ -135,6 +135,12 @@ public:
     NQQ_SETTING(ReplaceHistory, QStringList, QStringList())
     NQQ_SETTING(FileHistory, QStringList, QStringList())
     NQQ_SETTING(FilterHistory, QStringList, QStringList())
+    // The search window's options, as last set: a SearchHelpers::SearchMode, the two checkboxes, and whether the
+    // advanced options are shown.
+    NQQ_SETTING(Mode, int, 1)
+    NQQ_SETTING(MatchCase, bool, false)
+    NQQ_SETTING(MatchWholeWord, bool, false)
+    NQQ_SETTING(ShowAdvancedOptions, bool, false)
     END_CATEGORY(Search)
 
     BEGIN_CATEGORY(Extensions)

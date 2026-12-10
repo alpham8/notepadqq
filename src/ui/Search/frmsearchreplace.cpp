@@ -7,6 +7,7 @@
 #include "include/nqqsettings.h"
 #include "ui_frmsearchreplace.h"
 
+#include <QAbstractButton>
 #include <QActionGroup>
 #include <QCompleter>
 #include <QFileDialog>
@@ -60,9 +61,45 @@ frmSearchReplace::frmSearchReplace(TopEditorContainer* topEditorContainer, QWidg
     ui->actionFind->setChecked(true);
     ui->actionReplace->setChecked(true);
 
+    restoreOptions();
     ui->chkShowAdvanced->toggled(ui->chkShowAdvanced->isChecked());
+    const QList<QAbstractButton*> options = {ui->radSearchPlainText,
+        ui->radSearchWithSpecialChars,
+        ui->radSearchWithRegex,
+        ui->chkMatchCase,
+        ui->chkMatchWholeWord,
+        ui->chkShowAdvanced};
+    for (QAbstractButton* option : options)
+        connect(option, &QAbstractButton::toggled, this, &frmSearchReplace::storeOptions);
 
     setCurrentTab(TabSearch);
+}
+
+void frmSearchReplace::restoreOptions()
+{
+    const NqqSettings& settings = NqqSettings::getInstance();
+    const auto mode = static_cast<SearchHelpers::SearchMode>(settings.Search.getMode());
+    if (mode == SearchHelpers::SearchMode::Regex)
+        ui->radSearchWithRegex->setChecked(true);
+    else if (mode == SearchHelpers::SearchMode::SpecialChars)
+        ui->radSearchWithSpecialChars->setChecked(true);
+    else
+        ui->radSearchPlainText->setChecked(true);
+
+    ui->chkMatchCase->setChecked(settings.Search.getMatchCase());
+    // The modes that cannot match whole words disable the option.
+    if (ui->chkMatchWholeWord->isEnabled())
+        ui->chkMatchWholeWord->setChecked(settings.Search.getMatchWholeWord());
+    ui->chkShowAdvanced->setChecked(settings.Search.getShowAdvancedOptions());
+}
+
+void frmSearchReplace::storeOptions()
+{
+    NqqSettings& settings = NqqSettings::getInstance();
+    settings.Search.setMode(static_cast<int>(searchModeFromUI()));
+    settings.Search.setMatchCase(ui->chkMatchCase->isChecked());
+    settings.Search.setMatchWholeWord(ui->chkMatchWholeWord->isChecked());
+    settings.Search.setShowAdvancedOptions(ui->chkShowAdvanced->isChecked());
 }
 
 frmSearchReplace::~frmSearchReplace()
