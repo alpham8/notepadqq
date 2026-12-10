@@ -650,8 +650,24 @@ void DocumentController::documentLoaded(
     if (updateRecentDocs)
         addRecentDocument(editor->filePath());
 
-    if (!wasAlreadyOpened && m_settings.General.getWarnForDifferentIndentation())
-        m_window.checkIndentationMode(editor);
+    if (wasAlreadyOpened || !m_settings.General.getWarnForDifferentIndentation())
+        return;
+
+    // Detecting the indentation needs the page; a tab of a session that is not shown yet is checked once it is.
+    if (editor->isPageDeferred()) {
+        QPointer<EditorNS::Editor> guarded = editor;
+        connect(
+            editor,
+            &EditorNS::Editor::editorReady,
+            this,
+            [this, guarded] {
+                if (guarded)
+                    m_window.checkIndentationMode(guarded);
+            },
+            Qt::SingleShotConnection);
+        return;
+    }
+    m_window.checkIndentationMode(editor);
 }
 
 void DocumentController::addRecentDocument(const QUrl& url)

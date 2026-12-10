@@ -131,6 +131,17 @@ public:
         }
 
         /**
+         * @brief Sets when the editors of new tabs load their page; for background executions only.
+         * @param load Editor::PageLoad::OnFirstShow for tabs that are not shown yet, such as the background tabs of
+         *             a session: they neither become the current tab nor take the focus.
+         */
+        DocumentLoader& setPageLoad(Editor::PageLoad load)
+        {
+            pageLoad = load;
+            return *this;
+        }
+
+        /**
          * @brief execute Runs the load operation.
          */
         QtPromise::QPromise<void> execute()
@@ -158,6 +169,7 @@ public:
         FileSizeAction fileSizeAction = FileSizeActionAsk;
         int priorityIdx = ALL_MAXIMUM_PRIORITY;
         std::function<void(Editor* editor, const QUrl& url)> manualEditorInitialization = nullptr;
+        Editor::PageLoad pageLoad = Editor::PageLoad::Immediately;
 
     private:
         friend class DocEngine;

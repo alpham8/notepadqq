@@ -411,10 +411,13 @@ QList<std::pair<Editor*, QtPromise::QPromise<Editor*>>> DocEngine::loadDocuments
         }
 
         QPointer<EditorTabWidget> tabWidget = docLoader.tabWidget;
+        const bool deferPage = docLoader.pageLoad == Editor::PageLoad::OnFirstShow;
         int tabIndex;
         if (isAlreadyOpen) {
             tabWidget = m_topEditorContainer->tabWidget(openPos.first);
             tabIndex = openPos.second;
+        } else if (deferPage) {
+            tabIndex = tabWidget->addDeferredEditorTab(fi.fileName());
         } else {
             tabIndex = tabWidget->addEditorTab(false, fi.fileName());
         }
@@ -427,7 +430,8 @@ QList<std::pair<Editor*, QtPromise::QPromise<Editor*>>> DocEngine::loadDocuments
         // If there was only a new empty tab opened, remove it
         closeUntouchedNewTab(tabWidget, editor);
 
-        if (isFirstDocument) {
+        // Showing a tab whose page is deferred would load it.
+        if (isFirstDocument && !deferPage) {
             isFirstDocument = false;
             tabWidget->setCurrentIndex(tabIndex);
             tabWidget->editor(tabIndex)->setFocus();
