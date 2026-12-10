@@ -744,6 +744,32 @@ UiDriver.registerEventHandler("C_CMD_MOVE_LINE_DOWN", function(msg, data, prevRe
     
 });
 
+UiDriver.registerEventHandler("C_CMD_TOGGLE_LINE_COMMENT", function(msg, data, prevReturn) {
+    // Languages without line comments, such as HTML and CSS, get a block comment instead.
+    editor.toggleComment({indent: true});
+});
+
+/* The selection, or the whole line of an empty one: a block comment of nothing would be of no use. */
+function blockCommentRange(range) {
+    if (!range.empty())
+        return {from: range.from(), to: range.to()};
+    var line = range.head.line;
+    return {from: CodeMirror.Pos(line, 0), to: CodeMirror.Pos(line, editor.getLine(line).length)};
+}
+
+UiDriver.registerEventHandler("C_CMD_TOGGLE_BLOCK_COMMENT", function(msg, data, prevReturn) {
+    editor.operation(function() {
+        var ranges = editor.listSelections();
+        for (var i = ranges.length - 1; i >= 0; i--) {
+            var range = blockCommentRange(ranges[i]);
+            // Whole lines get "/* … */" with spaces; part of a line gets the comment right around it.
+            var fullLines = range.from.ch === 0 && range.to.ch === editor.getLine(range.to.line).length;
+            if (!editor.uncomment(range.from, range.to))
+                editor.blockComment(range.from, range.to, {fullLines: fullLines});
+        }
+    });
+});
+
 UiDriver.registerEventHandler("C_CMD_TRANSPOSE_LINE", function(msg, data, prevReturn) {
 
     var cur = editor.getCursor();

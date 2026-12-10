@@ -544,6 +544,14 @@ UiDriver.registerEventHandler("C_CMD_MOVE_LINE_DOWN", function(msg, data, prevRe
     editor.trigger("keyboard", "editor.action.moveLinesDownAction");
 });
 
+UiDriver.registerEventHandler("C_CMD_TOGGLE_LINE_COMMENT", function(msg, data, prevReturn) {
+    editor.trigger("notepadqq", "editor.action.commentLine", null);
+});
+
+UiDriver.registerEventHandler("C_CMD_TOGGLE_BLOCK_COMMENT", function(msg, data, prevReturn) {
+    editor.trigger("notepadqq", "editor.action.blockComment", null);
+});
+
 UiDriver.registerEventHandler("C_CMD_TRANSPOSE_LINE", function(msg, data, prevReturn) {
     var pos = editor.getPosition();
     var line = pos.lineNumber;

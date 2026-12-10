@@ -118,6 +118,8 @@ private Q_SLOTS:
     void indentGuidesAndWrapSymbolCanBeShown();
     void markdownStandsOutInEveryTheme();
     void juliaModeDoesNotHang();
+    void commentActionsToggleComments_data();
+    void commentActionsToggleComments();
     void selectAllCountsEveryMatch_data();
     void selectAllCountsEveryMatch();
     void openEditorIsFoundByRelativePath();
@@ -2347,6 +2349,49 @@ void NotepadqqTest::openEditorIsFoundByRelativePath()
 
     tabWidget->editor(0)->setFilePath(QUrl::fromLocalFile("notes.txt"));
     QCOMPARE(tabWidget->findOpenEditorByUrl(QUrl::fromLocalFile(absolute)), 0);
+}
+
+void NotepadqqTest::commentActionsToggleComments_data()
+{
+    QTest::addColumn<QString>("language");
+    QTest::addColumn<QString>("action");
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<QString>("commented");
+
+    QTest::newRow("JavaScript lines") << "javascript" << "actionToggle_Comment" << "a = 1;\nb = 2;"
+                                      << "// a = 1;\n// b = 2;";
+    QTest::newRow("Python lines") << "python" << "actionToggle_Comment" << "a = 1\nb = 2" << "# a = 1\n# b = 2";
+    QTest::newRow("CSS block") << "css" << "actionToggle_Block_Comment" << "a { color: red; }"
+                               << "/* a { color: red; } */";
+    QTest::newRow("JavaScript block") << "javascript" << "actionToggle_Block_Comment" << "f(a, b);" << "/* f(a, b); */";
+}
+
+// Ensures "Toggle Comment" and "Toggle Block Comment" comment out the selection in the document's language, and that
+// running them again restores the text.
+void NotepadqqTest::commentActionsToggleComments()
+{
+    QFETCH(QString, language);
+    QFETCH(QString, action);
+    QFETCH(QString, text);
+    QFETCH(QString, commented);
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    editor->setLanguage(language);
+    auto typing = editor->setValue(text);
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+    auto* toggle = window->findChild<QAction*>(action);
+    QVERIFY(toggle);
+
+    QVERIFY(answerOf(editor->asyncSendMessageWithResultP("C_CMD_SELECT_ALL")).has_value());
+    toggle->trigger();
+    QVERIFY(waitUntil([&] { return valueOf(editor) == commented; }, kEditorPageTimeoutMs));
+
+    QVERIFY(answerOf(editor->asyncSendMessageWithResultP("C_CMD_SELECT_ALL")).has_value());
+    toggle->trigger();
+    QVERIFY(waitUntil([&] { return valueOf(editor) == text; }, kEditorPageTimeoutMs));
 }
 
 // Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.

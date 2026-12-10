@@ -185,6 +185,12 @@ private slots:
     void on_actionMove_Line_Up_triggered();
     void on_actionMove_Line_Down_triggered();
     void on_actionTranspose_Line_triggered();
+
+    /** Comments out the selected lines, or the current one, in the document's language, or uncomments them. */
+    void on_actionToggle_Comment_triggered();
+
+    /** Wraps the selection, or the current line, in a block comment of the document's language, or removes it. */
+    void on_actionToggle_Block_Comment_triggered();
     void on_actionTrim_Trailing_Space_triggered();
     void on_actionTrim_Leading_Space_triggered();
     void on_actionTrim_Leading_and_Trailing_Space_triggered();
