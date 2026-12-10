@@ -120,6 +120,7 @@ private Q_SLOTS:
     void juliaModeDoesNotHang();
     void selectAllCountsEveryMatch_data();
     void selectAllCountsEveryMatch();
+    void openEditorIsFoundByRelativePath();
     void indentFoldKeepsTrailingComments_data();
     void indentFoldKeepsTrailingComments();
     void aboutDialogFitsLongTexts();
@@ -2329,6 +2330,23 @@ void NotepadqqTest::selectAllCountsEveryMatch()
         answerOf(editor->asyncSendMessageWithResultP("C_FUN_SEARCH_SELECT_ALL", QVariant::fromValue(data)));
     QVERIFY(count.has_value());
     QCOMPARE(count->toInt(), matches);
+}
+
+// Ensures a file opened by a relative path is found among the open tabs by its absolute path, and the other way
+// round. Before the fix the path was made absolute but then not used for the comparison.
+void NotepadqqTest::openEditorIsFoundByRelativePath()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    const QString absolute = QDir::current().absoluteFilePath("notes.txt");
+    tabWidget->editor(0)->setFilePath(QUrl::fromLocalFile(absolute));
+
+    QCOMPARE(tabWidget->findOpenEditorByUrl(QUrl::fromLocalFile("notes.txt")), 0);
+    QCOMPARE(tabWidget->findOpenEditorByUrl(QUrl::fromLocalFile("./sub/../notes.txt")), 0);
+
+    tabWidget->editor(0)->setFilePath(QUrl::fromLocalFile("notes.txt"));
+    QCOMPARE(tabWidget->findOpenEditorByUrl(QUrl::fromLocalFile(absolute)), 0);
 }
 
 // Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.

@@ -3,6 +3,7 @@
 #include "include/iconprovider.h"
 
 #include <QApplication>
+#include <QDir>
 #include <QFileInfo>
 #include <QTabBar>
 
@@ -166,15 +167,28 @@ int EditorTabWidget::rawAddEditorTab(bool setFocus, const QString& title, Editor
     return index;
 }
 
+namespace {
+
+/**
+ * @brief A URL as it identifies an open file: a local file by its absolute path without "." and "..".
+ * @param url File URL; a URL that is no local file stays as it is.
+ * @return The URL to compare.
+ */
+QUrl comparableFileUrl(const QUrl& url)
+{
+    if (!url.isLocalFile())
+        return url;
+    return QUrl::fromLocalFile(QDir::cleanPath(QFileInfo(url.toLocalFile()).absoluteFilePath()));
+}
+
+} // namespace
+
 int EditorTabWidget::findOpenEditorByUrl(const QUrl& filename)
 {
-    QUrl absFileName = filename;
-    if (absFileName.isLocalFile())
-        absFileName = QUrl::fromLocalFile(QFileInfo(filename.toLocalFile()).absoluteFilePath());
+    const QUrl absFileName = comparableFileUrl(filename);
 
     for (int i = 0; i < count(); i++) {
-        auto editor = this->editor(i);
-        if (editor->filePath() == filename)
+        if (comparableFileUrl(editor(i)->filePath()) == absFileName)
             return i;
     }
 
