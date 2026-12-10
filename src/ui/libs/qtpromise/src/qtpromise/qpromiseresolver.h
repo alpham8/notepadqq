@@ -33,7 +33,8 @@ public:
     template<typename E>
     void reject(E&& error)
     {
-        auto promise = m_d->promise;
+        // Notepadqq: m_d is never null, but GCC 16 cannot tell; see NQQ-PATCHES.md.
+        auto promise = m_d ? m_d->promise : nullptr;
         if (promise) {
             Q_ASSERT(promise->isPending());
             promise->m_d->reject(std::forward<E>(error));
@@ -44,7 +45,7 @@ public:
 
     void reject()
     {
-        auto promise = m_d->promise;
+        auto promise = m_d ? m_d->promise : nullptr;
         if (promise) {
             Q_ASSERT(promise->isPending());
             promise->m_d->reject(QtPromise::QPromiseUndefinedException{});
