@@ -13,7 +13,6 @@
 #include <QFileDialog>
 #include <QHideEvent>
 #include <QLineEdit>
-#include <QMessageBox>
 #include <QPointer>
 #include <QThread>
 
@@ -62,6 +61,8 @@ frmSearchReplace::frmSearchReplace(TopEditorContainer* topEditorContainer, QWidg
     ui->actionReplace->setChecked(true);
 
     restoreOptions();
+    // The status line keeps its height when empty, so that the window does not change its size with every message.
+    ui->lblStatus->setMinimumHeight(ui->lblStatus->fontMetrics().height());
     ui->chkShowAdvanced->toggled(ui->chkShowAdvanced->isChecked());
     const QList<QAbstractButton*> options = {ui->radSearchPlainText,
         ui->radSearchWithSpecialChars,
@@ -178,7 +179,12 @@ void frmSearchReplace::search(
         data.append(rawSearch);
         data.append(regexModifiersFromSearchOptions(searchOptions));
         data.append(forward);
-        editor->sendMessage("C_FUN_SEARCH", QVariant::fromValue(data));
+        QPointer<frmSearchReplace> self = this;
+        editor->asyncSendMessageWithResultP("C_FUN_SEARCH", QVariant::fromValue(data))
+            .then([self, forward](const QVariant& result) {
+                if (self)
+                    self->showSearchResult(result, forward);
+            });
     }
 }
 
@@ -208,7 +214,12 @@ void frmSearchReplace::replace(QString string,
         data.append(forward);
         data.append(replacement);
         data.append(QString::number(static_cast<int>(searchMode)));
-        editor->sendMessage("C_FUN_REPLACE", QVariant::fromValue(data));
+        QPointer<frmSearchReplace> self = this;
+        editor->asyncSendMessageWithResultP("C_FUN_REPLACE", QVariant::fromValue(data))
+            .then([self, forward](const QVariant& result) {
+                if (self)
+                    self->showSearchResult(result, forward);
+            });
     }
 }
 
@@ -229,6 +240,7 @@ QtPromise::QPromise<int> frmSearchReplace::replaceAll(QString string,
     data.append(regexModifiersFromSearchOptions(searchOptions));
     data.append(replacement);
     data.append(QString::number(static_cast<int>(searchMode)));
+    data.append(static_cast<bool>(searchOptions.InSelection));
     return currentEditor()
         ->asyncSendMessageWithResultP("C_FUN_REPLACE_ALL", QVariant::fromValue(data))
         .then([](const QVariant& count) { return count.toInt(); });
@@ -242,10 +254,39 @@ QtPromise::QPromise<int> frmSearchReplace::selectAll(
     QList<QVariant> data = QList<QVariant>();
     data.append(rawSearch);
     data.append(regexModifiersFromSearchOptions(searchOptions));
+    data.append(static_cast<bool>(searchOptions.InSelection));
     return currentEditor()
         ->asyncSendMessageWithResultP("C_FUN_SEARCH_SELECT_ALL", QVariant::fromValue(data))
         .then([](const QVariant& count) { return count.toInt(); });
 }
+
+QtPromise::QPromise<int> frmSearchReplace::countMatches(
+    QString string, SearchHelpers::SearchMode searchMode, SearchHelpers::SearchOptions searchOptions)
+{
+    QList<QVariant> data = QList<QVariant>();
+    data.append(SearchString::format(string, searchMode, searchOptions));
+    data.append(regexModifiersFromSearchOptions(searchOptions));
+    data.append(static_cast<bool>(searchOptions.InSelection));
+    return currentEditor()
+        ->asyncSendMessageWithResultP("C_FUN_COUNT_MATCHES", QVariant::fromValue(data))
+        .then([](const QVariant& count) { return count.toInt(); });
+}
+
+void frmSearchReplace::showSearchResult(const QVariant& result, bool forward)
+{
+    const QVariantMap outcome = result.toMap();
+    if (!outcome.value("found").toBool())
+        ui->lblStatus->setText(tr("No match."));
+    else if (!outcome.value("wrapped").toBool())
+        ui->lblStatus->clear();
+    else if (forward)
+        ui->lblStatus->setText(tr("Reached the end of the document, continued from the start."));
+    else
+        ui->lblStatus->setText(tr("Reached the start of the document, continued from the end."));
+}
+
+void frmSearchReplace::setInSelection(bool inSelection)
+{ ui->chkInSelection->setChecked(inSelection); }
 
 SearchHelpers::SearchMode frmSearchReplace::searchModeFromUI()
 {
@@ -270,6 +311,8 @@ SearchHelpers::SearchOptions frmSearchReplace::searchOptionsFromUI()
         searchOptions.MatchCase = true;
     if (ui->chkMatchWholeWord->isChecked())
         searchOptions.MatchWholeWord = true;
+    if (ui->chkInSelection->isChecked())
+        searchOptions.InSelection = true;
 
     return searchOptions;
 }
@@ -323,7 +366,7 @@ void frmSearchReplace::on_btnReplaceAll_clicked()
             ui->cmbSearch->currentText(), ui->cmbReplace->currentText(), searchModeFromUI(), searchOptionsFromUI())
         .then([self](int n) {
             if (self)
-                QMessageBox::information(self, tr("Replace all"), tr("%1 occurrences have been replaced.").arg(n));
+                self->ui->lblStatus->setText(tr("Replaced: %1").arg(n));
         });
 
     addToSearchHistory(ui->cmbSearch->currentText());
@@ -337,13 +380,27 @@ void frmSearchReplace::on_btnSelectAll_clicked()
         if (!self)
             return;
         if (count == 0) {
-            QMessageBox::information(self, tr("Select all"), tr("No results found"));
+            self->ui->lblStatus->setText(tr("No match."));
         } else {
+            self->ui->lblStatus->setText(tr("Matches: %1").arg(count));
             // Focus on main window
             self->m_topEditorContainer->activateWindow();
         }
     });
 
+    addToSearchHistory(ui->cmbSearch->currentText());
+}
+
+void frmSearchReplace::on_btnCount_clicked()
+{
+    if (ui->cmbSearch->currentText().isEmpty())
+        return;
+
+    QPointer<frmSearchReplace> self = this;
+    countMatches(ui->cmbSearch->currentText(), searchModeFromUI(), searchOptionsFromUI()).then([self](int count) {
+        if (self)
+            self->ui->lblStatus->setText(tr("Matches: %1").arg(count));
+    });
     addToSearchHistory(ui->cmbSearch->currentText());
 }
 

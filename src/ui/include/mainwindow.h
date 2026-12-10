@@ -269,6 +269,13 @@ private slots:
     void on_actionMove_Tab_Right_triggered();
 
 private:
+    /**
+     * @brief Prepares the search window for the current selection: a selection over several lines, or several
+     *        selections, check "In selection"; a single-line selection becomes the text to search for.
+     * @param selections The selected texts of the current editor.
+     */
+    void prepareSearchWindow(const QStringList& selections);
+
     /** Where the window is in closing; see closeEvent(). */
     enum class CloseState {
         Open,      ///< Not closing.

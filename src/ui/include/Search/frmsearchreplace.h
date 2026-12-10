@@ -35,6 +35,12 @@ public:
     void setSearchText(QString string);
 
     /**
+     * @brief Checks or unchecks "In selection", which limits replace all, select all and count to the selected text.
+     * @param inSelection Whether to search in the selected text only.
+     */
+    void setInSelection(bool inSelection);
+
+    /**
      * @brief Runs a "find next" or "find prev", taking the options from the UI.
      * @param `forward`: Direction in which to iterate.
      */
@@ -65,6 +71,9 @@ private slots:
     void on_btnReplacePrev_clicked();
     void on_btnReplaceAll_clicked();
     void on_btnSelectAll_clicked();
+
+    /** Counts the matches and shows the number in the status line. */
+    void on_btnCount_clicked();
     void on_actionFind_toggled(bool on);
     void on_actionReplace_toggled(bool on);
     void on_chkShowAdvanced_toggled(bool checked);
@@ -133,6 +142,24 @@ private:
      */
     QtPromise::QPromise<int> selectAll(
         QString string, SearchHelpers::SearchMode searchMode, SearchHelpers::SearchOptions searchOptions);
+
+    /**
+     * @brief Counts the matches, in the selected text only if the options say InSelection.
+     * @param string The string to search for.
+     * @param searchMode Search mode to use.
+     * @param searchOptions Search options to use.
+     * @return Settles with the number of matches; rejected if the editor page does not answer.
+     */
+    QtPromise::QPromise<int> countMatches(
+        QString string, SearchHelpers::SearchMode searchMode, SearchHelpers::SearchOptions searchOptions);
+
+    /**
+     * @brief Says in the status line what a search found: nothing, or a match after going round the end of the
+     *        document; a plain match clears the line.
+     * @param result The page's answer to C_FUN_SEARCH or C_FUN_REPLACE: {found, wrapped}.
+     * @param forward Whether the search went forward, which tells which end it went round.
+     */
+    void showSearchResult(const QVariant& result, bool forward);
     /**
      * @brief Sets the current tab.
      * @param `tab`: The tab to be set to.

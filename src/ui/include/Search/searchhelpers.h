@@ -16,12 +16,14 @@ public:
         unsigned MatchWholeWord : 1;
         unsigned SearchFromStart : 1;
         unsigned IncludeSubDirs : 1;
+        unsigned InSelection : 1; ///< Only in the selected text: for replace all, select all and count.
 
         SearchOptions()
             : MatchCase(0)
             , MatchWholeWord(0)
             , SearchFromStart(0)
             , IncludeSubDirs(0)
+            , InSelection(0)
         {
         }
     };

@@ -62,6 +62,7 @@ function Search(regexStr, regexModifiers, forward) {
 
     var match = null;
     var matchOffset = -1;
+    var wrapped = false;
 
     if (forward) {
         var sub = content.substring(cursorOffset);
@@ -70,6 +71,7 @@ function Search(regexStr, regexModifiers, forward) {
             matchOffset = cursorOffset + m.index;
             match = m;
         } else {
+            wrapped = true;
             searchRegex.lastIndex = 0;
             m = searchRegex.exec(content);
             if (m) { matchOffset = m.index; match = m; }
@@ -83,6 +85,7 @@ function Search(regexStr, regexModifiers, forward) {
         }
         if (lastM) { matchOffset = lastOff; match = lastM; }
         else {
+            wrapped = true;
             var rev = new RegExp(regexStr, regexModifiers);
             rev.lastIndex = 0;
             while ((m = rev.exec(content)) !== null) { lastM = m; lastOff = m.index; }
@@ -95,9 +98,9 @@ function Search(regexStr, regexModifiers, forward) {
         var endPos = model.getPositionAt(matchOffset + match[0].length);
         editor.setSelection(new monaco.Range(startPos.lineNumber, startPos.column, endPos.lineNumber, endPos.column));
         editor.revealRangeInCenter(editor.getSelection());
-        return true;
+        return {found: true, wrapped: wrapped};
     }
-    return false;
+    return {found: false, wrapped: false};
 }
 
 function hasGroupReuseTokens(replacement) {
@@ -114,25 +117,44 @@ function applyReusedGroups(replacement, groups) {
 
 var SearchMode = { PlainText: 1, SpecialChars: 2, Regex: 3 };
 
-function searchAndReplaceAll(regexStr, regexModifiers, replacement, searchMode) {
+/* The matches of a regex as {start, end, match} offsets: in the selections with text in them if inSelection is set and
+   there are any, else in the whole document. */
+function findMatches(regexStr, regexModifiers, inSelection) {
     var model = editor.getModel();
     var content = model.getValue();
-    var searchRegex = new RegExp(regexStr, regexModifiers);
-    var hasReuse = hasGroupReuseTokens(replacement) && searchMode === SearchMode.Regex;
-    var count = 0;
-    var delta = 0;
-    var match;
-    searchRegex.lastIndex = 0;
-    while ((match = searchRegex.exec(content)) !== null) {
-        count++;
-        var replace = hasReuse ? applyReusedGroups(replacement, match) : replacement;
-        var matchLen = match[0].length;
-        content = content.slice(0, match.index + delta) + replace + content.slice(match.index + delta + matchLen);
-        delta += replace.length - matchLen;
-        searchRegex.lastIndex = match.index + delta + (replace.length > 0 ? 1 : 0);
+    var ranges = [];
+    if (inSelection) {
+        editor.getSelections().forEach(function(selection) {
+            if (!selection.isEmpty())
+                ranges.push({start: model.getOffsetAt(selection.getStartPosition()),
+                             end: model.getOffsetAt(selection.getEndPosition())});
+        });
     }
-    model.setValue(content);
-    return count;
+    if (ranges.length === 0)
+        ranges.push({start: 0, end: content.length});
+
+    // Without "g", exec() starts from the beginning every time and never ends once there is a match.
+    var modifiers = regexModifiers.indexOf("g") === -1 ? regexModifiers + "g" : regexModifiers;
+    var matches = [];
+    ranges.forEach(function(range) {
+        var regex = new RegExp(regexStr, modifiers);
+        regex.lastIndex = range.start;
+        var match;
+        while ((match = regex.exec(content)) !== null && match.index + match[0].length <= range.end) {
+            matches.push({start: match.index, end: match.index + match[0].length, match: match});
+            // An empty match, such as ^, would be found again at the same place.
+            if (match[0].length === 0)
+                regex.lastIndex++;
+        }
+    });
+    return matches;
+}
+
+function rangeOfMatch(found) {
+    var model = editor.getModel();
+    var start = model.getPositionAt(found.start);
+    var end = model.getPositionAt(found.end);
+    return new monaco.Range(start.lineNumber, start.column, end.lineNumber, end.column);
 }
 
 // ── Event handlers (throttled) ──
@@ -390,29 +412,29 @@ UiDriver.registerEventHandler("C_FUN_REPLACE", function(msg, data, prevReturn) {
 });
 
 UiDriver.registerEventHandler("C_FUN_REPLACE_ALL", function(msg, data, prevReturn) {
-    return searchAndReplaceAll(data[0], data[1], data[2], Number(data[3]));
+    var replacement = data[2];
+    var hasReuse = hasGroupReuseTokens(replacement) && Number(data[3]) === SearchMode.Regex;
+    var matches = findMatches(data[0], data[1], !!data[4]);
+    // One edit for all matches keeps them in a single undo step.
+    editor.pushUndoStop();
+    editor.executeEdits("replaceAll", matches.map(function(found) {
+        return {range: rangeOfMatch(found), text: hasReuse ? applyReusedGroups(replacement, found.match) : replacement};
+    }));
+    editor.pushUndoStop();
+    return matches.length;
+});
+
+UiDriver.registerEventHandler("C_FUN_COUNT_MATCHES", function(msg, data, prevReturn) {
+    return findMatches(data[0], data[1], !!data[2]).length;
 });
 
 UiDriver.registerEventHandler("C_FUN_SEARCH_SELECT_ALL", function(msg, data, prevReturn) {
-    var model = editor.getModel();
-    var content = model.getValue();
-    // Without "g", exec() starts from the beginning every time and never ends once there is a match.
-    var modifiers = data[1].indexOf("g") === -1 ? data[1] + "g" : data[1];
-    var searchRegex = new RegExp(data[0], modifiers);
-    var selections = [];
-    var match;
-    searchRegex.lastIndex = 0;
-    while ((match = searchRegex.exec(content)) !== null) {
-        var start = model.getPositionAt(match.index);
-        var end = model.getPositionAt(match.index + match[0].length);
-        selections.push(new monaco.Selection(start.lineNumber, start.column, end.lineNumber, end.column));
-        // An empty match, such as ^, would be found again at the same place.
-        if (match[0].length === 0)
-            searchRegex.lastIndex++;
-    }
-    if (selections.length > 0) {
+    var selections = findMatches(data[0], data[1], !!data[2]).map(function(found) {
+        var range = rangeOfMatch(found);
+        return new monaco.Selection(range.startLineNumber, range.startColumn, range.endLineNumber, range.endColumn);
+    });
+    if (selections.length > 0)
         editor.setSelections(selections);
-    }
     return selections.length;
 });
 
