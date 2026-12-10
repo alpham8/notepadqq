@@ -24,6 +24,14 @@ public:
     int indexOf(QWidget* widget) const;
 
     int addEditorTab(bool setFocus, const QString& title);
+
+    /**
+     * @brief Adds a tab whose editor loads its page only when the tab is first shown; for the background tabs of a
+     *        restored session. The tab does not become the current one.
+     * @param title Title of the new tab.
+     * @return Index of the new tab.
+     */
+    int addDeferredEditorTab(const QString& title);
     /**
      * @brief Add a new document, moving it from another EditorTabWidget
      * @param setFocus True to give focus to the new document
@@ -92,11 +100,11 @@ private:
      * @brief Add a new Editor tab (or transfer it from another EditorTabWidget)
      * @param setFocus True if you want to give focus to the new tab
      * @param title Title of the new tab. It's not used if a tab transfer is occurring
-     * @param source Container of the tab to transfer. Set it to 0 to create a new tab.
-     * @param sourceTabIndex Tab index, within @param source, of the tab to transfer
+     * @param editor The editor of the tab: a new one, or the one to transfer from @p source.
+     * @param source Container of the tab to transfer; null for a new editor.
      * @return Index of the tab
      */
-    int rawAddEditorTab(const bool setFocus, const QString& title, EditorTabWidget* source, const int sourceTabIndex);
+    int rawAddEditorTab(bool setFocus, const QString& title, Editor* editor, EditorTabWidget* source);
 
 private slots:
     void on_cleanChanged(bool isClean);

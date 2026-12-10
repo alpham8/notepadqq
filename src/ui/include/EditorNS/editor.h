@@ -3,6 +3,7 @@
 
 #include "include/EditorNS/asyncrequesttracker.h"
 #include "include/EditorNS/customqwebview.h"
+#include "include/EditorNS/deferredpagestate.h"
 #include "include/EditorNS/editor_properties.h"
 #include "include/EditorNS/editorpagewatch.h"
 #include "include/EditorNS/languageservice.h"
@@ -98,8 +99,34 @@ public:
         }
     };
 
+    /** When an editor loads its page. */
+    enum class PageLoad {
+        Immediately, ///< While the editor is created: new tabs, files the user opens, the preload buffer.
+        OnFirstShow  ///< When the editor is first shown or needs its page: the background tabs of a session.
+    };
+
     explicit Editor(const Theme& theme, QWidget* parent = nullptr);
     explicit Editor(QWidget* parent = nullptr);
+
+    /**
+     * @brief Creates an editor with the current theme that loads its page as given.
+     * @param pageLoad When to load the page. Until it is ready, a deferred editor keeps the commands for it and
+     *                 answers the common questions itself; see DeferredPageState.
+     * @param parent Qt parent.
+     */
+    explicit Editor(PageLoad pageLoad, QWidget* parent = nullptr);
+
+    /**
+     * @brief Whether the editor has not started loading its page yet; see PageLoad::OnFirstShow.
+     * @return True until the editor is shown, or something asked a question only the page can answer.
+     */
+    bool isPageDeferred() const;
+
+    /**
+     * @brief Loads the page of an editor created with PageLoad::OnFirstShow, and hands it the commands recorded
+     *        so far. Does nothing for an editor whose page is loading or loaded.
+     */
+    void loadDeferredPage();
 
     /**
      * @brief Releases a preloaded editor for immediate adoption by a Qt widget parent.
@@ -348,6 +375,14 @@ private:
     void loadPage();
 
     /**
+     * @brief Sends a request to the page, or keeps it until the page is ready; see asyncSendMessageWithResultP().
+     * @param msg Message name.
+     * @param data Payload.
+     * @return Settles with the page's reply; rejected if the page does not reply in time.
+     */
+    QtPromise::QPromise<QVariant> sendToPage(const QString& msg, const QVariant& data);
+
+    /**
      * @brief Tells the user in a banner that the editor page failed, with a "Reload" button. Shows one banner at most.
      * @param failure Whether the page could not be loaded or did not become ready in time.
      */
@@ -519,6 +554,10 @@ private:
     bool m_fileOnDiskChanged = false;
     bool m_loaded = false;
     bool m_deferringOneWayMessages = true;
+    /** Stands in for the page until it is ready; null for an editor whose page is ready. */
+    std::unique_ptr<DeferredPageState> m_deferredState;
+    /** The deferred page has started loading. */
+    bool m_deferredPageRequested = false;
     QString m_endOfLineSequence = "\n";
     QTextCodec* m_codec = QTextCodec::codecForName("UTF-8");
     bool m_bom = false;
@@ -527,10 +566,14 @@ private:
 
     static bool useMonaco();
 
-    void fullConstructor(const Theme& theme);
+    void fullConstructor(const Theme& theme, PageLoad pageLoad);
 
     QtPromise::QPromise<void> setIndentationMode(const bool useTabs, const int size);
     QtPromise::QPromise<void> setIndentationMode(const Language*);
+
+protected:
+    /** Loads a deferred page the first time the editor is shown; see PageLoad::OnFirstShow. */
+    void showEvent(QShowEvent* event) override;
 
 private slots:
     void on_proxyMessageReceived(QString msg, QVariant data);

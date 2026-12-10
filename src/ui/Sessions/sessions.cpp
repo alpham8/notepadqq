@@ -659,6 +659,7 @@ LoadResult loadSession(DocEngine* docEngine, TopEditorContainer* editorContainer
                               .setRememberLastDir(false)
                               .setFileSizeWarning(DocEngine::FileSizeActionYesToAll)
                               .setPriorityIdx(tab.active ? ALL_MAXIMUM_PRIORITY : ALL_MINIMUM_PRIORITY)
+                              .setPageLoad(tab.active ? Editor::PageLoad::Immediately : Editor::PageLoad::OnFirstShow)
                               .setManualEditorInitialization([=](Editor* editor, const QUrl& /*url*/) {
                                   int idx = tabW->indexOf(editor);
 

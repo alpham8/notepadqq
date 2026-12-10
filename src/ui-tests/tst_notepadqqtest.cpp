@@ -61,6 +61,7 @@
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QSettings>
+#include <QShowEvent>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QString>
@@ -77,6 +78,7 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <chrono>
 #include <memory>
 
 #include <optional>
@@ -150,6 +152,7 @@ private Q_SLOTS:
     void settingAsideSessionKeepsItsCache();
     void sessionCacheKeepsCharactersOfLegacyEncoding();
     void restoredUntitledTabKeepsItsName();
+    void restoredSessionLoadsBackgroundTabsOnFirstShow();
     void keyGrabberReportsFirstConflictInMenuOrder();
     void writeFromStringWritesUtf8BomOnRequest_data();
     void writeFromStringWritesUtf8BomOnRequest();
@@ -2637,6 +2640,87 @@ void NotepadqqTest::restoredUntitledTabKeepsItsName()
             return true;
         });
     QVERIFY2(titles.contains("new 3"), qPrintable(titles.join(", ")));
+}
+
+/** Line and column, as Editor::cursorPositionP() reports them; a name keeps the comma out of QCOMPARE. */
+using CursorPosition = QPair<int, int>;
+
+// Ensures a restored session loads only the page of its active tab; the others load theirs when first shown. Saving
+// the session meanwhile keeps their cursor without loading them. Before, every tab of the session loaded its page at
+// once, and with about 100 tabs many pages never became ready (#37).
+void NotepadqqTest::restoredSessionLoadsBackgroundTabsOnFirstShow()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QList<QUrl> files;
+    for (const QString& name :
+        {QStringLiteral("active.txt"), QStringLiteral("second.txt"), QStringLiteral("third.txt")}) {
+        QFile file(directory.filePath(name));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QString("%1\nline two\nline three\n").arg(name).toUtf8());
+        file.close();
+        files.append(QUrl::fromLocalFile(file.fileName()));
+    }
+    const QString sessionPath = directory.filePath("session.xml");
+    const QString cacheDir = directory.filePath("tabCache");
+    {
+        const auto window = std::make_unique<MainWindow>(QStringList());
+        window->setAttribute(Qt::WA_DeleteOnClose, false);
+        EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+        auto loading = window->getDocEngine()->getDocumentLoader().setUrls(files).setTabWidget(tabWidget).execute();
+        QVERIFY(waitUntil([&loading] { return loading.isFulfilled(); }, kEditorPageTimeoutMs));
+        EditorNS::Editor* third = tabWidget->editor(tabWidget->count() - 1);
+        third->setCursorPosition(2, 4);
+        QCOMPARE(answerOf(third->cursorPositionP()), std::optional<CursorPosition>(CursorPosition(2, 4)));
+        tabWidget->setCurrentIndex(0);
+        QVERIFY(
+            answerOf(Sessions::saveSession(window->getDocEngine(), window->topEditorContainer(), sessionPath, cacheDir))
+                .value_or(false));
+    }
+
+    const auto restored = std::make_unique<MainWindow>(QStringList());
+    restored->setAttribute(Qt::WA_DeleteOnClose, false);
+    QCOMPARE(Sessions::loadSession(restored->getDocEngine(), restored->topEditorContainer(), sessionPath),
+        Sessions::LoadResult::Loaded);
+    // The window's empty first tab closes once its page has said it is unchanged.
+    EditorTabWidget* restoredTabs = restored->topEditorContainer()->currentTabWidget();
+    QVERIFY(waitUntil([restoredTabs] { return restoredTabs->count() == 3; }, kEditorPageTimeoutMs));
+    QMap<QString, EditorNS::Editor*> editors;
+    restored->topEditorContainer()->forEachEditor(
+        [&editors](int, int tab, EditorTabWidget* tabWidget, EditorNS::Editor* editor) {
+            editors.insert(tabWidget->tabText(tab), editor);
+            return true;
+        });
+    QCOMPARE(editors.keys(), QStringList({"active.txt", "second.txt", "third.txt"}));
+    QVERIFY(waitUntil(
+        [&editors] { return std::none_of(editors.begin(), editors.end(), [](auto* e) { return e->isLoading; }); },
+        kEditorPageTimeoutMs));
+    QVERIFY(!editors["active.txt"]->isPageDeferred());
+    QVERIFY(editors["second.txt"]->isPageDeferred());
+    QVERIFY(editors["third.txt"]->isPageDeferred());
+
+    // Saving asks every tab for its state; the background tabs answer without loading their page.
+    QVERIFY(answerOf(Sessions::saveSession(restored->getDocEngine(),
+                         restored->topEditorContainer(),
+                         directory.filePath("again.xml"),
+                         directory.filePath("againCache")))
+            .value_or(false));
+    QVERIFY(editors["third.txt"]->isPageDeferred());
+    QCOMPARE(answerOf(editors["third.txt"]->cursorPositionP()), std::optional<CursorPosition>(CursorPosition(2, 4)));
+
+    // Showing the tab loads its page, which gets the text and the cursor the session had.
+    QShowEvent show;
+    QCoreApplication::sendEvent(editors["third.txt"], &show);
+    QVERIFY(!editors["third.txt"]->isPageDeferred());
+    QVERIFY(waitForEditorPage(editors["third.txt"]));
+    QVERIFY(waitUntil(
+        [&editors] {
+            return evaluateInEditor(editors["third.txt"], "editor.getValue()") == "third.txt\nline two\nline three\n";
+        },
+        kEditorPageTimeoutMs));
+    QCOMPARE(evaluateInEditor(editors["third.txt"], "editor.getCursor().line + ',' + editor.getCursor().ch"),
+        QString("2,4"));
+    QVERIFY(editors["second.txt"]->isPageDeferred());
 }
 
 // Ensures answering "No" to the recovery question discards the backups. Before the fix they stayed, and the next

@@ -1,5 +1,6 @@
 #include "include/EditorNS/asyncrequesttracker.h"
 #include "include/EditorNS/defer.h"
+#include "include/EditorNS/deferredpagestate.h"
 #include "include/EditorNS/editor.h"
 #include "include/EditorNS/editorpagewatch.h"
 #include "include/Extensions/extension.h"
@@ -184,6 +185,7 @@ private Q_SLOTS:
     void fileReplacerStopsAfterCancelFromAnotherThread();
     void searchPlainText_handlesContentEndingInLf();
     void searchResultDetectsChangedContent();
+    void deferredPageStateStandsInForThePage();
     void unescapeKeepsUnknownEscapes_data();
     void unescapeKeepsUnknownEscapes();
     void regexReplacementKeepsBackReferences_data();
@@ -1609,6 +1611,55 @@ void CppCorrectnessTest::themeColorSchemeCarriesThemeColorsForKde()
     // The decoration colors Breeze uses for hover and focus are the theme's selection, never left to the desktop.
     QCOMPARE(scheme.count("DecorationFocus=" + rgb(QPalette::Highlight) + "\n"), 7);
     QCOMPARE(scheme.count("DecorationHover=" + rgb(QPalette::Highlight) + "\n"), 7);
+}
+
+// Ensures the stand-in for a page that is not loaded yet answers like the page after the commands it recorded, and
+// hands them over in order, so that the page reaches the same state when it loads.
+void CppCorrectnessTest::deferredPageStateStandsInForThePage()
+{
+    EditorNS::DeferredPageState state;
+    QVERIFY(EditorNS::DeferredPageState::isCommand("C_CMD_SET_VALUE"));
+    QVERIFY(!EditorNS::DeferredPageState::isCommand("C_FUN_GET_VALUE"));
+
+    // A file as DocEngine loads it: the text, a fresh history, clean; then where the session left the cursor.
+    state.record("C_CMD_SET_VALUE", QString("first\r\nsecond\rthird"));
+    state.record("C_CMD_CLEAR_HISTORY", QVariant());
+    state.record("C_CMD_MARK_CLEAN", QVariant());
+    state.record("C_CMD_SET_CURSOR", QVariantList{2, 3});
+    state.record("C_CMD_SET_SCROLL_POS", QVariantList{0, 40});
+    QCOMPARE(state.answer("C_FUN_GET_VALUE"), std::optional<QVariant>(QString("first\nsecond\nthird")));
+    QCOMPARE(state.answer("C_FUN_IS_CLEAN"), std::optional<QVariant>(true));
+    QCOMPARE(state.answer("C_FUN_GET_CURSOR"), std::optional<QVariant>(QVariantList{2, 3}));
+    QCOMPARE(state.answer("C_FUN_GET_SCROLL_POS"), std::optional<QVariant>(QVariantList{0, 40}));
+    QCOMPARE(state.answer("C_FUN_GET_HISTORY_GENERATION"), std::optional<QVariant>(1));
+
+    // A size of 0 keeps the size, as the page does for "indent with tabs" without a width.
+    state.record("C_CMD_SET_INDENTATION_MODE", QVariantMap{{"useTabs", false}, {"size", 2}});
+    state.record("C_CMD_SET_INDENTATION_MODE", QVariantMap{{"useTabs", true}, {"size", 0}});
+    QCOMPARE(state.answer("C_FUN_GET_INDENTATION_MODE"),
+        std::optional<QVariant>(QVariantMap({{"useTabs", true}, {"size", 2}})));
+
+    // A cached document is dirty, and changing it is a new history generation.
+    state.record("C_CMD_MARK_DIRTY", QVariant());
+    QCOMPARE(state.answer("C_FUN_IS_CLEAN"), std::optional<QVariant>(false));
+    QCOMPARE(state.answer("C_FUN_GET_HISTORY_GENERATION"), std::optional<QVariant>(2));
+
+    // Only the page knows the selection; the editor has to load it for that.
+    QCOMPARE(state.answer("C_FUN_GET_SELECTIONS"), std::optional<QVariant>());
+
+    QStringList replayed;
+    for (const EditorNS::DeferredPageState::Command& command : state.takeCommands())
+        replayed.append(command.message);
+    QCOMPARE(replayed,
+        QStringList({"C_CMD_SET_VALUE",
+            "C_CMD_CLEAR_HISTORY",
+            "C_CMD_MARK_CLEAN",
+            "C_CMD_SET_CURSOR",
+            "C_CMD_SET_SCROLL_POS",
+            "C_CMD_SET_INDENTATION_MODE",
+            "C_CMD_SET_INDENTATION_MODE",
+            "C_CMD_MARK_DIRTY"}));
+    QVERIFY(state.takeCommands().isEmpty());
 }
 
 QTEST_GUILESS_MAIN(CppCorrectnessTest)

@@ -36,7 +36,10 @@ EditorTabWidget::EditorTabWidget(QWidget* parent)
 }
 
 int EditorTabWidget::addEditorTab(bool setFocus, const QString& title)
-{ return this->rawAddEditorTab(setFocus, title, 0, 0); }
+{ return this->rawAddEditorTab(setFocus, title, Editor::takeNewEditor(), nullptr); }
+
+int EditorTabWidget::addDeferredEditorTab(const QString& title)
+{ return this->rawAddEditorTab(false, title, new Editor(Editor::PageLoad::OnFirstShow), nullptr); }
 
 void EditorTabWidget::connectEditorSignals(Editor* editor)
 {
@@ -86,7 +89,7 @@ void EditorTabWidget::setTabText(Editor* editor, const QString& text)
 }
 
 int EditorTabWidget::transferEditorTab(bool setFocus, EditorTabWidget* source, int tabIndex)
-{ return this->rawAddEditorTab(setFocus, QString(), source, tabIndex); }
+{ return this->rawAddEditorTab(setFocus, QString(), source->editor(tabIndex), source); }
 
 void EditorTabWidget::closeEditorTab(int index)
 {
@@ -102,29 +105,23 @@ void EditorTabWidget::closeEditorTab(int index)
  *        tab gets moved to another container. Use connectEditorSignals()
  *        and disconnectEditorSignals() methods instead.
  */
-int EditorTabWidget::rawAddEditorTab(
-    const bool setFocus, const QString& title, EditorTabWidget* source, const int sourceTabIndex)
+int EditorTabWidget::rawAddEditorTab(bool setFocus, const QString& title, Editor* editor, EditorTabWidget* source)
 {
 #ifdef QT_DEBUG
     QElapsedTimer __aet_timer;
     __aet_timer.start();
 #endif
 
-    bool create = (source == 0);
+    const bool create = source == nullptr;
+    const int sourceTabIndex = create ? -1 : source->indexOf(editor);
 
     this->setUpdatesEnabled(false);
-
-    Editor* editor;
 
     QString oldText;
     QIcon oldIcon;
     QString oldTooltip;
 
-    if (create) {
-        editor = Editor::takeNewEditor();
-    } else {
-        editor = source->editor(sourceTabIndex);
-
+    if (!create) {
         oldText = source->tabText(sourceTabIndex);
         oldIcon = source->tabIcon(sourceTabIndex);
         oldTooltip = source->tabToolTip(sourceTabIndex);

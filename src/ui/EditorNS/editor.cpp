@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QShowEvent>
 #include <QTimer>
 #include <QUrlQuery>
 #include <QVBoxLayout>
@@ -44,12 +45,16 @@ Editor::Editor(QWidget* parent)
 {
     QString themeName = NqqSettings::getInstance().Appearance.getColorScheme();
 
-    fullConstructor(themeFromName(themeName));
+    fullConstructor(themeFromName(themeName), PageLoad::Immediately);
 }
 
 Editor::Editor(const Theme& theme, QWidget* parent)
     : QWidget(parent)
-{ fullConstructor(theme); }
+{ fullConstructor(theme, PageLoad::Immediately); }
+
+Editor::Editor(PageLoad pageLoad, QWidget* parent)
+    : QWidget(parent)
+{ fullConstructor(themeFromName(NqqSettings::getInstance().Appearance.getColorScheme()), pageLoad); }
 
 bool Editor::useMonaco()
 {
@@ -65,7 +70,7 @@ bool Editor::useMonaco()
 #endif
 }
 
-void Editor::fullConstructor(const Theme& theme)
+void Editor::fullConstructor(const Theme& theme, PageLoad pageLoad)
 {
     m_asyncRequestTracker = new AsyncRequestTracker(this, kEditorReplyTimeout, kEditorReadyTimeout);
     m_jsToCppProxy = new JsToCppProxy(this);
@@ -101,7 +106,10 @@ void Editor::fullConstructor(const Theme& theme)
     connect(m_pageWatch, &EditorPageWatch::failed, this, &Editor::showPageFailedBanner);
     connect(m_pageWatch, &EditorPageWatch::recovered, this, &Editor::removePageFailedBanner);
     connect(m_webView->page(), &QWebEnginePage::renderProcessTerminated, this, &Editor::onRenderProcessTerminated);
-    loadPage();
+    if (pageLoad == PageLoad::Immediately)
+        loadPage();
+    else
+        m_deferredState = std::make_unique<DeferredPageState>();
 
     // To load the page in the background (http://stackoverflow.com/a/10520029):
     // (however, no noticeable improvement here on an i5, september 2014)
@@ -133,6 +141,26 @@ void Editor::fullConstructor(const Theme& theme)
 
 void Editor::loadPage()
 { m_webView->setUrl(m_pageUrl); }
+
+bool Editor::isPageDeferred() const
+{ return m_deferredState != nullptr && !m_deferredPageRequested; }
+
+void Editor::loadDeferredPage()
+{
+    if (!isPageDeferred())
+        return;
+
+    m_deferredPageRequested = true;
+    for (const DeferredPageState::Command& command : m_deferredState->takeCommands())
+        sendToPage(command.message, command.data);
+    loadPage();
+}
+
+void Editor::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    loadDeferredPage();
+}
 
 void Editor::showPageFailedBanner(EditorPageWatch::Failure failure)
 {
@@ -229,6 +257,7 @@ void Editor::on_proxyMessageReceived(QString msg, QVariant data)
         } else if (msg == "J_EVT_READY") {
             m_pageWatch->pageReady();
             m_loaded = true;
+            m_deferredState.reset();
             if (m_rendererCrashed) {
                 m_rendererCrashed = false;
                 // setLanguage() skips the language the editor already has, but the new page has none yet.
@@ -329,8 +358,11 @@ void Editor::setLanguage(const Language* lang)
         setIndentationMode(lang);
     }
     m_currentLanguage = lang;
-    asyncSendMessageWithResultP("C_CMD_SET_LANGUAGE", lang->mime.isEmpty() ? lang->mode : lang->mime).then([=, this]() {
-        emit currentLanguageChanged(m_currentLanguage->id, m_currentLanguage->name);
+    QPointer<Editor> self = this;
+    asyncSendMessageWithResultP("C_CMD_SET_LANGUAGE", lang->mime.isEmpty() ? lang->mode : lang->mime).then([self]() {
+        Editor* editor = self.data();
+        if (editor != nullptr)
+            emit editor->currentLanguageChanged(editor->m_currentLanguage->id, editor->m_currentLanguage->name);
     });
 }
 
@@ -437,6 +469,8 @@ void Editor::sendMessage(const QString msg, const QVariant data)
 #ifdef QT_DEBUG
     qDebug() << "Legacy message " << msg << " sent.";
 #endif
+    // A one-way message changes the page in ways the deferred state does not track.
+    loadDeferredPage();
     sendOrQueueOneWayMessage(m_loaded && !m_deferringOneWayMessages,
         m_pendingOneWayMessages,
         msg,
@@ -452,6 +486,27 @@ void Editor::sendMessage(const QString msg)
 unsigned int messageIdentifier = 0;
 
 QtPromise::QPromise<QVariant> Editor::asyncSendMessageWithResultP(const QString msg, const QVariant data)
+{
+    if (m_deferredState == nullptr)
+        return sendToPage(msg, data);
+
+    // Until the page is ready, the deferred state keeps the commands and answers what it can. A page that has not
+    // started loading yet gets the commands when it does; one that is loading gets them now.
+    if (DeferredPageState::isCommand(msg)) {
+        m_deferredState->record(msg, data);
+        if (!m_deferredPageRequested)
+            return QtPromise::QPromise<QVariant>::resolve(QVariant());
+        m_deferredState->takeCommands();
+        return sendToPage(msg, data);
+    }
+    if (const std::optional<QVariant> answer = m_deferredState->answer(msg))
+        return QtPromise::QPromise<QVariant>::resolve(*answer);
+
+    loadDeferredPage();
+    return sendToPage(msg, data);
+}
+
+QtPromise::QPromise<QVariant> Editor::sendToPage(const QString& msg, const QVariant& data)
 {
     unsigned int currentMsgIdentifier = ++messageIdentifier;
     QString message_id = "[ASYNC_REQUEST]" + msg + "[ID=" + QString::number(currentMsgIdentifier) + "]";
