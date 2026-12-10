@@ -108,6 +108,30 @@ jobs:
       - name: Test
         run: ctest --preset ${{ matrix.preset }} --output-on-failure
 
+  # GCC reports some warnings only with optimisation, and new GCC versions report new ones: a release build with the
+  # newest GCC catches them before users of rolling distributions do (#107). It builds only; the jobs above test.
+  fedora-release:
+    name: fedora-45 / release / gcc 16
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    steps:
+      - name: Install Git
+        run: dnf install -y git
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Install dependencies
+        run: xargs -a .github/ci/fedora-45-packages.txt dnf install -y
+
+      - name: Configure
+        run: cmake --preset release -DNQQ_WARNINGS_AS_ERRORS=ON
+
+      - name: Build
+        run: cmake --build --preset release --parallel
+
   sanitizer-builds:
     name: Sanitizer / ${{ matrix.preset }}
     runs-on: ubuntu-24.04

@@ -1,0 +1,17 @@
+cmake
+editorconfig-devel
+gcc-c++
+git
+make
+ninja-build
+pkgconf-pkg-config
+qt6-linguist
+qt6-qt5compat-devel
+qt6-qtbase-devel
+qt6-qtsvg-devel
+qt6-qttools-devel
+qt6-qttranslations
+qt6-qtwebchannel-devel
+qt6-qtwebengine-devel
+qt6-qtwebsockets-devel
+uchardet-devel
