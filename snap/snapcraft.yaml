@@ -59,6 +59,7 @@ parts:
       - libqt6core5compat6-dev
       - libqt6opengl6-dev
       - libuchardet-dev
+      - libeditorconfig-dev
     stage-packages:
       - libevent-2.1-7t64
       - libfontconfig1
@@ -92,6 +93,7 @@ parts:
       - qt6-translations-l10n
       - qt6-wayland
       - libuchardet0
+      - libeditorconfig0
       - libxcb-cursor0
     # prime:
     #   - -usr/lib/aarch64-linux-gnu/libEGL*

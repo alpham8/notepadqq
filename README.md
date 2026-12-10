@@ -32,6 +32,7 @@ Build it yourself
 | qt6-svg-dev           | qt6-svg           |
 | qt6-tools-dev-tools   | coreutils         |
 | libuchardet-dev       | libuchardet       |
+| libeditorconfig-dev   | libeditorconfig0  |
 | pkg-config            |                   |
 
 
@@ -52,11 +53,11 @@ To build with debug symbols, use the `dev` preset instead:
 
 If you encounter errors make sure to have the necessary libraries installed. For Ubuntu you can do that using apt-get:
 
-    sudo apt-get install qt6-tools-dev qt6-tools-dev-tools qt6-webengine-dev qt6-websockets-dev libqt6svg6 libqt6svg6-dev libuchardet-dev pkg-config
+    sudo apt-get install qt6-tools-dev qt6-tools-dev-tools qt6-webengine-dev qt6-websockets-dev libqt6svg6 libqt6svg6-dev libuchardet-dev libeditorconfig-dev pkg-config
 
 For CentOS:
 
-    sudo dnf install -y qt6-qtbase-devel qt6-qttools-devel qt6-qtwebengine-devel qt6-qtwebsockets-devel qt6-qtsvg-devel qt6-qtwebchannel-devel uchardet pkgconfig
+    sudo dnf install -y qt6-qtbase-devel qt6-qttools-devel qt6-qtwebengine-devel qt6-qtwebsockets-devel qt6-qtsvg-devel qt6-qtwebchannel-devel uchardet editorconfig-devel pkgconfig
 
 Building for **macOS**? Check [here](https://github.com/notepadqq/notepadqq/wiki/Compiling-Notepadqq-on-macOS).
 
