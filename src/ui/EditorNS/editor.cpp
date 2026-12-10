@@ -377,18 +377,11 @@ void Editor::setLanguage(const QString& language)
 
 void Editor::setLanguageFromFilePath(const QString& filePath)
 {
-    auto name = QFileInfo(filePath).fileName();
-
-    auto& cache = LanguageService::getInstance();
-    auto lang = cache.lookupByFileName(name);
-    if (lang != nullptr) {
+    // filePath() is a URL; the path patterns need the path.
+    const QUrl url(filePath);
+    const QString path = url.isLocalFile() ? url.toLocalFile() : filePath;
+    if (const Language* lang = LanguageService::getInstance().lookupByPath(path))
         setLanguage(lang);
-        return;
-    }
-    lang = cache.lookupByExtension(name);
-    if (lang != nullptr) {
-        setLanguage(lang);
-    }
 }
 
 void Editor::setLanguageFromFilePath()

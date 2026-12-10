@@ -21,6 +21,8 @@ struct Language {
     QStringList fileNames;
     QStringList fileExtensions;
     QStringList firstNonBlankLine;
+    /** Regular expressions on the whole path, for files whose name and extension say nothing, such as nginx sites. */
+    QStringList pathPatterns;
     Language() {}
     Language(const Language& o) = default;
     Language(Language&& o) = default;
@@ -53,11 +55,20 @@ public:
     const Language* lookupByFileName(const QString& fileName);
 
     /**
-     * @brief Look up a language by the file extension
+     * @brief Look up a language by the file extension: a two-part extension such as "cmake.in" first, then the last
+     *        one; for a template suffix such as ".dist" or ".example", the extension before it.
      * @param fileName
      * @return const Language pointer
      */
     const Language* lookupByExtension(const QString& fileName);
+
+    /**
+     * @brief Looks up the language of a file by its path: its name, then its extension, then the path patterns of
+     *        the languages, which apply to configuration files named just ".conf" or nothing.
+     * @param filePath Path of the file, absolute or relative; only the name counts for the first two steps.
+     * @return The language, or null if none fits.
+     */
+    const Language* lookupByPath(const QString& filePath);
 
     /**
      * @brief Look up a language by the content of the first few lines

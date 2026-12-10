@@ -14,7 +14,9 @@ This directory holds CodeMirror 5.65.21 from the npm package `codemirror@5.65.21
   (upstream: it lasted until its element was closed, so the `<T>` of `ILogger<T>` kept the rest of the document in
   HTML mode); HTML at the start of a line still lasts until its last open element is closed.
 - `mode/meta.js`: entries for the Notepadqq modes `m4` and `Makefile`.
-- Added by Notepadqq: `addon/show-invisibles/`, `mode/m4/`, `mode/makefile/`.
+- Added by Notepadqq: `addon/show-invisibles/`, `mode/m4/`, `mode/makefile/`, and the modes `mode/apache/`,
+  `mode/batch/` and `mode/nix/` (simple modes), `mode/hlsl/` (a configuration of `clike`) and `mode/gdscript/` (a
+  configuration of `python`).
 
 `getHistoryGeneration()` used to be patched into the core. It is now added by `src/editor/app.js` with
 `CodeMirror.defineExtension()`, so `lib/codemirror.js` is the unchanged upstream build.
