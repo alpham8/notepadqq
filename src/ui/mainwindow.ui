@@ -273,6 +273,8 @@
     <addaction name="separator"/>
     <addaction name="actionShow_Menubar"/>
     <addaction name="actionShow_Toolbar"/>
+    <addaction name="actionShow_Statusbar"/>
+    <addaction name="actionShow_Tabbar"/>
    </widget>
    <widget class="QMenu" name="menu_Help">
     <property name="title">
@@ -1226,6 +1228,22 @@
    </property>
    <property name="text">
     <string>S&amp;how Toolbar</string>
+   </property>
+  </action>
+  <action name="actionShow_Statusbar">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Show St&amp;atus Bar</string>
+   </property>
+  </action>
+  <action name="actionShow_Tabbar">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Show Ta&amp;b Bar</string>
    </property>
   </action>
   <action name="actionBegin_End_Select">

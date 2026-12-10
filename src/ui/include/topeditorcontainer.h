@@ -26,6 +26,12 @@ public:
      * @return The new view; it takes the zoom of the current view, so its documents look the same.
      */
     EditorTabWidget* addTabWidget();
+
+    /**
+     * @brief Shows or hides the tab bars of all views, also of views added later.
+     * @param visible Whether the tab bars are shown.
+     */
+    void setTabBarsVisible(bool visible);
     EditorTabWidget* tabWidget(int index);
     EditorTabWidget* currentTabWidget();
 
@@ -104,6 +110,7 @@ public:
 
 private:
     EditorTabWidget* m_currentTabWidget;
+    bool m_tabBarsVisible = true;
 
 signals:
     /**

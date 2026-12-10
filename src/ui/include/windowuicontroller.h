@@ -44,6 +44,12 @@ public:
     /// Applies the toolbar visibility state.
     void setToolBarVisible(bool visible);
 
+    /** Shows or hides the status bar and persists the choice. */
+    void setStatusBarVisible(bool visible);
+
+    /** Shows or hides the tab bars of all views, also of views added later, and persists the choice. */
+    void setTabBarVisible(bool visible);
+
 private:
     /// Assigns theme icons to static menus and actions.
     void loadIcons();
