@@ -347,6 +347,10 @@ UiDriver.registerEventHandler("C_CMD_SET_FORWARDED_SHORTCUTS", function(msg, dat
     // Not handled yet: Monaco keeps its own key bindings.
 });
 
+UiDriver.registerEventHandler("C_CMD_SET_COLUMN_RULERS", function(msg, data, prevReturn) {
+    editor.updateOptions({ rulers: data || [] });
+});
+
 UiDriver.registerEventHandler("C_CMD_SET_TABS_VISIBLE", function(msg, data, prevReturn) {
     editor.updateOptions({ renderWhitespace: data ? "all" : "selection" });
 });

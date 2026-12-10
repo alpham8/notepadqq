@@ -119,3 +119,9 @@ div.CodeMirror span.CodeMirror-matchingbracket {
 :where(.cm-formatting) {
     color: var(--nqq-md-formatting, currentColor);
 }
+
+/* Column rulers in the theme's text colour, faded, so that they suit light and dark themes alike. */
+.CodeMirror .CodeMirror-ruler {
+    border-left-color: currentColor;
+    opacity: 0.25;
+}

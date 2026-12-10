@@ -274,6 +274,10 @@ UiDriver.registerEventHandler("C_CMD_SET_FORWARDED_SHORTCUTS", function(msg, dat
     editor.addKeyMap(forwardedShortcutsKeyMap);
 });
 
+UiDriver.registerEventHandler("C_CMD_SET_COLUMN_RULERS", function(msg, data, prevReturn) {
+    editor.setOption("rulers", (data || []).map(function(column) { return {column: column}; }));
+});
+
 UiDriver.registerEventHandler("C_CMD_SET_TABS_VISIBLE", function(msg, data, prevReturn) {
     editor.setOption("showTab", !!data);
     editor.refresh();

@@ -258,6 +258,12 @@ public:
     Q_INVOKABLE void setWrapSymbolVisible(bool visible);
 
     /**
+     * @brief Draws a thin vertical line at each of the columns, or none.
+     * @param columns Columns counted from 1, as ColumnRulers::parse() returns them; empty hides the rulers.
+     */
+    void setColumnRulers(const QList<int>& columns);
+
+    /**
      * @brief Hands the keys of the application's shortcuts to the editor page. Qt WebEngine gives text editing keys
      *        such as Ctrl+U and Ctrl+D to the page before any shortcut sees them; the page passes these keys back with
      *        shortcutPressed() instead of running its own command for them.

@@ -4,6 +4,7 @@
 #include "include/Extensions/extensionproblems.h"
 #include "include/Extensions/extensionsloader.h"
 #include "include/Sessions/backupservice.h"
+#include "include/columnrulers.h"
 #include "include/keygrabber.h"
 #include "include/mainwindow.h"
 #include "include/notepadqq.h"
@@ -241,6 +242,7 @@ void frmPreferences::loadAppearanceTab()
     }
 
     ui->chkApplyThemeToUi->setChecked(m_settings.Appearance.getApplyThemeToUi());
+    ui->txtColumnRulers->setText(m_settings.Appearance.getColumnRulers());
 }
 
 void frmPreferences::saveAppearanceTab()
@@ -257,6 +259,7 @@ void frmPreferences::saveAppearanceTab()
     m_settings.Appearance.setOverrideLineHeight(lineHeight);
     m_settings.Appearance.setShowLineNumbers(showLineNumbers);
     m_settings.Appearance.setApplyThemeToUi(ui->chkApplyThemeToUi->isChecked());
+    m_settings.Appearance.setColumnRulers(ColumnRulers::format(ColumnRulers::parse(ui->txtColumnRulers->text())));
 }
 
 void frmPreferences::loadTranslations()
@@ -439,6 +442,7 @@ bool frmPreferences::applySettings()
     // Apply changes to currently opened editors
     for (MainWindow* w : MainWindow::instances()) {
         w->showExtensionsMenu(Extensions::ExtensionsLoader::extensionRuntimePresent());
+        w->applyColumnRulerSettings();
 
         w->topEditorContainer()->forEachEditor([&](const int, const int, EditorTabWidget*, Editor* editor) {
             // Set new theme

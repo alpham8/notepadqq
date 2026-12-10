@@ -3,6 +3,7 @@
 #include "include/EditorNS/bannerindentationdetected.h"
 #include "include/EditorNS/editor.h"
 #include "include/EditorNS/languageservice.h"
+#include "include/columnrulers.h"
 #include "include/docengine.h"
 #include "include/documentcontroller.h"
 #include "include/editortabwidget.h"
@@ -110,6 +111,7 @@ void EditorUiController::configureUiFromSettings()
     m_ui.actionMath_Rendering->setChecked(m_settings.General.getMathRendering());
     m_ui.actionShow_Indent_Guide->setChecked(m_settings.General.getShowIndentGuides());
     m_ui.actionShow_Wrap_Symbol->setChecked(m_settings.General.getShowWrapSymbol());
+    m_ui.actionShow_Column_Ruler->setChecked(m_settings.General.getShowColumnRulers());
 
     m_ui.actionToggle_Smart_Indent->setChecked(m_settings.General.getSmartIndentation());
     setSmartIndent(m_settings.General.getSmartIndentation());
@@ -196,6 +198,9 @@ void EditorUiController::applyEditorSettings(Editor* editor)
     editor->setWhitespaceVisible(m_ui.actionShow_Spaces->isChecked());
     editor->setIndentGuidesVisible(m_ui.actionShow_Indent_Guide->isChecked());
     editor->setWrapSymbolVisible(m_ui.actionShow_Wrap_Symbol->isChecked());
+    editor->setColumnRulers(m_ui.actionShow_Column_Ruler->isChecked()
+                                ? ColumnRulers::parse(m_settings.Appearance.getColumnRulers())
+                                : QList<int>());
     editor->setOverwrite(m_overwrite);
     editor->setFont(m_settings.Appearance.getOverrideFontFamily(),
         m_settings.Appearance.getOverrideFontSize(),
@@ -449,6 +454,16 @@ void EditorUiController::setIndentGuidesVisible(bool visible)
         return true;
     });
     m_settings.General.setShowIndentGuides(visible);
+}
+
+void EditorUiController::setColumnRulersVisible(bool visible)
+{
+    const QList<int> columns = visible ? ColumnRulers::parse(m_settings.Appearance.getColumnRulers()) : QList<int>();
+    m_editorContainer.forEachEditor([&columns](const int, const int, EditorTabWidget*, Editor* editor) {
+        editor->setColumnRulers(columns);
+        return true;
+    });
+    m_settings.General.setShowColumnRulers(visible);
 }
 
 void EditorUiController::setWrapSymbolVisible(bool visible)
