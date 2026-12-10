@@ -264,6 +264,19 @@ public:
     void setColumnRulers(const QList<int>& columns);
 
     /**
+     * @brief The line length the document's .editorconfig asks for (max_line_length); the column ruler of this
+     *        editor goes there instead of the columns of the preferences.
+     * @return Columns, or 0 if no .editorconfig sets one.
+     */
+    int maxLineLength() const;
+
+    /**
+     * @brief Sets the line length from the document's .editorconfig; see maxLineLength().
+     * @param columns Columns, or 0 for none.
+     */
+    void setMaxLineLength(int columns);
+
+    /**
      * @brief Hands the keys of the application's shortcuts to the editor page. Qt WebEngine gives text editing keys
      *        such as Ctrl+U and Ctrl+D to the page before any shortcut sees them; the page passes these keys back with
      *        shortcutPressed() instead of running its own command for them.
@@ -568,6 +581,7 @@ private:
     QTextCodec* m_codec = QTextCodec::codecForName("UTF-8");
     bool m_bom = false;
     bool m_customIndentationMode = false;
+    int m_maxLineLength = 0;
     const Language* m_currentLanguage = nullptr;
 
     static bool useMonaco();

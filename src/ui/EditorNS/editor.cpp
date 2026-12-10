@@ -588,6 +588,12 @@ void Editor::setIndentGuidesVisible(bool visible)
 void Editor::setWrapSymbolVisible(bool visible)
 { asyncSendMessageWithResultP("C_CMD_SHOW_WRAP_SYMBOL", visible); }
 
+int Editor::maxLineLength() const
+{ return m_maxLineLength; }
+
+void Editor::setMaxLineLength(int columns)
+{ m_maxLineLength = columns; }
+
 void Editor::setColumnRulers(const QList<int>& columns)
 {
     QVariantList list;

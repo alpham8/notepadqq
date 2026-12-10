@@ -127,6 +127,14 @@ public:
     void reloadCurrentDocument();
 
     /**
+     * @brief Applies the .editorconfig of an opened file to its editor: the indentation and the line length for the
+     *        column ruler. The properties for saving are applied when saving; see DocEngine::saveDocument().
+     * @param editor Editor of the file.
+     * @return Whether the .editorconfig set the indentation.
+     */
+    bool applyEditorConfig(EditorNS::Editor* editor);
+
+    /**
      * @brief Opens the file of the tab closed last in this window, skipping files that no longer exist. Each call
      *        goes one tab further back; once there are none left, it does nothing.
      */

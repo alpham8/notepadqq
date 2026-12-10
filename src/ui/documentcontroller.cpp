@@ -9,6 +9,7 @@
 #include "include/Sessions/sessions.h"
 #include "include/commandlineopenruntime.h"
 #include "include/docengine.h"
+#include "include/editorconfig.h"
 #include "include/editortabwidget.h"
 #include "include/iconprovider.h"
 #include "include/mainwindow.h"
@@ -673,7 +674,9 @@ void DocumentController::documentLoaded(
     if (updateRecentDocs)
         addRecentDocument(editor->filePath());
 
-    if (wasAlreadyOpened || !m_settings.General.getWarnForDifferentIndentation())
+    // The project's .editorconfig decides the indentation; there is nothing to warn about then.
+    const bool indentationFromEditorConfig = applyEditorConfig(editor);
+    if (wasAlreadyOpened || indentationFromEditorConfig || !m_settings.General.getWarnForDifferentIndentation())
         return;
 
     // Detecting the indentation needs the page; a tab of a session that is not shown yet is checked once it is.
@@ -691,6 +694,29 @@ void DocumentController::documentLoaded(
         return;
     }
     m_window.checkIndentationMode(editor);
+}
+
+bool DocumentController::applyEditorConfig(EditorNS::Editor* editor)
+{
+    if (!editor->filePath().isLocalFile())
+        return false;
+
+    const EditorConfigProperties properties = EditorConfig::propertiesForFile(editor->filePath().toLocalFile());
+    if (editor->maxLineLength() != properties.maxLineLength.value_or(0)) {
+        editor->setMaxLineLength(properties.maxLineLength.value_or(0));
+        m_window.applyColumnRulerSettings();
+    }
+    if (!properties.setsIndentation())
+        return false;
+
+    // A property the .editorconfig leaves open keeps what the editor has from the language settings.
+    QPointer<EditorNS::Editor> guarded = editor;
+    editor->indentationModeP().then([guarded, properties](const EditorNS::IndentationMode& current) {
+        if (guarded)
+            guarded->setCustomIndentationMode(
+                properties.indentWithTabs.value_or(current.useTabs), properties.indentSize.value_or(current.size));
+    });
+    return true;
 }
 
 void DocumentController::addRecentDocument(const QUrl& url)

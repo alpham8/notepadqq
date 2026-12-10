@@ -200,9 +200,7 @@ void EditorUiController::applyEditorSettings(Editor* editor)
     editor->setWhitespaceVisible(m_ui.actionShow_Spaces->isChecked());
     editor->setIndentGuidesVisible(m_ui.actionShow_Indent_Guide->isChecked());
     editor->setWrapSymbolVisible(m_ui.actionShow_Wrap_Symbol->isChecked());
-    editor->setColumnRulers(m_ui.actionShow_Column_Ruler->isChecked()
-                                ? ColumnRulers::parse(m_settings.Appearance.getColumnRulers())
-                                : QList<int>());
+    editor->setColumnRulers(rulerColumnsFor(editor, m_ui.actionShow_Column_Ruler->isChecked()));
     editor->setOverwrite(m_overwrite);
     editor->setFont(m_settings.Appearance.getOverrideFontFamily(),
         m_settings.Appearance.getOverrideFontSize(),
@@ -458,11 +456,19 @@ void EditorUiController::setIndentGuidesVisible(bool visible)
     m_settings.General.setShowIndentGuides(visible);
 }
 
+QList<int> EditorUiController::rulerColumnsFor(const Editor* editor, bool visible) const
+{
+    if (!visible)
+        return QList<int>();
+    if (editor->maxLineLength() > 0)
+        return {editor->maxLineLength()};
+    return ColumnRulers::parse(m_settings.Appearance.getColumnRulers());
+}
+
 void EditorUiController::setColumnRulersVisible(bool visible)
 {
-    const QList<int> columns = visible ? ColumnRulers::parse(m_settings.Appearance.getColumnRulers()) : QList<int>();
-    m_editorContainer.forEachEditor([&columns](const int, const int, EditorTabWidget*, Editor* editor) {
-        editor->setColumnRulers(columns);
+    m_editorContainer.forEachEditor([this, visible](const int, const int, EditorTabWidget*, Editor* editor) {
+        editor->setColumnRulers(rulerColumnsFor(editor, visible));
         return true;
     });
     m_settings.General.setShowColumnRulers(visible);

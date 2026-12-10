@@ -232,6 +232,15 @@ public:
 
 private:
     /**
+     * @brief The columns of the rulers of an editor: the line length of its .editorconfig if there is one, else the
+     *        columns of the preferences.
+     * @param editor The editor.
+     * @param visible Whether rulers are shown at all.
+     * @return The columns; empty if rulers are hidden.
+     */
+    QList<int> rulerColumnsFor(const EditorNS::Editor* editor, bool visible) const;
+
+    /**
      * @brief Tells the user why a text could not be formatted.
      * @param title Title of the message, naming the action.
      * @param error What is wrong, and where in the formatted text.

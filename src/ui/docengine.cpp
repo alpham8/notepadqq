@@ -1,5 +1,6 @@
 #include "include/docengine.h"
 
+#include "include/editorconfig.h"
 #include "include/globals.h"
 #include "include/iconprovider.h"
 #include "include/mainwindow.h"
@@ -823,6 +824,26 @@ bool DocEngine::isUtf16Codec(const QTextCodec* codec)
     return mib == MIB_UTF_16LE || mib == MIB_UTF_16BE || mib == MIB_UTF_16;
 }
 
+QtPromise::QPromise<void> DocEngine::applyEditorConfigForSaving(Editor* editor, const QUrl& outFileName)
+{
+    const EditorConfigProperties properties = EditorConfig::propertiesForFile(outFileName.toLocalFile());
+    if (properties.endOfLine)
+        editor->setEndOfLineSequence(*properties.endOfLine);
+    QTextCodec* codec = properties.codecName ? QTextCodec::codecForName(properties.codecName->toLatin1()) : nullptr;
+    if (codec != nullptr) {
+        editor->setCodec(codec);
+        editor->setBom(properties.bom.value_or(false));
+    }
+
+    // The page runs the edits in order, and before it is asked for the text.
+    QtPromise::QPromise<QVariant> edits = QtPromise::QPromise<QVariant>::resolve(QVariant());
+    if (properties.trimTrailingWhitespace.value_or(false))
+        edits = editor->asyncSendMessageWithResultP("C_CMD_TRIM_TRAILING_SPACE");
+    if (properties.insertFinalNewline.value_or(false))
+        edits = editor->asyncSendMessageWithResultP("C_CMD_ENSURE_FINAL_NEWLINE");
+    return edits.then([]() {});
+}
+
 QtPromise::QPromise<DocEngine::DecodedText> DocEngine::contentOf(Editor* editor)
 {
     DecodedText content;
@@ -1032,7 +1053,10 @@ QtPromise::QPromise<int> DocEngine::saveDocument(EditorTabWidget* tabWidget, int
     QPointer<Editor> guardedEditor = editor;
     const PendingSave pending{tabWidget, editor, outFileName, copy, DecodedText(), 0};
     auto generation = std::make_shared<int>(0);
-    return editor->getHistoryGeneration()
+    return applyEditorConfigForSaving(editor, outFileName)
+        .then([guardedEditor]() {
+            return guardedEditor ? guardedEditor->getHistoryGeneration() : QtPromise::QPromise<int>::reject(0);
+        })
         .then([guardedEditor, generation](int value) {
             *generation = value;
             return guardedEditor ? contentOf(guardedEditor) : QtPromise::QPromise<DecodedText>::reject(0);

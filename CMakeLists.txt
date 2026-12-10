@@ -63,6 +63,7 @@ set(NQQ_APP_SOURCES
     src/ui/EditorNS/deferredpagestate.cpp
     src/ui/columnrulers.cpp
     src/ui/documentformatter.cpp
+    src/ui/editorconfig.cpp
     src/ui/EditorNS/bannerfilechanged.cpp
     src/ui/EditorNS/bannerbasicmessage.cpp
     src/ui/EditorNS/editorpagewatch.cpp
@@ -131,6 +132,7 @@ set(NQQ_APP_HEADERS
     src/ui/include/EditorNS/deferredpagestate.h
     src/ui/include/columnrulers.h
     src/ui/include/documentformatter.h
+    src/ui/include/editorconfig.h
     src/ui/include/EditorNS/bannerfilechanged.h
     src/ui/include/EditorNS/bannerbasicmessage.h
     src/ui/include/EditorNS/editorpagewatch.h
@@ -485,6 +487,8 @@ if(NQQ_BUILD_TESTS)
         src/ui/include/columnrulers.h
         src/ui/documentformatter.cpp
         src/ui/include/documentformatter.h
+        src/ui/editorconfig.cpp
+        src/ui/include/editorconfig.h
         src/ui/EditorNS/editorpagewatch.cpp
         src/ui/include/EditorNS/editorpagewatch.h
         src/ui/Search/filesearcher.cpp
