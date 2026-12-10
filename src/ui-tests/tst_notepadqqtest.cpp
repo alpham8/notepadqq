@@ -116,6 +116,8 @@ private Q_SLOTS:
     void indentGuidesAndWrapSymbolCanBeShown();
     void markdownStandsOutInEveryTheme();
     void juliaModeDoesNotHang();
+    void indentFoldKeepsTrailingComments_data();
+    void indentFoldKeepsTrailingComments();
     void aboutDialogFitsLongTexts();
     void searchWindowIsDialogAndReturnsFocus();
     void replaceAllHandlesZeroLengthMatches_data();
@@ -2262,6 +2264,35 @@ void NotepadqqTest::searchWindowIsDialogAndReturnsFocus()
 
     QWidget* focused = window->focusWidget();
     QVERIFY(focused == editor || editor->isAncestorOf(focused));
+}
+
+void NotepadqqTest::indentFoldKeepsTrailingComments_data()
+{
+    QTest::addColumn<QString>("code");
+    QTest::addColumn<int>("lastFoldedLine");
+
+    QTest::newRow("indented comment ends the block") << "def f():\n    x = 1\n    # done\ny = 2\n" << 2;
+    QTest::newRow("comment between blocks stays out") << "def f():\n    x = 1\n# about y\ny = 2\n" << 1;
+    QTest::newRow("comment inside the block") << "def f():\n    # first\n    x = 1\ny = 2\n" << 2;
+}
+
+// Ensures folding an indented block, as in Python, also hides the comment lines indented like the block at its end.
+// Before the fix comment lines did not count, so a trailing comment stayed visible below the folded block.
+void NotepadqqTest::indentFoldKeepsTrailingComments()
+{
+    QFETCH(QString, code);
+    QFETCH(int, lastFoldedLine);
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    editor->setLanguage("python");
+    auto typing = editor->setValue(code);
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+
+    QCOMPARE(evaluateInEditor(editor, "String(CodeMirror.fold.indent(editor, CodeMirror.Pos(0, 0)).to.line)"),
+        QString::number(lastFoldedLine));
 }
 
 // Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.
