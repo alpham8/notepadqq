@@ -66,7 +66,9 @@
 #include <QShowEvent>
 #include <QSignalSpy>
 #include <QStandardPaths>
+#include <QStatusBar>
 #include <QString>
+#include <QTabBar>
 #include <QTemporaryDir>
 #include <QTextCodec>
 #include <QTimer>
@@ -126,6 +128,8 @@ private Q_SLOTS:
     void moveTabActionsReorderTabs();
     void formatActionsIndentDocumentOrSelection();
     void searchWindowRemembersItsOptions();
+    void statusBarAndTabBarCanBeHidden();
+    void hiddenMenuBarCanBeBroughtBack();
     void multipleSelectionActionsSelect_data();
     void multipleSelectionActionsSelect();
     void commentActionsToggleComments_data();
@@ -2769,6 +2773,59 @@ void NotepadqqTest::searchWindowRemembersItsOptions()
     settings.Search.setMatchCase(savedCase);
     settings.Search.setMatchWholeWord(savedWord);
     settings.Search.setShowAdvancedOptions(savedAdvanced);
+}
+
+// Ensures "Show Status Bar" and "Show Tab Bar" hide and show their bars, the tab bar in every view, also one split off
+// while it is hidden, and remember the choice.
+void NotepadqqTest::statusBarAndTabBarCanBeHidden()
+{
+    NqqSettings& settings = NqqSettings::getInstance();
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    auto* statusBarAction = window->findChild<QAction*>("actionShow_Statusbar");
+    auto* tabBarAction = window->findChild<QAction*>("actionShow_Tabbar");
+    QVERIFY(statusBarAction && tabBarAction);
+    QVERIFY(statusBarAction->isChecked() && tabBarAction->isChecked());
+    TopEditorContainer* container = window->topEditorContainer();
+
+    statusBarAction->setChecked(false);
+    tabBarAction->setChecked(false);
+    QVERIFY(window->statusBar()->isHidden());
+    QVERIFY(container->tabWidget(0)->tabBar()->isHidden());
+    QVERIFY(container->addTabWidget()->tabBar()->isHidden());
+    QVERIFY(!settings.MainWindow.getStatusBarVisible());
+    QVERIFY(!settings.MainWindow.getTabBarVisible());
+
+    statusBarAction->setChecked(true);
+    tabBarAction->setChecked(true);
+    QVERIFY(!window->statusBar()->isHidden());
+    QVERIFY(!container->tabWidget(0)->tabBar()->isHidden());
+    QVERIFY(!container->tabWidget(1)->tabBar()->isHidden());
+    QVERIFY(settings.MainWindow.getStatusBarVisible());
+    QVERIFY(settings.MainWindow.getTabBarVisible());
+}
+
+// Ensures a hidden menu bar can be found again: the context menu of the toolbar and the status bar offers all bars,
+// and hiding the menu bar says in the status bar which shortcut brings it back.
+void NotepadqqTest::hiddenMenuBarCanBeBroughtBack()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    auto* menuBarAction = window->findChild<QAction*>("actionShow_Menubar");
+    QVERIFY(menuBarAction);
+
+    const std::unique_ptr<QMenu> contextMenu(window->createPopupMenu());
+    QVERIFY(contextMenu);
+    QStringList offered;
+    for (const QAction* action : contextMenu->actions())
+        offered.append(action->objectName());
+    for (const char* name : {"actionShow_Menubar", "actionShow_Toolbar", "actionShow_Statusbar", "actionShow_Tabbar"})
+        QVERIFY2(offered.contains(name), qPrintable(offered.join(", ")));
+
+    menuBarAction->setChecked(false);
+    const QString hint = window->statusBar()->currentMessage();
+    menuBarAction->setChecked(true);
+    QVERIFY2(hint.contains(menuBarAction->shortcut().toString(QKeySequence::NativeText)), qPrintable(hint));
 }
 
 // Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.

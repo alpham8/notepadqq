@@ -31,6 +31,13 @@ class MainWindow : public QMainWindow {
     friend class EditorUiController;
 
 public:
+    /**
+     * @brief The context menu of the toolbar and the status bar: the bars that can be shown or hidden, so that a
+     *        hidden menu bar can be found again, and the dock widgets.
+     * @return A new menu the caller owns.
+     */
+    QMenu* createPopupMenu() override;
+
     explicit MainWindow(const QString& workingDirectory, const QStringList& arguments, QWidget* parent = nullptr);
     explicit MainWindow(const QStringList& arguments, QWidget* parent = nullptr);
     ~MainWindow();
@@ -238,6 +245,12 @@ private slots:
     void on_actionSave_Session_triggered();
     void on_actionShow_Menubar_toggled(bool arg1);
     void on_actionShow_Toolbar_toggled(bool arg1);
+
+    /** Shows or hides the status bar and remembers the choice. */
+    void on_actionShow_Statusbar_toggled(bool on);
+
+    /** Shows or hides the tab bars of all views and remembers the choice. */
+    void on_actionShow_Tabbar_toggled(bool on);
     void on_actionMath_Rendering_toggled(bool on);
     void on_actionShow_Indent_Guide_toggled(bool on);
     void on_actionShow_Wrap_Symbol_toggled(bool on);

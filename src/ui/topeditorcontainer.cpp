@@ -13,12 +13,20 @@ TopEditorContainer::TopEditorContainer(QWidget* parent)
     m_currentTabWidget = addTabWidget();
 }
 
+void TopEditorContainer::setTabBarsVisible(bool visible)
+{
+    m_tabBarsVisible = visible;
+    for (int i = 0; i < count(); ++i)
+        tabWidget(i)->tabBar()->setVisible(visible);
+}
+
 EditorTabWidget* TopEditorContainer::addTabWidget()
 {
     EditorTabWidget* tabWidget = new EditorTabWidget(this);
     // A new view looks like the one the user works in; the first one gets the saved zoom from EditorUiController.
     if (m_currentTabWidget != nullptr)
         tabWidget->setZoomFactor(m_currentTabWidget->zoomFactor());
+    tabWidget->tabBar()->setVisible(m_tabBarsVisible);
     addWidget(tabWidget);
 
     // Detect tab switches

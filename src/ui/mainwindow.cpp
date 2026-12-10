@@ -31,6 +31,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTemporaryFile>
+#include <QToolBar>
 #include <QUrl>
 #include <QtPrintSupport/QPrintDialog>
 #include <QtPrintSupport/QPrintPreviewDialog>
@@ -1189,6 +1190,24 @@ void MainWindow::on_actionShow_Menubar_toggled(bool arg1)
 
 void MainWindow::on_actionShow_Toolbar_toggled(bool arg1)
 { m_windowUiController->setToolBarVisible(arg1); }
+
+void MainWindow::on_actionShow_Statusbar_toggled(bool on)
+{ m_windowUiController->setStatusBarVisible(on); }
+
+void MainWindow::on_actionShow_Tabbar_toggled(bool on)
+{ m_windowUiController->setTabBarVisible(on); }
+
+QMenu* MainWindow::createPopupMenu()
+{
+    QMenu* menu = QMainWindow::createPopupMenu();
+    if (menu == nullptr)
+        menu = new QMenu(this);
+    // "Show Toolbar" below does the same as the toolbar's own entry.
+    menu->removeAction(m_mainToolBar->toggleViewAction());
+    menu->addSeparator();
+    menu->addActions({ui->actionShow_Menubar, ui->actionShow_Toolbar, ui->actionShow_Statusbar, ui->actionShow_Tabbar});
+    return menu;
+}
 
 void MainWindow::on_actionReopen_Closed_Tab_triggered()
 { m_documentController->reopenClosedTab(); }

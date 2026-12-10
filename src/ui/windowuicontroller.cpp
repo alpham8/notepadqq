@@ -110,12 +110,41 @@ void WindowUiController::setFullScreen(bool enabled)
 
 void WindowUiController::setMenuBarVisible(bool visible)
 {
+    // How long the hint about a hidden menu bar stays in the status bar.
+    constexpr int kMenuBarHintMs = 15000;
+
     m_ui.menuBar->setVisible(visible);
     m_settings.MainWindow.setMenuBarVisible(visible);
+    if (visible) {
+        m_window.statusBar()->clearMessage();
+        return;
+    }
+
+    const QString shortcut = m_ui.actionShow_Menubar->shortcut().toString(QKeySequence::NativeText);
+    const QString hint =
+        shortcut.isEmpty()
+            ? m_window.tr("The menu bar is hidden. The context menu of the toolbar or the status bar shows it again.")
+            : m_window
+                  .tr("The menu bar is hidden. %1, or the context menu of the toolbar or the status bar, shows it "
+                      "again.")
+                  .arg(shortcut);
+    m_window.statusBar()->showMessage(hint, kMenuBarHintMs);
 }
 
 void WindowUiController::setToolBarVisible(bool visible)
 { m_window.m_mainToolBar->setVisible(visible); }
+
+void WindowUiController::setStatusBarVisible(bool visible)
+{
+    m_window.statusBar()->setVisible(visible);
+    m_settings.MainWindow.setStatusBarVisible(visible);
+}
+
+void WindowUiController::setTabBarVisible(bool visible)
+{
+    m_window.topEditorContainer()->setTabBarsVisible(visible);
+    m_settings.MainWindow.setTabBarVisible(visible);
+}
 
 void WindowUiController::loadIcons()
 {
@@ -191,6 +220,8 @@ void WindowUiController::configureToolBar()
     m_ui.actionShow_Toolbar->setChecked(m_window.m_mainToolBar->isVisible());
     m_ui.menuBar->setVisible(m_settings.MainWindow.getMenuBarVisible());
     m_ui.actionShow_Menubar->setChecked(m_settings.MainWindow.getMenuBarVisible());
+    m_ui.actionShow_Tabbar->setChecked(m_settings.MainWindow.getTabBarVisible());
+    setTabBarVisible(m_settings.MainWindow.getTabBarVisible());
 
     QToolButton* openButton = static_cast<QToolButton*>(m_window.m_mainToolBar->widgetForAction(m_ui.actionOpen));
     if (openButton) {
@@ -220,6 +251,14 @@ void WindowUiController::configureStatusBar()
     m_window.m_sbTextFormatBtn = createStatusButton("Encoding", m_ui.menu_Encoding);
     m_window.m_sbOvertypeBtn = createStatusButton("INS");
     connect(m_window.m_sbOvertypeBtn, &QPushButton::clicked, &m_window, &MainWindow::toggleOverwrite);
+
+    m_ui.actionShow_Statusbar->setChecked(m_settings.MainWindow.getStatusBarVisible());
+    setStatusBarVisible(m_settings.MainWindow.getStatusBarVisible());
+    m_window.statusBar()->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_window.statusBar(), &QWidget::customContextMenuRequested, &m_window, [this](const QPoint& position) {
+        const std::unique_ptr<QMenu> menu(m_window.createPopupMenu());
+        menu->exec(m_window.statusBar()->mapToGlobal(position));
+    });
 }
 
 void WindowUiController::configureAdvancedSearchDock()
