@@ -189,6 +189,25 @@ private slots:
     void on_actionMove_Line_Down_triggered();
     void on_actionTranspose_Line_triggered();
 
+    /** Extends the column (block) selection, which keeps its columns from line to line; see the page's command. */
+    void on_actionExtend_Column_Selection_Up_triggered();
+    void on_actionExtend_Column_Selection_Down_triggered();
+    void on_actionExtend_Column_Selection_Left_triggered();
+    void on_actionExtend_Column_Selection_Right_triggered();
+
+    /** Adds a cursor on the line above or below the cursors, at the same column. */
+    void on_actionAdd_Cursor_Above_triggered();
+    void on_actionAdd_Cursor_Below_triggered();
+
+    /** Replaces a selection over several lines by one selection on each of these lines. */
+    void on_actionSplit_Selection_into_Lines_triggered();
+
+    /** Selects the word at the cursor, then adds the next occurrence of the selected text each time. */
+    void on_actionSelect_Next_Occurrence_triggered();
+
+    /** Selects every occurrence of the word at the cursor or of the selected text. */
+    void on_actionSelect_All_Occurrences_triggered();
+
     /** Comments out the selected lines, or the current one, in the document's language, or uncomments them. */
     void on_actionToggle_Comment_triggered();
 

@@ -1061,6 +1061,33 @@ void MainWindow::on_actionMove_Line_Down_triggered()
 void MainWindow::on_actionTranspose_Line_triggered()
 { m_editorUiController->sendEditorCommand("C_CMD_TRANSPOSE_LINE"); }
 
+void MainWindow::on_actionExtend_Column_Selection_Up_triggered()
+{ m_editorUiController->sendEditorCommand("C_CMD_EXTEND_COLUMN_SELECTION_UP"); }
+
+void MainWindow::on_actionExtend_Column_Selection_Down_triggered()
+{ m_editorUiController->sendEditorCommand("C_CMD_EXTEND_COLUMN_SELECTION_DOWN"); }
+
+void MainWindow::on_actionExtend_Column_Selection_Left_triggered()
+{ m_editorUiController->sendEditorCommand("C_CMD_EXTEND_COLUMN_SELECTION_LEFT"); }
+
+void MainWindow::on_actionExtend_Column_Selection_Right_triggered()
+{ m_editorUiController->sendEditorCommand("C_CMD_EXTEND_COLUMN_SELECTION_RIGHT"); }
+
+void MainWindow::on_actionAdd_Cursor_Above_triggered()
+{ m_editorUiController->sendEditorCommand("C_CMD_ADD_CURSOR_ABOVE"); }
+
+void MainWindow::on_actionAdd_Cursor_Below_triggered()
+{ m_editorUiController->sendEditorCommand("C_CMD_ADD_CURSOR_BELOW"); }
+
+void MainWindow::on_actionSplit_Selection_into_Lines_triggered()
+{ m_editorUiController->sendEditorCommand("C_CMD_SPLIT_SELECTION_INTO_LINES"); }
+
+void MainWindow::on_actionSelect_Next_Occurrence_triggered()
+{ m_editorUiController->sendEditorCommand("C_CMD_SELECT_NEXT_OCCURRENCE"); }
+
+void MainWindow::on_actionSelect_All_Occurrences_triggered()
+{ m_editorUiController->sendEditorCommand("C_CMD_SELECT_ALL_OCCURRENCES"); }
+
 void MainWindow::on_actionToggle_Comment_triggered()
 { m_editorUiController->sendEditorCommand("C_CMD_TOGGLE_LINE_COMMENT"); }
 

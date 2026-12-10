@@ -118,6 +118,8 @@ private Q_SLOTS:
     void indentGuidesAndWrapSymbolCanBeShown();
     void markdownStandsOutInEveryTheme();
     void juliaModeDoesNotHang();
+    void multipleSelectionActionsSelect_data();
+    void multipleSelectionActionsSelect();
     void commentActionsToggleComments_data();
     void commentActionsToggleComments();
     void cursorInTagMarksItsPartner();
@@ -2492,6 +2494,85 @@ void NotepadqqTest::columnRulerFollowsMenuAndPreferences()
 
     settings.Appearance.setColumnRulers(savedColumns);
     settings.General.setShowColumnRulers(savedVisible);
+}
+
+void NotepadqqTest::multipleSelectionActionsSelect_data()
+{
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<QList<int>>("selection");
+    QTest::addColumn<QStringList>("actions");
+    QTest::addColumn<QString>("selections");
+
+    const QString lines = "abc\nabcd\nab";
+    QTest::newRow("cursors below") << lines << QList<int>({0, 2, 0, 2})
+                                   << QStringList({"actionAdd_Cursor_Below", "actionAdd_Cursor_Below"})
+                                   << "0:2-0:2;1:2-1:2;2:2-2:2";
+    QTest::newRow("cursor above") << lines << QList<int>({2, 1, 2, 1}) << QStringList({"actionAdd_Cursor_Above"})
+                                  << "1:1-1:1;2:1-2:1";
+    // The shorter last line gets a cursor at its end.
+    QTest::newRow("column selection") << lines << QList<int>({0, 1, 0, 1})
+                                      << QStringList({"actionExtend_Column_Selection_Right",
+                                             "actionExtend_Column_Selection_Right",
+                                             "actionExtend_Column_Selection_Down",
+                                             "actionExtend_Column_Selection_Down"})
+                                      << "0:1-0:3;1:1-1:3;2:1-2:2";
+    QTest::newRow("column selection to the left")
+        << lines << QList<int>({0, 3, 0, 3})
+        << QStringList({"actionExtend_Column_Selection_Left", "actionExtend_Column_Selection_Down"})
+        << "0:2-0:3;1:2-1:3";
+    // A tab is 4 columns wide: column 4 is after the tab on the first line and after four spaces on the second.
+    QTest::newRow("column selection over a tab")
+        << "\tx\n    y" << QList<int>({0, 1, 0, 1})
+        << QStringList({"actionExtend_Column_Selection_Down", "actionExtend_Column_Selection_Right"})
+        << "0:1-0:2;1:4-1:5";
+    QTest::newRow("split into lines") << lines << QList<int>({0, 1, 2, 1})
+                                      << QStringList({"actionSplit_Selection_into_Lines"}) << "0:1-0:3;1:0-1:4;2:0-2:1";
+    QTest::newRow("next occurrence") << "foo bar foo foo" << QList<int>({0, 1, 0, 1})
+                                     << QStringList({"actionSelect_Next_Occurrence", "actionSelect_Next_Occurrence"})
+                                     << "0:0-0:3;0:8-0:11";
+    QTest::newRow("all occurrences") << "foo bar foo foo" << QList<int>({0, 1, 0, 1})
+                                     << QStringList({"actionSelect_All_Occurrences"}) << "0:0-0:3;0:8-0:11;0:12-0:15";
+}
+
+// Ensures the actions of Edit → Multiple Selections leave the expected selections: cursors added above and below,
+// a column selection that keeps its columns over tabs and short lines, a selection split into lines, and the next
+// or all occurrences of the word at the cursor.
+void NotepadqqTest::multipleSelectionActionsSelect()
+{
+    QFETCH(QString, text);
+    QFETCH(QList<int>, selection);
+    QFETCH(QStringList, actions);
+    QFETCH(QString, selections);
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    auto typing = editor->setValue(text);
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+
+    const QString describeSelections =
+        "editor.listSelections().map(function (range) {"
+        " var from = range.from(), to = range.to();"
+        " return from.line + ':' + from.ch + '-' + to.line + ':' + to.ch; }).join(';')";
+    editor->setSelection(selection[0], selection[1], selection[2], selection[3]);
+    const QString start =
+        QString("%1:%2-%3:%4").arg(selection[0]).arg(selection[1]).arg(selection[2]).arg(selection[3]);
+    QVERIFY(waitUntil([&] { return evaluateInEditor(editor, describeSelections) == start; }, kEditorPageTimeoutMs));
+
+    for (const QString& name : actions) {
+        auto* action = window->findChild<QAction*>(name);
+        QVERIFY2(action, qPrintable(name));
+        action->trigger();
+    }
+    QString actual;
+    QVERIFY2(waitUntil(
+                 [&] {
+                     actual = evaluateInEditor(editor, describeSelections);
+                     return actual == selections;
+                 },
+                 kEditorPageTimeoutMs),
+        qPrintable(actual));
 }
 
 // Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.
