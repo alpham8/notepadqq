@@ -153,6 +153,7 @@ private Q_SLOTS:
     void sessionCacheKeepsCharactersOfLegacyEncoding();
     void restoredUntitledTabKeepsItsName();
     void restoredSessionLoadsBackgroundTabsOnFirstShow();
+    void shutdownQuitsWhenAPageDoesNotAnswer();
     void keyGrabberReportsFirstConflictInMenuOrder();
     void writeFromStringWritesUtf8BomOnRequest_data();
     void writeFromStringWritesUtf8BomOnRequest();
@@ -2721,6 +2722,34 @@ void NotepadqqTest::restoredSessionLoadsBackgroundTabsOnFirstShow()
     QCOMPARE(evaluateInEditor(editors["third.txt"], "editor.getCursor().line + ',' + editor.getCursor().ch"),
         QString("2,4"));
     QVERIFY(editors["second.txt"]->isPageDeferred());
+}
+
+/** Short enough for a test, and far below the 10 seconds an editor page has to answer. */
+static constexpr std::chrono::milliseconds kTestSaveTimeLimit{1000};
+
+/** Longest the guard may take with that limit; an unanswered request alone takes 10 seconds. */
+static constexpr qint64 kTestQuitDeadlineMs = 5000;
+
+// Ensures SIGTERM ends Notepadqq within the save time limit even if an editor page does not answer. Before, it
+// waited for the page, up to 2 minutes for one that never became ready, and systemd killed it after 90 seconds.
+void NotepadqqTest::shutdownQuitsWhenAPageDoesNotAnswer()
+{
+    NqqSettings::getInstance().General.setRememberTabsOnExit(true);
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    QCOMPARE(MainWindow::instances().size(), 1);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    // A page without the editor answers nothing.
+    editor->findChild<QWebEngineView*>()->setUrl(QUrl("about:blank"));
+
+    bool quit = false;
+    ShutdownGuard guard([&quit] { quit = true; }, kTestSaveTimeLimit);
+    QElapsedTimer elapsed;
+    elapsed.start();
+    QCOMPARE(::raise(SIGTERM), 0);
+    QVERIFY(waitUntil([&quit] { return quit; }, kEditorPageTimeoutMs));
+    QVERIFY2(elapsed.elapsed() < kTestQuitDeadlineMs, qPrintable(QString::number(elapsed.elapsed())));
 }
 
 // Ensures answering "No" to the recovery question discards the backups. Before the fix they stayed, and the next

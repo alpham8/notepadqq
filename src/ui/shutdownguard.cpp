@@ -9,6 +9,7 @@
 #include <QDebug>
 #include <QPointer>
 #include <QSocketNotifier>
+#include <QTimer>
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -25,9 +26,10 @@ constexpr int kShutdownSignals[] = {SIGTERM, SIGHUP};
 
 } // namespace
 
-ShutdownGuard::ShutdownGuard(std::function<void()> quit, QObject* parent)
+ShutdownGuard::ShutdownGuard(std::function<void()> quit, std::chrono::milliseconds saveTimeLimit, QObject* parent)
     : QObject(parent)
     , m_quit(std::move(quit))
+    , m_saveTimeLimit(saveTimeLimit)
 {
     // pipe2() would set the flags at once, but it does not exist on macOS.
     if (pipe(s_signalPipe) != 0) {
@@ -82,8 +84,26 @@ void ShutdownGuard::saveAndQuit()
     saveWithoutAsking().then([self] {
         ShutdownGuard* guard = self.data();
         if (guard != nullptr)
-            guard->m_quit();
+            guard->quitOnce();
     });
+
+    // An editor page that does not answer must not keep Notepadqq running until systemd kills it.
+    QTimer::singleShot(m_saveTimeLimit, this, [this] {
+        if (m_quitCalled)
+            return;
+        qWarning() << "Saving at shutdown took too long; keeping the autosave backup for the next start.";
+        BackupService::keepBackupForRecovery();
+        quitOnce();
+    });
+}
+
+void ShutdownGuard::quitOnce()
+{
+    if (m_quitCalled)
+        return;
+
+    m_quitCalled = true;
+    m_quit();
 }
 
 QtPromise::QPromise<void> ShutdownGuard::saveWithoutAsking()
