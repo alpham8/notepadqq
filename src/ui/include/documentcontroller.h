@@ -126,6 +126,12 @@ public:
     /// Reloads the active document from disk with its current encoding.
     void reloadCurrentDocument();
 
+    /**
+     * @brief Opens the file of the tab closed last in this window, skipping files that no longer exist. Each call
+     *        goes one tab further back; once there are none left, it does nothing.
+     */
+    void reopenClosedTab();
+
     /// Saves the active document under a new name and removes the old local file.
     void renameCurrentDocument();
 
@@ -225,6 +231,8 @@ private:
     DocEngine& m_docEngine;
     TopEditorContainer& m_editorContainer;
     NqqSettings& m_settings;
+    /** Files of the tabs closed one by one in this window, the last closed at the end; see reopenClosedTab(). */
+    QList<QUrl> m_closedFiles;
 };
 
 #endif // DOCUMENTCONTROLLER_H

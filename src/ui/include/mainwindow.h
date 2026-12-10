@@ -240,6 +240,15 @@ private slots:
     void on_actionShow_Column_Ruler_toggled(bool on);
     void on_actionToggle_To_Former_Tab_triggered();
 
+    /** Opens the file of the tab closed last in this window again. */
+    void on_actionReopen_Closed_Tab_triggered();
+
+    /** Moves the current tab one place to the left within its view. */
+    void on_actionMove_Tab_Left_triggered();
+
+    /** Moves the current tab one place to the right within its view. */
+    void on_actionMove_Tab_Right_triggered();
+
 private:
     /** Where the window is in closing; see closeEvent(). */
     enum class CloseState {

@@ -1183,6 +1183,15 @@ void MainWindow::on_actionShow_Menubar_toggled(bool arg1)
 void MainWindow::on_actionShow_Toolbar_toggled(bool arg1)
 { m_windowUiController->setToolBarVisible(arg1); }
 
+void MainWindow::on_actionReopen_Closed_Tab_triggered()
+{ m_documentController->reopenClosedTab(); }
+
+void MainWindow::on_actionMove_Tab_Left_triggered()
+{ m_topEditorContainer->currentTabWidget()->moveCurrentTab(-1); }
+
+void MainWindow::on_actionMove_Tab_Right_triggered()
+{ m_topEditorContainer->currentTabWidget()->moveCurrentTab(1); }
+
 void MainWindow::on_actionToggle_To_Former_Tab_triggered()
 {
     EditorTabWidget* curTabWidget = m_topEditorContainer->currentTabWidget();
