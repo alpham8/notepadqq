@@ -138,6 +138,7 @@ CodeMirror.defineMode("markdown", function(cmCfg, modeCfg) {
       if (exit) {
         state.f = inlineNormal;
         state.block = blockNormal;
+        state.htmlInline = false;
         state.htmlState = null;
       }
     }
@@ -285,12 +286,15 @@ CodeMirror.defineMode("markdown", function(cmCfg, modeCfg) {
     var style = htmlMode.token(stream, state.htmlState);
     if (!htmlModeMissing) {
       var inner = CodeMirror.innerMode(htmlMode, state.htmlState)
-      if ((inner.mode.name == "xml" && inner.state.tagStart === null &&
-           (!inner.state.context && inner.state.tokenize.isInText)) ||
+      var tagDone = inner.mode.name == "xml" && inner.state.tagStart === null && inner.state.tokenize.isInText;
+      // Notepadqq: inline HTML (state.htmlInline) ends with its tag, as in CommonMark; an HTML block ends with its
+      // last open element.
+      if ((tagDone && (!inner.state.context || state.htmlInline)) ||
           (state.md_inside && stream.current().indexOf(">") > -1)) {
         state.f = inlineNormal;
         state.block = blockNormal;
         state.htmlState = null;
+        state.htmlInline = false;
       }
     }
     return style;
@@ -554,6 +558,8 @@ CodeMirror.defineMode("markdown", function(cmCfg, modeCfg) {
       }
       stream.backUp(1);
       state.htmlState = CodeMirror.startState(htmlMode);
+      // Notepadqq: a tag after other text on the line is inline HTML.
+      state.htmlInline = /\S/.test(stream.string.slice(0, stream.pos));
       return switchBlock(stream, state, htmlBlock);
     }
 
@@ -751,6 +757,7 @@ CodeMirror.defineMode("markdown", function(cmCfg, modeCfg) {
 
         block: blockNormal,
         htmlState: null,
+        htmlInline: false,
         indentation: 0,
 
         inline: inlineNormal,
@@ -787,6 +794,7 @@ CodeMirror.defineMode("markdown", function(cmCfg, modeCfg) {
 
         block: s.block,
         htmlState: s.htmlState && CodeMirror.copyState(htmlMode, s.htmlState),
+        htmlInline: s.htmlInline,
         indentation: s.indentation,
 
         localMode: s.localMode,

@@ -117,6 +117,8 @@ private Q_SLOTS:
     void changingFontRefreshesEditor();
     void indentGuidesAndWrapSymbolCanBeShown();
     void markdownStandsOutInEveryTheme();
+    void markdownInlineHtmlEndsWithItsTag_data();
+    void markdownInlineHtmlEndsWithItsTag();
     void juliaModeDoesNotHang();
     void multipleSelectionActionsSelect_data();
     void multipleSelectionActionsSelect();
@@ -2494,6 +2496,43 @@ void NotepadqqTest::columnRulerFollowsMenuAndPreferences()
 
     settings.Appearance.setColumnRulers(savedColumns);
     settings.General.setShowColumnRulers(savedVisible);
+}
+
+void NotepadqqTest::markdownInlineHtmlEndsWithItsTag_data()
+{
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<int>("line");
+    QTest::addColumn<QString>("hasTags");
+
+    // A generic type such as ILogger<T> in running text is an inline tag; the following lines are Markdown again.
+    QTest::newRow("generic in text") << "Logging via ILogger<T>.\n\nCheck-In < 24h. Lazy (Chat)." << 2 << "false";
+    QTest::newRow("generic in a table") << "| a | ILogger<T> |\n| b | Check-In < 24h. Lazy |" << 1 << "false";
+    // An HTML block at the start of a line still spans its lines.
+    QTest::newRow("HTML block") << "<div>\n<span>x</span>\n</div>" << 1 << "true";
+}
+
+// Ensures inline HTML in Markdown ends with its tag. Before the fix, an unclosed tag in running text, such as the
+// <T> of ILogger<T>, kept the rest of the document in HTML mode, and a later "<" turned everything after it into
+// tag attributes.
+void NotepadqqTest::markdownInlineHtmlEndsWithItsTag()
+{
+    QFETCH(QString, text);
+    QFETCH(int, line);
+    QFETCH(QString, hasTags);
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    editor->setLanguage("markdown");
+    auto typing = editor->setValue(text);
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+
+    const QString tagsOnLine = QString(
+        "String(editor.getLineTokens(%1).some(function (token) {"
+        " return /\\b(tag|attribute)\\b/.test(token.type || ''); }))")
+                                   .arg(line);
+    QCOMPARE(evaluateInEditor(editor, tagsOnLine), hasTags);
 }
 
 void NotepadqqTest::multipleSelectionActionsSelect_data()

@@ -10,6 +10,9 @@ This directory holds CodeMirror 5.65.21 from the npm package `codemirror@5.65.21
   matches inside other words too).
 - `addon/fold/indent-fold.js`: comment lines indented deeper than the start line belong to the block, so a trailing
   comment is folded with it (upstream: comment lines are skipped).
+- `mode/markdown/markdown.js`: inline HTML, a tag after other text on its line, ends with the tag as in CommonMark
+  (upstream: it lasted until its element was closed, so the `<T>` of `ILogger<T>` kept the rest of the document in
+  HTML mode); HTML at the start of a line still lasts until its last open element is closed.
 - `mode/meta.js`: entries for the Notepadqq modes `m4` and `Makefile`.
 - Added by Notepadqq: `addon/show-invisibles/`, `mode/m4/`, `mode/makefile/`.
 
