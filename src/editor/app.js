@@ -748,6 +748,81 @@ UiDriver.registerEventHandler("C_CMD_MOVE_LINE_DOWN", function(msg, data, prevRe
     
 });
 
+/* The column (block) selection, by visual column, as long as the selections are the ones it made: anchor and head
+   are {line, column}, key describes the selections it set. */
+var columnSelection = null;
+
+function selectionsKey() {
+    return editor.listSelections().map(function(range) {
+        return range.anchor.line + ":" + range.anchor.ch + "-" + range.head.line + ":" + range.head.ch;
+    }).join(";");
+}
+
+/* Position of a visual column on a line; a line too short for it gets its end. */
+function chAtColumn(text, column) {
+    return Math.min(text.length, CodeMirror.findColumn(text, column, editor.getOption("tabSize")));
+}
+
+/* Moves the head of the column selection by lines and columns, and selects the rectangle between it and the anchor
+   on each line. A new column selection starts at the cursor. */
+function extendColumnSelection(lineStep, columnStep) {
+    if (columnSelection === null || columnSelection.key !== selectionsKey()) {
+        var cursor = editor.getCursor("head");
+        var column = CodeMirror.countColumn(editor.getLine(cursor.line), cursor.ch, editor.getOption("tabSize"));
+        columnSelection = {anchor: {line: cursor.line, column: column}, head: {line: cursor.line, column: column}};
+    }
+
+    var anchor = columnSelection.anchor, head = columnSelection.head;
+    head.line = Math.max(editor.firstLine(), Math.min(editor.lastLine(), head.line + lineStep));
+    head.column = Math.max(0, head.column + columnStep);
+
+    var ranges = [];
+    var first = Math.min(anchor.line, head.line), last = Math.max(anchor.line, head.line);
+    for (var line = first; line <= last; line++) {
+        var text = editor.getLine(line);
+        ranges.push({anchor: CodeMirror.Pos(line, chAtColumn(text, anchor.column)),
+                     head: CodeMirror.Pos(line, chAtColumn(text, head.column))});
+    }
+    editor.setSelections(ranges, head.line === first ? 0 : ranges.length - 1);
+    columnSelection.key = selectionsKey();
+}
+
+UiDriver.registerEventHandler("C_CMD_EXTEND_COLUMN_SELECTION_UP", function(msg, data, prevReturn) {
+    extendColumnSelection(-1, 0);
+});
+
+UiDriver.registerEventHandler("C_CMD_EXTEND_COLUMN_SELECTION_DOWN", function(msg, data, prevReturn) {
+    extendColumnSelection(1, 0);
+});
+
+UiDriver.registerEventHandler("C_CMD_EXTEND_COLUMN_SELECTION_LEFT", function(msg, data, prevReturn) {
+    extendColumnSelection(0, -1);
+});
+
+UiDriver.registerEventHandler("C_CMD_EXTEND_COLUMN_SELECTION_RIGHT", function(msg, data, prevReturn) {
+    extendColumnSelection(0, 1);
+});
+
+UiDriver.registerEventHandler("C_CMD_ADD_CURSOR_ABOVE", function(msg, data, prevReturn) {
+    editor.execCommand("addCursorToPrevLine");
+});
+
+UiDriver.registerEventHandler("C_CMD_ADD_CURSOR_BELOW", function(msg, data, prevReturn) {
+    editor.execCommand("addCursorToNextLine");
+});
+
+UiDriver.registerEventHandler("C_CMD_SPLIT_SELECTION_INTO_LINES", function(msg, data, prevReturn) {
+    editor.execCommand("splitSelectionByLine");
+});
+
+UiDriver.registerEventHandler("C_CMD_SELECT_NEXT_OCCURRENCE", function(msg, data, prevReturn) {
+    editor.execCommand("selectNextOccurrence");
+});
+
+UiDriver.registerEventHandler("C_CMD_SELECT_ALL_OCCURRENCES", function(msg, data, prevReturn) {
+    editor.execCommand("findAllUnder");
+});
+
 UiDriver.registerEventHandler("C_CMD_TOGGLE_LINE_COMMENT", function(msg, data, prevReturn) {
     // Languages without line comments, such as HTML and CSS, get a block comment instead.
     editor.toggleComment({indent: true});

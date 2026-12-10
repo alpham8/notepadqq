@@ -114,6 +114,22 @@
      <addaction name="separator"/>
      <addaction name="actionToggle_Smart_Indent"/>
     </widget>
+    <widget class="QMenu" name="menuMultiple_Selections">
+     <property name="title">
+      <string>&amp;Multiple Selections</string>
+     </property>
+     <addaction name="actionExtend_Column_Selection_Up"/>
+     <addaction name="actionExtend_Column_Selection_Down"/>
+     <addaction name="actionExtend_Column_Selection_Left"/>
+     <addaction name="actionExtend_Column_Selection_Right"/>
+     <addaction name="separator"/>
+     <addaction name="actionAdd_Cursor_Above"/>
+     <addaction name="actionAdd_Cursor_Below"/>
+     <addaction name="separator"/>
+     <addaction name="actionSplit_Selection_into_Lines"/>
+     <addaction name="actionSelect_Next_Occurrence"/>
+     <addaction name="actionSelect_All_Occurrences"/>
+    </widget>
     <widget class="QMenu" name="menuLine_Operations">
      <property name="title">
       <string>&amp;Line Operations</string>
@@ -146,6 +162,7 @@
     <addaction name="actionDelete"/>
     <addaction name="actionSelect_All"/>
     <addaction name="actionBegin_End_Select"/>
+    <addaction name="menuMultiple_Selections"/>
     <addaction name="separator"/>
     <addaction name="menuCopy_to_Clipboard"/>
     <addaction name="menuConvert_Case_to"/>
@@ -949,6 +966,105 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+Shift+T</string>
+   </property>
+  </action>
+  <action name="actionExtend_Column_Selection_Up">
+   <property name="text">
+    <string>Extend Column Selection &amp;Up</string>
+   </property>
+   <property name="toolTip">
+    <string>Extend the column selection to the line above</string>
+   </property>
+   <property name="shortcut">
+    <string>Alt+Shift+Up</string>
+   </property>
+  </action>
+  <action name="actionExtend_Column_Selection_Down">
+   <property name="text">
+    <string>Extend Column Selection &amp;Down</string>
+   </property>
+   <property name="toolTip">
+    <string>Extend the column selection to the line below</string>
+   </property>
+   <property name="shortcut">
+    <string>Alt+Shift+Down</string>
+   </property>
+  </action>
+  <action name="actionExtend_Column_Selection_Left">
+   <property name="text">
+    <string>Extend Column Selection &amp;Left</string>
+   </property>
+   <property name="toolTip">
+    <string>Extend the column selection one column to the left</string>
+   </property>
+   <property name="shortcut">
+    <string>Alt+Shift+Left</string>
+   </property>
+  </action>
+  <action name="actionExtend_Column_Selection_Right">
+   <property name="text">
+    <string>Extend Column Selection &amp;Right</string>
+   </property>
+   <property name="toolTip">
+    <string>Extend the column selection one column to the right</string>
+   </property>
+   <property name="shortcut">
+    <string>Alt+Shift+Right</string>
+   </property>
+  </action>
+  <action name="actionAdd_Cursor_Above">
+   <property name="text">
+    <string>Add Cursor &amp;Above</string>
+   </property>
+   <property name="toolTip">
+    <string>Add a cursor on the line above</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Alt+Up</string>
+   </property>
+  </action>
+  <action name="actionAdd_Cursor_Below">
+   <property name="text">
+    <string>Add Cursor &amp;Below</string>
+   </property>
+   <property name="toolTip">
+    <string>Add a cursor on the line below</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Alt+Down</string>
+   </property>
+  </action>
+  <action name="actionSplit_Selection_into_Lines">
+   <property name="text">
+    <string>&amp;Split Selection into Lines</string>
+   </property>
+   <property name="toolTip">
+    <string>Put a selection on each line of the selection</string>
+   </property>
+   <property name="shortcut">
+    <string>Alt+Shift+I</string>
+   </property>
+  </action>
+  <action name="actionSelect_Next_Occurrence">
+   <property name="text">
+    <string>Select &amp;Next Occurrence</string>
+   </property>
+   <property name="toolTip">
+    <string>Select the word at the cursor, then each next occurrence of it</string>
+   </property>
+   <property name="shortcut">
+    <string>Alt+J</string>
+   </property>
+  </action>
+  <action name="actionSelect_All_Occurrences">
+   <property name="text">
+    <string>Select A&amp;ll Occurrences</string>
+   </property>
+   <property name="toolTip">
+    <string>Select every occurrence of the word at the cursor</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Alt+Shift+J</string>
    </property>
   </action>
   <action name="actionToggle_Comment">

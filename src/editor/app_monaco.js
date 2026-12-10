@@ -548,6 +548,25 @@ UiDriver.registerEventHandler("C_CMD_MOVE_LINE_DOWN", function(msg, data, prevRe
     editor.trigger("keyboard", "editor.action.moveLinesDownAction");
 });
 
+/* The multiple selection commands map to Monaco's own commands. */
+var multipleSelectionCommands = {
+    "C_CMD_EXTEND_COLUMN_SELECTION_UP": "cursorColumnSelectUp",
+    "C_CMD_EXTEND_COLUMN_SELECTION_DOWN": "cursorColumnSelectDown",
+    "C_CMD_EXTEND_COLUMN_SELECTION_LEFT": "cursorColumnSelectLeft",
+    "C_CMD_EXTEND_COLUMN_SELECTION_RIGHT": "cursorColumnSelectRight",
+    "C_CMD_ADD_CURSOR_ABOVE": "editor.action.insertCursorAbove",
+    "C_CMD_ADD_CURSOR_BELOW": "editor.action.insertCursorBelow",
+    "C_CMD_SPLIT_SELECTION_INTO_LINES": "editor.action.insertCursorAtEndOfEachLineSelected",
+    "C_CMD_SELECT_NEXT_OCCURRENCE": "editor.action.addSelectionToNextFindMatch",
+    "C_CMD_SELECT_ALL_OCCURRENCES": "editor.action.selectHighlights"
+};
+
+Object.keys(multipleSelectionCommands).forEach(function(message) {
+    UiDriver.registerEventHandler(message, function(msg, data, prevReturn) {
+        editor.trigger("notepadqq", multipleSelectionCommands[message], null);
+    });
+});
+
 UiDriver.registerEventHandler("C_CMD_TOGGLE_LINE_COMMENT", function(msg, data, prevReturn) {
     editor.trigger("notepadqq", "editor.action.commentLine", null);
 });
