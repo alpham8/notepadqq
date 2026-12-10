@@ -8,6 +8,8 @@ This directory holds CodeMirror 5.65.21 from the npm package `codemirror@5.65.21
 - `addon/search/match-highlighter.js`: with `wordsOnly`, a selected word counts as a word if it consists of letters,
   marks, digits or `_` of any script, and only whole-word occurrences are highlighted (upstream: `\w` only, and
   matches inside other words too).
+- `addon/fold/indent-fold.js`: comment lines indented deeper than the start line belong to the block, so a trailing
+  comment is folded with it (upstream: comment lines are skipped).
 - `mode/meta.js`: entries for the Notepadqq modes `m4` and `Makefile`.
 - Added by Notepadqq: `addon/show-invisibles/`, `mode/m4/`, `mode/makefile/`.
 

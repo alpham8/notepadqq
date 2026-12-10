@@ -19,6 +19,13 @@ function lineIndent(cm, lineNo) {
   return CodeMirror.countColumn(text, null, cm.getOption("tabSize"))
 }
 
+// Notepadqq: indentation of a comment line, so that a comment indented like the block ends it too; -1 if blank.
+function commentIndent(cm, lineNo) {
+  var text = cm.getLine(lineNo)
+  if (text.search(/\S/) == -1) return -1
+  return CodeMirror.countColumn(text, null, cm.getOption("tabSize"))
+}
+
 CodeMirror.registerHelper("fold", "indent", function(cm, start) {
   var myIndent = lineIndent(cm, start.line)
   if (myIndent < 0) return
@@ -29,6 +36,7 @@ CodeMirror.registerHelper("fold", "indent", function(cm, start) {
   for (var i = start.line + 1, end = cm.lastLine(); i <= end; ++i) {
     var indent = lineIndent(cm, i)
     if (indent == -1) {
+      if (commentIndent(cm, i) > myIndent) lastLineInFold = i;
     } else if (indent > myIndent) {
       // Lines with a greater indent are considered part of the block.
       lastLineInFold = i;
