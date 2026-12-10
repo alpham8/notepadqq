@@ -970,6 +970,25 @@ function onChange(editor, changeObj) {
     });
 }
 
+/* Key handler that wraps the selected text in a pair of characters and keeps the text selected. Without a selection
+   the key types as usual: closing brackets are not added while typing. */
+function surroundSelections(open, close) {
+    return function(cm) {
+        if (!cm.somethingSelected())
+            return CodeMirror.Pass;
+
+        cm.operation(function() {
+            var wrapped = cm.getSelections().map(function(text) { return open + text + close; });
+            cm.replaceSelections(wrapped, "around");
+            cm.setSelections(cm.listSelections().map(function(range) {
+                var from = range.from(), to = range.to();
+                return {anchor: CodeMirror.Pos(from.line, from.ch + open.length),
+                        head: CodeMirror.Pos(to.line, to.ch - close.length)};
+            }));
+        });
+    };
+}
+
 function duplicateCurrentLine(cm) {
     var cur = cm.getCursor();
     var line = cm.getLine(cur.line);
@@ -990,6 +1009,7 @@ $(document).ready(function () {
         indentUnit: 4,
         tabSize: 4,
         matchBrackets: true,
+        matchTags: {bothTags: true},
         extraKeys: {"Ctrl-Space": "autocomplete"},
         theme: _defaultTheme
     });
@@ -1019,6 +1039,15 @@ $(document).ready(function () {
         "Ctrl-U": function() {},
         "Shift-Ctrl-U": function() {},
         "Ctrl-Y": function() {}
+    });
+
+    editor.addKeyMap({
+        "'('": surroundSelections("(", ")"),
+        "'['": surroundSelections("[", "]"),
+        "'{'": surroundSelections("{", "}"),
+        "'\"'": surroundSelections("\"", "\""),
+        "'''": surroundSelections("'", "'"),
+        "'`'": surroundSelections("`", "`")
     });
 
     changeGeneration = editor.changeGeneration(true);
