@@ -36,6 +36,7 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(UCHARDET REQUIRED IMPORTED_TARGET uchardet)
 pkg_check_modules(EDITORCONFIG REQUIRED IMPORTED_TARGET editorconfig)
+pkg_check_modules(HUNSPELL REQUIRED IMPORTED_TARGET hunspell)
 
 qt_standard_project_setup(REQUIRES 6.4)
 
@@ -318,6 +319,7 @@ target_link_libraries(${NQQ_TARGET_NAME} PRIVATE
     Qt6::Widgets
     PkgConfig::UCHARDET
     PkgConfig::EDITORCONFIG
+    PkgConfig::HUNSPELL
 )
 
 if(APPLE)
@@ -439,6 +441,7 @@ if(NQQ_BUILD_TESTS)
         Qt6::Widgets
         PkgConfig::UCHARDET
         PkgConfig::EDITORCONFIG
+        PkgConfig::HUNSPELL
     )
 
     nqq_enable_warnings(ui-tests)
@@ -540,6 +543,7 @@ if(NQQ_BUILD_TESTS)
         Qt6::Widgets
         PkgConfig::UCHARDET
         PkgConfig::EDITORCONFIG
+        PkgConfig::HUNSPELL
     )
     nqq_enable_warnings(cpp-correctness-tests)
     target_compile_options(cpp-correctness-tests PRIVATE

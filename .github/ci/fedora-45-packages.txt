@@ -1,6 +1,7 @@
 cmake
 editorconfig-devel
 gcc-c++
+hunspell-devel
 git
 make
 ninja-build
