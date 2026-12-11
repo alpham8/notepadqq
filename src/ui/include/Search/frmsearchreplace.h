@@ -52,7 +52,7 @@ public:
     void replaceFromUI(bool forward, bool searchFromStart = false);
 
 protected:
-    void keyPressEvent(QKeyEvent* evt);
+    void keyPressEvent(QKeyEvent* evt) override;
 
     /**
      * @brief Gives the focus back to the main window and its current editor when the search window is closed or

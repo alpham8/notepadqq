@@ -1224,9 +1224,11 @@ void DocEngine::finishSavedDocument(const PendingSave& save)
     // Update the file name if necessary.
     if (!save.copy) {
         if (editor->filePath() != outFileName) {
+            m_savedFiles.remove(editor->filePath().toLocalFile());
             editor->setFilePath(outFileName);
             editor->setLanguageFromFilePath();
         }
+        rememberSavedFile(outFileName.toLocalFile());
         // Text typed after the text was taken is not in the file, so it must keep the document dirty.
         QPointer<Editor> guarded = editor;
         const int savedGeneration = save.historyGeneration;
@@ -1254,9 +1256,29 @@ void DocEngine::finishSavedDocument(const PendingSave& save)
     }
 }
 
+void DocEngine::rememberSavedFile(const QString& fileName)
+{
+    const QFileInfo info(fileName);
+    m_savedFiles.insert(fileName, {info.lastModified(), info.size()});
+}
+
+bool DocEngine::isUnchangedSinceOwnSave(const QString& fileName) const
+{
+    const auto saved = m_savedFiles.constFind(fileName);
+    if (saved == m_savedFiles.cend())
+        return false;
+
+    const QFileInfo info(fileName);
+    return info.exists() && info.lastModified() == saved->lastModified && info.size() == saved->size;
+}
+
 void DocEngine::documentChanged(QString fileName)
 {
     unmonitorDocument(fileName);
+    if (isUnchangedSinceOwnSave(fileName)) {
+        monitorDocument(fileName);
+        return;
+    }
 
     QPair<int, int> pos = findOpenEditorByUrl(QUrl::fromLocalFile(fileName));
     if (pos.first == -1)
@@ -1323,6 +1345,7 @@ void DocEngine::closeDocument(EditorTabWidget* tabWidget, int tab)
 {
     auto editor = tabWidget->editor(tab);
     unmonitorDocument(editor);
+    m_savedFiles.remove(editor->filePath().toLocalFile());
 
     // Silence ALL slots ever connected to this editor's signals, also outside of this class. Unlike a wildcard
     // disconnect(), this keeps destroyed() working: Qt emits it even for blocked objects, and others rely on it.
