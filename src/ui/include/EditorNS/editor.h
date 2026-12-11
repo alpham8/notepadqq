@@ -361,6 +361,17 @@ public:
     /** Whether this editor was created as the clone of a linked pair; a session keeps only the original. */
     bool isClone() const;
 
+    /**
+     * @brief Plays one step of a macro in the page: types its text or presses its key.
+     * @param payload The step as MacroStep::pagePayload() gives it.
+     * @return Settles with the shortcut of an application action the key stands for, in portable text, which the
+     *         caller has to trigger; empty if the page handled the key itself.
+     */
+    QtPromise::QPromise<QString> playMacroStepP(const QVariantMap& payload);
+
+    /** Whether a request to the page is still waiting for its answer; macro playback waits until none is. */
+    bool hasPendingRequests() const;
+
     /** A misspelled word of the document, as the page reports it for the context menu. */
     struct MisspelledWord {
         QString word; ///< The word; empty if there is none.
@@ -760,6 +771,17 @@ signals:
      *        file, its text have to be given to it again.
      */
     void pageRestoredAfterCrash();
+
+    /**
+     * @brief A key was pressed in the editor page; see CustomQWebView::keyPressed().
+     * @param key Qt::Key of the event.
+     * @param modifiers Its modifiers.
+     * @param text The text it types; empty for keys that type nothing.
+     */
+    void keyPressedInPage(int key, Qt::KeyboardModifiers modifiers, const QString& text);
+
+    /** An input method committed text in the editor page. */
+    void textCommittedInPage(const QString& text);
 
     /**
      * @brief A key the page was given with setForwardedShortcuts() was pressed in the editor.

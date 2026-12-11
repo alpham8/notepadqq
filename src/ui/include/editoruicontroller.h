@@ -55,6 +55,17 @@ public:
     void setupLanguagesMenu();
 
     /**
+     * @brief Runs the action a key pressed in an editor page belongs to.
+     * @param shortcut The key sequence the page handed back; nothing happens unless it is one of the forwarded
+     *                 shortcuts and an enabled action has it. While it runs, the action carries the property
+     *                 kTriggeredByPageProperty, so that a macro recording keeps the key rather than the action.
+     */
+    void triggerActionFor(const QKeySequence& shortcut);
+
+    /** Property of an action while triggerActionFor() runs it; see there. */
+    static constexpr const char* kTriggeredByPageProperty = "nqqTriggeredByPage";
+
+    /**
      * @brief Fills View → Spelling Language with the installed dictionaries. Without any dictionary it says so, and
      *        View → Spell Check is disabled.
      */
@@ -289,13 +300,6 @@ private:
 
     /** Gives every editor of the window the actions' current shortcuts, if they changed since the last time. */
     void refreshForwardedShortcuts();
-
-    /**
-     * @brief Runs the action a key pressed in an editor page belongs to.
-     * @param shortcut The key sequence the page handed back; nothing happens unless it is one of the forwarded
-     *                 shortcuts and an enabled action has it.
-     */
-    void triggerActionFor(const QKeySequence& shortcut);
 
     /**
      * @brief Sets the window title if it changed.

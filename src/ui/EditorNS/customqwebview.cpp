@@ -1,5 +1,6 @@
 #include "include/EditorNS/customqwebview.h"
 
+#include <QInputMethodEvent>
 #include <QMenu>
 #include <QMimeData>
 
@@ -81,9 +82,18 @@ bool EditorNS::CustomQWebView::eventFilter(QObject* obj, QEvent* ev)
     case QEvent::FocusIn:
         focusInEvent(static_cast<QFocusEvent*>(ev));
         break;
-    case QEvent::KeyPress:
-        keyPressEvent(static_cast<QKeyEvent*>(ev));
+    case QEvent::KeyPress: {
+        auto* keyEvent = static_cast<QKeyEvent*>(ev);
+        emit keyPressed(keyEvent->key(), keyEvent->modifiers(), keyEvent->text());
+        keyPressEvent(keyEvent);
         break;
+    }
+    case QEvent::InputMethod: {
+        const QString committed = static_cast<QInputMethodEvent*>(ev)->commitString();
+        if (!committed.isEmpty())
+            emit textCommitted(committed);
+        break;
+    }
     default:
         break;
     }

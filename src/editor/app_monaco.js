@@ -871,6 +871,49 @@ UiDriver.registerEventHandler("C_CMD_APPLY_CHANGES", function(msg, data, prevRet
     }
 });
 
+/* Macro playback: types text or presses a key as the user did when recording. Monaco's key bindings need the editor
+   to have the focus, so the usual cursor and editing keys run their command directly; other keys go to Monaco's
+   input as a keydown event. This page hands no shortcuts back, so the answer is always empty. */
+var MACRO_KEY_COMMANDS = {
+    "ArrowLeft": ["cursorLeft", "cursorLeftSelect", "cursorWordStartLeft", "cursorWordStartLeftSelect"],
+    "ArrowRight": ["cursorRight", "cursorRightSelect", "cursorWordEndRight", "cursorWordEndRightSelect"],
+    "ArrowUp": ["cursorUp", "cursorUpSelect", "scrollLineUp", "scrollLineUp"],
+    "ArrowDown": ["cursorDown", "cursorDownSelect", "scrollLineDown", "scrollLineDown"],
+    "Home": ["cursorHome", "cursorHomeSelect", "cursorTop", "cursorTopSelect"],
+    "End": ["cursorEnd", "cursorEndSelect", "cursorBottom", "cursorBottomSelect"],
+    "PageUp": ["cursorPageUp", "cursorPageUpSelect", "cursorPageUp", "cursorPageUpSelect"],
+    "PageDown": ["cursorPageDown", "cursorPageDownSelect", "cursorPageDown", "cursorPageDownSelect"],
+    "Backspace": ["deleteLeft", "deleteLeft", "deleteWordLeft", "deleteWordLeft"],
+    "Delete": ["deleteRight", "deleteRight", "deleteWordRight", "deleteWordRight"],
+    "Tab": ["tab", "outdent", "tab", "outdent"]
+};
+
+UiDriver.registerEventHandler("C_FUN_PLAY_KEY", function(msg, data, prevReturn) {
+    if (data.text !== undefined) {
+        editor.trigger("keyboard", "type", {text: data.text});
+        return "";
+    }
+
+    var plain = !data.ctrl && !data.alt && !data.meta;
+    if (data.key === "Enter" && plain) {
+        editor.trigger("keyboard", "type", {text: "\n"});
+        return "";
+    }
+    var commands = MACRO_KEY_COMMANDS[data.key];
+    if (commands && !data.alt && !data.meta) {
+        editor.trigger("keyboard", commands[(data.ctrl ? 2 : 0) + (data.shift ? 1 : 0)], null);
+        return "";
+    }
+
+    editor.focus();
+    var event = new KeyboardEvent("keydown", {key: data.key, code: data.code, ctrlKey: data.ctrl, shiftKey: data.shift,
+                                              altKey: data.alt, metaKey: data.meta, bubbles: true, cancelable: true});
+    Object.defineProperty(event, "keyCode", {get: function() { return data.keyCode; }});
+    Object.defineProperty(event, "which", {get: function() { return data.keyCode; }});
+    editor.getDomNode().querySelector("textarea").dispatchEvent(event);
+    return "";
+});
+
 /* Replaces a range of the document; data is [fromLine, fromCh, toLine, toCh, text]. */
 UiDriver.registerEventHandler("C_CMD_REPLACE_RANGE", function(msg, data, prevReturn) {
     var from = posToMonaco(data[0], data[1]);

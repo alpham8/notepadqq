@@ -22,6 +22,7 @@
 #include "include/frmabout.h"
 #include "include/frmpreferences.h"
 #include "include/keygrabber.h"
+#include "include/macrocontroller.h"
 #include "include/mainwindow.h"
 #include "include/notepadqq.h"
 #include "include/nqqfiledialog.h"
@@ -156,6 +157,7 @@ private Q_SLOTS:
     void bookmarksFollowActionsEditsAndClicks();
     void spellCheckUnderlinesAndCorrects();
     void clonedDocumentStaysInSync();
+    void macrosRecordAndPlayBack();
     void commentActionsToggleComments_data();
     void commentActionsToggleComments();
     void cursorInTagMarksItsPartner();
@@ -5258,3 +5260,95 @@ void NotepadqqTest::hiddenFilesAreOffByDefault()
 QTEST_MAIN(NotepadqqTest)
 
 #include "tst_notepadqqtest.moc"
+
+// Ensures macros record what is done in the editor and play it back the same way: keys that move the cursor or
+// select, typed text, and a menu command triggered meanwhile, in order, so that the command runs on the selection
+// the keys made. A command the page triggered for a key already recorded is not recorded twice. The macro runs once
+// and until the end of the file, and can be saved, renamed and deleted; a shortcut in use is refused. Before, the
+// macro actions were hidden and did nothing (notepadqq/notepadqq#101).
+void NotepadqqTest::macrosRecordAndPlayBack()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    auto* macros = window->findChild<MacroController*>();
+    QVERIFY(macros);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    const auto reset = [editor] {
+        auto typing = editor->setValue("alpha\nbeta\ngamma");
+        editor->setCursorPosition(0, 0);
+        return waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs) &&
+               answerOf(editor->cursorPositionP()) == std::optional<CursorPosition>(CursorPosition(0, 0));
+    };
+    QVERIFY(reset());
+    auto* upperCase = window->findChild<QAction*>("actionUPPERCASE");
+    QVERIFY(upperCase);
+
+    // Recording: End, "!", Shift+Home, UPPERCASE, End, Down, as the editor page reports keys and the menu triggers.
+    // End leaves the selection first: in CodeMirror, Down on a selection only collapses it.
+    window->findChild<QAction*>("action_Start_Recording")->trigger();
+    QVERIFY(macros->isRecording());
+    emit editor->keyPressedInPage(Qt::Key_End, Qt::NoModifier, QString());
+    emit editor->keyPressedInPage(Qt::Key_Exclam, Qt::ShiftModifier, "!");
+    emit editor->keyPressedInPage(Qt::Key_Shift, Qt::ShiftModifier, QString());
+    emit editor->keyPressedInPage(Qt::Key_Home, Qt::ShiftModifier, QString());
+    upperCase->trigger();
+    // As if the page had handed a key back: that key is recorded, so the action must not be.
+    upperCase->setProperty(EditorUiController::kTriggeredByPageProperty, true);
+    upperCase->trigger();
+    upperCase->setProperty(EditorUiController::kTriggeredByPageProperty, false);
+    emit editor->keyPressedInPage(Qt::Key_End, Qt::NoModifier, QString());
+    emit editor->keyPressedInPage(Qt::Key_Down, Qt::NoModifier, QString());
+    window->findChild<QAction*>("action_Start_Recording")->trigger();
+    QVERIFY(!macros->isRecording());
+
+    const QList<MacroStep> expectedSteps = {*MacroStep::fromKey(Qt::Key_End, Qt::NoModifier, QString()),
+        MacroStep::fromText("!"),
+        *MacroStep::fromKey(Qt::Key_Home, Qt::ShiftModifier, QString()),
+        MacroStep::fromCommand("actionUPPERCASE"),
+        *MacroStep::fromKey(Qt::Key_End, Qt::NoModifier, QString()),
+        *MacroStep::fromKey(Qt::Key_Down, Qt::NoModifier, QString())};
+    QCOMPARE(macros->recordedMacro().steps, expectedSteps);
+
+    // Playback runs on a fresh text: the command upper-cases the selection the keys made, then the cursor moves on.
+    QVERIFY(reset());
+    window->findChild<QAction*>("action_Playback")->trigger();
+    QVERIFY(waitUntil([editor] { return valueOf(editor) == "ALPHA!\nbeta\ngamma"; }, kEditorPageTimeoutMs));
+    QVERIFY(
+        waitUntil([editor] { return answerOf(editor->cursorPositionP()).value_or(CursorPosition(-1, 0)).first == 1; },
+            kEditorPageTimeoutMs));
+
+    // Until the end of the file: one run per line, and the last line only once.
+    QVERIFY(reset());
+    QCOMPARE(answerOf(macros->playUntilEndOfFile(macros->recordedMacro())), std::optional<int>(3));
+    QCOMPARE(valueOf(editor), QString("ALPHA!\nBETA!\nGAMMA!"));
+
+    // Saving, with a shortcut in use refused; renaming; deleting.
+    Macro shout = macros->recordedMacro();
+    shout.name = "Shout";
+    shout.shortcut = upperCase->shortcut();
+    QVERIFY(!upperCase->shortcut().isEmpty());
+    QVERIFY(!macros->saveMacro(shout).isEmpty());
+    shout.shortcut = QKeySequence("Ctrl+Alt+Shift+F12");
+    QCOMPARE(macros->saveMacro(shout), QString());
+    QCOMPARE(macros->savedMacros().size(), 1);
+    QCOMPARE(macros->savedMacros().first().steps, expectedSteps);
+    const auto menuEntries = [&window] {
+        QStringList names;
+        for (QAction* action : window->findChild<QMenu*>("menu_Macro")->actions()) {
+            if (action->property(MacroController::kSavedMacroProperty).toBool())
+                names.append(action->text() + "|" + action->shortcut().toString(QKeySequence::PortableText));
+        }
+        return names;
+    };
+    QCOMPARE(menuEntries(), QStringList({"Shout|Ctrl+Alt+Shift+F12"}));
+    QVERIFY(!window->getActions().contains(window->findChild<QMenu*>("menu_Macro")->actions().last()));
+
+    Macro renamed;
+    renamed.name = "Yell";
+    QCOMPARE(macros->updateMacro("Shout", renamed), QString());
+    QCOMPARE(menuEntries(), QStringList({"Yell|"}));
+    macros->removeMacro("Yell");
+    QCOMPARE(menuEntries(), QStringList());
+    QVERIFY(macros->savedMacros().isEmpty());
+}

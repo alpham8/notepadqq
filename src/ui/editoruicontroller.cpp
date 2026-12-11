@@ -100,7 +100,9 @@ void EditorUiController::triggerActionFor(const QKeySequence& shortcut)
 
     for (QAction* action : m_window.getActions()) {
         if (action->isEnabled() && action->shortcuts().contains(shortcut)) {
+            action->setProperty(kTriggeredByPageProperty, true);
             action->trigger();
+            action->setProperty(kTriggeredByPageProperty, false);
             return;
         }
     }

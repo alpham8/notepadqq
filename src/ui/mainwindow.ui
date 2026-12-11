@@ -301,6 +301,18 @@
     <addaction name="actionAbout_Qt"/>
     <addaction name="actionAbout_Notepadqq"/>
    </widget>
+   <widget class="QMenu" name="menu_Macro">
+    <property name="title">
+     <string>&amp;Macro</string>
+    </property>
+    <addaction name="action_Start_Recording"/>
+    <addaction name="action_Stop_Recording"/>
+    <addaction name="action_Playback"/>
+    <addaction name="actionSave_Currently_Recorded_Macro"/>
+    <addaction name="actionRun_a_Macro_Multiple_Times"/>
+    <addaction name="actionModify_Shortcut_Delete_Macro"/>
+    <addaction name="separator"/>
+   </widget>
    <widget class="QMenu" name="menu_Run">
     <property name="title">
      <string>&amp;Run</string>
@@ -328,6 +340,7 @@
    <addaction name="menu_Encoding"/>
    <addaction name="menu_Language"/>
    <addaction name="menu_Settings"/>
+   <addaction name="menu_Macro"/>
    <addaction name="menu_Run"/>
    <addaction name="menu_Extensions"/>
    <addaction name="menu_Window"/>
@@ -705,8 +718,8 @@
    <property name="text">
     <string>&amp;Start Recording</string>
    </property>
-   <property name="visible">
-    <bool>false</bool>
+   <property name="shortcut">
+    <string>Ctrl+Shift+R</string>
    </property>
   </action>
   <action name="action_Stop_Recording">
@@ -714,10 +727,7 @@
     <bool>false</bool>
    </property>
    <property name="text">
-    <string>&amp;Stop Recording</string>
-   </property>
-   <property name="visible">
-    <bool>false</bool>
+    <string>S&amp;top Recording</string>
    </property>
   </action>
   <action name="action_Playback">
@@ -727,8 +737,8 @@
    <property name="text">
     <string>&amp;Playback</string>
    </property>
-   <property name="visible">
-    <bool>false</bool>
+   <property name="shortcut">
+    <string>Ctrl+Shift+P</string>
    </property>
   </action>
   <action name="actionSave_Currently_Recorded_Macro">
@@ -736,18 +746,15 @@
     <bool>false</bool>
    </property>
    <property name="text">
-    <string>Save Currently Recorded Macro</string>
-   </property>
-   <property name="visible">
-    <bool>false</bool>
+    <string>Sa&amp;ve Currently Recorded Macro...</string>
    </property>
   </action>
   <action name="actionRun_a_Macro_Multiple_Times">
-   <property name="text">
-    <string>Run a Macro Multiple Times...</string>
-   </property>
-   <property name="visible">
+   <property name="enabled">
     <bool>false</bool>
+   </property>
+   <property name="text">
+    <string>&amp;Run a Macro Multiple Times...</string>
    </property>
   </action>
   <action name="actionTrim_Trailing_and_save">
@@ -756,8 +763,11 @@
    </property>
   </action>
   <action name="actionModify_Shortcut_Delete_Macro">
+   <property name="enabled">
+    <bool>false</bool>
+   </property>
    <property name="text">
-    <string>Modify Shortcut/Delete Macro...</string>
+    <string>&amp;Modify Shortcut/Delete Macro...</string>
    </property>
   </action>
   <action name="actionUPPERCASE">

@@ -20,6 +20,7 @@
 #include "include/editoruicontroller.h"
 #include "include/localcommunication.h"
 #include "include/localsockethelpers.h"
+#include "include/macro.h"
 #include "include/notepadqq.h"
 #include "include/printoutput.h"
 #include "include/spellchecker.h"
@@ -205,6 +206,10 @@ private Q_SLOTS:
     void spellCheckerFindsInstalledDictionaries();
     void spellCheckerChecksAndSuggests();
     void spellCheckerKeepsPersonalWords();
+    void macroStepsComeFromKeys_data();
+    void macroStepsComeFromKeys();
+    void macroKeysReachThePageAsTheBrowserNamesThem();
+    void macrosSurviveTheSettings();
     void malformedEditorConfigIsIgnored();
     void unescapeKeepsUnknownEscapes_data();
     void unescapeKeepsUnknownEscapes();
@@ -2035,6 +2040,114 @@ void CppCorrectnessTest::spellCheckerKeepsPersonalWords()
 
     SpellChecker later({directory.path()}, listPath);
     QVERIFY(later.isCorrect("en_TEST", "Notepadqq"));
+}
+
+void CppCorrectnessTest::macroStepsComeFromKeys_data()
+{
+    QTest::addColumn<int>("key");
+    QTest::addColumn<int>("modifiers");
+    QTest::addColumn<QString>("text");
+    // "text:…", "key", or "none".
+    QTest::addColumn<QString>("expected");
+
+    QTest::newRow("letter") << int(Qt::Key_A) << int(Qt::NoModifier) << "a" << "text:a";
+    QTest::newRow("capital") << int(Qt::Key_A) << int(Qt::ShiftModifier) << "A" << "text:A";
+    QTest::newRow("umlaut") << int(Qt::Key_Adiaeresis) << int(Qt::NoModifier) << QString::fromUtf8("ä")
+                            << QString::fromUtf8("text:ä");
+    // AltGr reports Ctrl+Alt on some platforms; it still types a character.
+    QTest::newRow("AltGr") << int(Qt::Key_At) << int(Qt::ControlModifier | Qt::AltModifier) << "@" << "text:@";
+    QTest::newRow("Ctrl+letter") << int(Qt::Key_U) << int(Qt::ControlModifier) << "\x15" << "key";
+    QTest::newRow("Ctrl+Shift+letter") << int(Qt::Key_D) << int(Qt::ControlModifier | Qt::ShiftModifier) << "D"
+                                       << "key";
+    QTest::newRow("arrow") << int(Qt::Key_Down) << int(Qt::NoModifier) << "" << "key";
+    // Return and Backspace carry control characters as text; they are keys.
+    QTest::newRow("Return") << int(Qt::Key_Return) << int(Qt::NoModifier) << "\r" << "key";
+    QTest::newRow("Backspace") << int(Qt::Key_Backspace) << int(Qt::NoModifier) << "\b" << "key";
+    QTest::newRow("Shift alone") << int(Qt::Key_Shift) << int(Qt::ShiftModifier) << "" << "none";
+    QTest::newRow("Ctrl alone") << int(Qt::Key_Control) << int(Qt::ControlModifier) << "" << "none";
+}
+
+// Ensures key presses become the right macro steps: printable text, also with AltGr, is typed; keys with Ctrl,
+// control characters and cursor keys are pressed; a modifier on its own records nothing.
+void CppCorrectnessTest::macroStepsComeFromKeys()
+{
+    QFETCH(int, key);
+    QFETCH(int, modifiers);
+    QFETCH(QString, text);
+    QFETCH(QString, expected);
+
+    const std::optional<MacroStep> step = MacroStep::fromKey(key, Qt::KeyboardModifiers::fromInt(modifiers), text);
+    if (expected == "none") {
+        QVERIFY(!step.has_value());
+        return;
+    }
+    QVERIFY(step.has_value());
+    if (expected == "key") {
+        QCOMPARE(step->kind, MacroStep::Kind::Key);
+        QCOMPARE(step->key, key);
+    } else {
+        QCOMPARE(step->kind, MacroStep::Kind::Text);
+        QCOMPARE("text:" + step->text, expected);
+    }
+}
+
+// Ensures the page gets a key the way a browser reports it, so that the editor's own key handling runs: key codes
+// and names of letters, cursor and editing keys and punctuation, and the modifiers (Qt's Ctrl is Cmd on macOS).
+void CppCorrectnessTest::macroKeysReachThePageAsTheBrowserNamesThem()
+{
+    const auto payload = [](int key, Qt::KeyboardModifiers modifiers) {
+        return MacroStep::fromKey(key, modifiers, QString())->pagePayload();
+    };
+
+    const QVariantMap down = payload(Qt::Key_Down, Qt::ShiftModifier);
+    QCOMPARE(down.value("keyCode").toInt(), 40);
+    QCOMPARE(down.value("key").toString(), QString("ArrowDown"));
+    QVERIFY(down.value("shift").toBool());
+    QVERIFY(!down.value("ctrl").toBool());
+
+    const QVariantMap ctrlU = payload(Qt::Key_U, Qt::ControlModifier);
+    QCOMPARE(ctrlU.value("keyCode").toInt(), 85);
+    QCOMPARE(ctrlU.value("key").toString(), QString("u"));
+    QCOMPARE(ctrlU.value("code").toString(), QString("KeyU"));
+#ifdef Q_OS_MACOS
+    QVERIFY(ctrlU.value("meta").toBool());
+#else
+    QVERIFY(ctrlU.value("ctrl").toBool());
+#endif
+
+    QCOMPARE(payload(Qt::Key_Return, Qt::NoModifier).value("keyCode").toInt(), 13);
+    QCOMPARE(payload(Qt::Key_Backspace, Qt::NoModifier).value("keyCode").toInt(), 8);
+    QCOMPARE(payload(Qt::Key_F5, Qt::NoModifier).value("keyCode").toInt(), 116);
+    QCOMPARE(payload(Qt::Key_Slash, Qt::ControlModifier).value("keyCode").toInt(), 191);
+    QCOMPARE(payload(Qt::Key_3, Qt::AltModifier).value("code").toString(), QString("Digit3"));
+
+    QCOMPARE(
+        MacroStep::fromText(QString::fromUtf8("äb")).pagePayload(), QVariantMap({{"text", QString::fromUtf8("äb")}}));
+}
+
+// Ensures a saved macro comes back from the settings as it was: name, shortcut and every kind of step. Steps a later
+// version might write are left out, and a macro without a name is no macro.
+void CppCorrectnessTest::macrosSurviveTheSettings()
+{
+    Macro macro;
+    macro.name = "Wrap in quotes";
+    macro.shortcut = QKeySequence("Ctrl+Alt+Q");
+    macro.steps = {MacroStep::fromText("\""),
+        *MacroStep::fromKey(Qt::Key_End, Qt::ShiftModifier, QString()),
+        MacroStep::fromCommand("actionUPPERCASE")};
+
+    QVariantMap stored = macro.toVariant();
+    QVariantList steps = stored.value("steps").toList();
+    steps.append(QVariantMap{{"kind", "mouse"}, {"x", 1}});
+    stored["steps"] = steps;
+
+    const std::optional<Macro> loaded = Macro::fromVariant(stored);
+    QVERIFY(loaded.has_value());
+    QCOMPARE(loaded->name, macro.name);
+    QCOMPARE(loaded->shortcut, macro.shortcut);
+    QCOMPARE(loaded->steps, macro.steps);
+
+    QVERIFY(!Macro::fromVariant(QVariantMap{{"steps", QVariantList()}}).has_value());
 }
 
 // Ensures a .editorconfig the library cannot read gives no properties, so that the file opens as without one.
