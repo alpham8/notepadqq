@@ -4,8 +4,10 @@
 #include "editortabwidget.h"
 #include "topeditorcontainer.h"
 
+#include <QDateTime>
 #include <QFile>
 #include <QFileSystemWatcher>
+#include <QHash>
 #include <QMessageBox>
 #include <QObject>
 #include <QPointer>
@@ -301,8 +303,32 @@ public:
     QString getNewDocumentName() const;
 
 private:
+    /** What a save left on disk: enough to recognise the file as long as nobody else has written it since. */
+    struct SavedFileStamp {
+        QDateTime lastModified;
+        qint64 size = 0;
+    };
+
     TopEditorContainer* m_topEditorContainer;
     QFileSystemWatcher* m_fsWatcher;
+
+    /**
+     * The files of open documents as their last save left them, by local path. macOS reports a change some time
+     * after it happened, so the report of an own save can come once the file is watched again; a report that still
+     * finds the file as saved is ignored. Bounded by the open documents: closing one removes its entry.
+     */
+    QHash<QString, SavedFileStamp> m_savedFiles;
+
+    /** Remembers how the save just made left the file; see m_savedFiles. */
+    void rememberSavedFile(const QString& fileName);
+
+    /**
+     * @brief Whether the file is still exactly as the last own save left it.
+     * @param fileName Local path of the file.
+     * @return True for a change report that only tells about the own save; false if the file was written, removed or
+     *         never saved by this window.
+     */
+    bool isUnchangedSinceOwnSave(const QString& fileName) const;
 
     /**
      * @brief Read a file and puts the content into the provided Editor, clearing

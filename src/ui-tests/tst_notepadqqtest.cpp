@@ -1046,7 +1046,8 @@ void NotepadqqTest::writeFallsBackToDirectWriteInReadOnlyDirectory()
 }
 
 // Ensures that saving, which now replaces the file with a new one, neither reports the own save as an external
-// change nor stops noticing real external changes afterwards.
+// change nor stops noticing real external changes afterwards. macOS reports changes late, so the report of the own
+// save can come once the file is watched again; it must not count either. Before the fix it sometimes did there.
 void NotepadqqTest::saveKeepsWatchingTheReplacedFile()
 {
     QTemporaryDir directory;
@@ -1071,6 +1072,10 @@ void NotepadqqTest::saveKeepsWatchingTheReplacedFile()
 
     QTest::qWait(500);
     QVERIFY2(!editor->fileOnDiskChanged(), "the own save must not count as an external change");
+
+    // A late report of the own save, as the file system watcher sends it on macOS.
+    QVERIFY(QMetaObject::invokeMethod(docEngine, "documentChanged", Q_ARG(QString, path)));
+    QVERIFY2(!editor->fileOnDiskChanged(), "a late report of the own save must not count as an external change");
 
     QVERIFY(createFileWithBytes(path, "changed by another program"));
     QTRY_VERIFY_WITH_TIMEOUT(editor->fileOnDiskChanged(), 5000);
