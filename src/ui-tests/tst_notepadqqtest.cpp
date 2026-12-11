@@ -3165,7 +3165,9 @@ void NotepadqqTest::editorConfigAppliesWhenOpeningAndSaving()
             return saved.open(QIODevice::ReadOnly) && saved.readAll() == "first line\r\nsecond line\r\n";
         },
         kEditorPageTimeoutMs));
-    QVERIFY(answerOf(editor->isCleanP()).value_or(false));
+    // Saving marks the document clean only once the page has confirmed that nothing was typed meanwhile, which
+    // can be after the file is written.
+    QVERIFY(waitUntil([editor] { return answerOf(editor->isCleanP()).value_or(false); }, kEditorPageTimeoutMs));
 
     settings.General.setShowColumnRulers(savedRulers);
 }
