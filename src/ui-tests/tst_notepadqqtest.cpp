@@ -2678,7 +2678,7 @@ void NotepadqqTest::reopenClosedTabBringsFilesBack()
 
     // As the close button of the tab does it.
     for (const QString& name : {QStringLiteral("a.txt"), QStringLiteral("b.txt")}) {
-        emit tabWidget->tabCloseRequested(tabTitlesOf(tabWidget).indexOf(name));
+        emit tabWidget->tabCloseRequested(static_cast<int>(tabTitlesOf(tabWidget).indexOf(name)));
         QVERIFY(waitUntil([tabWidget, &name] { return !tabTitlesOf(tabWidget).contains(name); }, kEditorPageTimeoutMs));
     }
     QCOMPARE(tabTitlesOf(tabWidget), QStringList({"c.txt"}));
