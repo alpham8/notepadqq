@@ -2175,13 +2175,20 @@ static constexpr int kKeyCodeD = 68;
 /** Key code of the letter U in a browser key event. */
 static constexpr int kKeyCodeU = 85;
 
-// Presses Ctrl and the given key in the editor page, as CodeMirror sees a key press.
+// Presses what Qt calls Ctrl, and the given key, in the editor page, as CodeMirror sees a key press. On macOS Qt's
+// Ctrl is the Command key, which the browser reports as metaKey.
 static void pressCtrlKeyInEditor(EditorNS::Editor* editor, int keyCode)
 {
+#ifdef Q_OS_MACOS
+    const QString modifier = "metaKey";
+#else
+    const QString modifier = "ctrlKey";
+#endif
     evaluateInEditor(editor,
-        QString("editor.triggerOnKeyDown({type: 'keydown', keyCode: %1, ctrlKey: true,"
+        QString("editor.triggerOnKeyDown({type: 'keydown', keyCode: %1, %2: true,"
                 " preventDefault: function () {}, stopPropagation: function () {}}); 'done'")
-            .arg(keyCode));
+            .arg(keyCode)
+            .arg(modifier));
 }
 
 // Ensures keys that Qt WebEngine hands to the editor page first, such as Ctrl+U and Ctrl+D on Linux, run the action
