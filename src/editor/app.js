@@ -1156,6 +1156,43 @@ UiDriver.registerEventHandler("C_FUN_GET_MISSPELLED_WORD_AT", function(msg, data
     return {};
 });
 
+/* Linked views ("Clone to Other View"): while linked, the page reports its edits, and applies the edits of the other
+   view without reporting them back. Each change has the positions of the document as it was when it was made, so
+   applying them in order reproduces the edit. */
+var linkedView = {reportsChanges: false, applying: false};
+
+function onChanges(cm, changes) {
+    if (!linkedView.reportsChanges || linkedView.applying)
+        return;
+    UiDriver.sendMessage("J_EVT_CHANGES", changes.map(function(change) {
+        return {from: [change.from.line, change.from.ch], to: [change.to.line, change.to.ch], text: change.text};
+    }));
+}
+
+UiDriver.registerEventHandler("C_CMD_SET_CHANGE_REPORTING", function(msg, data, prevReturn) {
+    linkedView.reportsChanges = Boolean(data);
+});
+
+/* Starts reporting edits and returns the text, in one step, so that every edit is either in the text or reported. */
+UiDriver.registerEventHandler("C_FUN_START_CHANGE_REPORTING", function(msg, data, prevReturn) {
+    linkedView.reportsChanges = true;
+    return editor.getValue("\n");
+});
+
+UiDriver.registerEventHandler("C_CMD_APPLY_CHANGES", function(msg, data, prevReturn) {
+    linkedView.applying = true;
+    try {
+        editor.operation(function() {
+            data.forEach(function(change) {
+                editor.replaceRange(change.text, CodeMirror.Pos(change.from[0], change.from[1]),
+                                    CodeMirror.Pos(change.to[0], change.to[1]), "clone");
+            });
+        });
+    } finally {
+        linkedView.applying = false;
+    }
+});
+
 /* Replaces a range of the document; data is [fromLine, fromCh, toLine, toCh, text]. */
 UiDriver.registerEventHandler("C_CMD_REPLACE_RANGE", function(msg, data, prevReturn) {
     editor.replaceRange(data[4], CodeMirror.Pos(data[0], data[1]), CodeMirror.Pos(data[2], data[3]));
@@ -1413,6 +1450,7 @@ $(document).ready(function () {
     editor.on("change", onChange);
     editor.on("cursorActivity", onCursorActivity);
     editor.on("gutterClick", onGutterClick);
+    editor.on("changes", onChanges);
 
     editor.on("focus", function() {
         UiDriver.sendMessage("J_EVT_GOT_FOCUS");

@@ -834,6 +834,43 @@ UiDriver.registerEventHandler("C_FUN_GET_MISSPELLED_WORD_AT", function(msg, data
     return {};
 });
 
+/* Linked views ("Clone to Other View"): while linked, the page reports its edits, and applies the edits of the other
+   view without reporting them back. Monaco reports the changes of one edit against the document before it, ordered
+   from the end, so applying them as one edit reproduces it. */
+var linkedView = {reportsChanges: false, applying: false};
+
+function onLinkedContentChange(event) {
+    if (!linkedView.reportsChanges || linkedView.applying)
+        return;
+    UiDriver.sendMessage("J_EVT_CHANGES", event.changes.map(function(change) {
+        var range = change.range;
+        return {range: [range.startLineNumber, range.startColumn, range.endLineNumber, range.endColumn],
+                text: change.text};
+    }));
+}
+
+UiDriver.registerEventHandler("C_CMD_SET_CHANGE_REPORTING", function(msg, data, prevReturn) {
+    linkedView.reportsChanges = Boolean(data);
+});
+
+/* Starts reporting edits and returns the text, in one step, so that every edit is either in the text or reported. */
+UiDriver.registerEventHandler("C_FUN_START_CHANGE_REPORTING", function(msg, data, prevReturn) {
+    linkedView.reportsChanges = true;
+    return editor.getModel().getValue();
+});
+
+UiDriver.registerEventHandler("C_CMD_APPLY_CHANGES", function(msg, data, prevReturn) {
+    linkedView.applying = true;
+    try {
+        editor.executeEdits("clone", data.map(function(change) {
+            var r = change.range;
+            return {range: new monaco.Range(r[0], r[1], r[2], r[3]), text: change.text, forceMoveMarkers: true};
+        }));
+    } finally {
+        linkedView.applying = false;
+    }
+});
+
 /* Replaces a range of the document; data is [fromLine, fromCh, toLine, toCh, text]. */
 UiDriver.registerEventHandler("C_CMD_REPLACE_RANGE", function(msg, data, prevReturn) {
     var from = posToMonaco(data[0], data[1]);
@@ -969,6 +1006,7 @@ $(document).ready(function () {
     spellDecorations = editor.createDecorationsCollection([]);
     editor.onDidScrollChange(scheduleSpellingRedraw);
     editor.onDidChangeModelContent(scheduleSpellingRedraw);
+    editor.onDidChangeModelContent(onLinkedContentChange);
     editor.onMouseDown(onEditorMouseDown);
 
     cleanVersionId = 0;

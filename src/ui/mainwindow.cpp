@@ -371,6 +371,12 @@ void MainWindow::on_actionMove_to_Other_View_triggered()
     removeTabWidgetIfEmpty(curTabWidget);
 }
 
+void MainWindow::on_actionClone_to_Other_View_triggered()
+{
+    EditorTabWidget* tabWidget = m_topEditorContainer->currentTabWidget();
+    m_documentController->cloneToOtherView(tabWidget, tabWidget->currentIndex());
+}
+
 void MainWindow::removeTabWidgetIfEmpty(EditorTabWidget* tabWidget)
 {
     if (tabWidget->count() == 0) {

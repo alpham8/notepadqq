@@ -301,6 +301,11 @@ void Editor::on_proxyMessageReceived(QString msg, QVariant data)
             emit shortcutPressed(QKeySequence::fromString(data.toString(), QKeySequence::PortableText));
         } else if (msg == "J_EVT_SPELL_CHECK_WORDS") {
             checkSpelling(data.toMap());
+        } else if (msg == "J_EVT_CHANGES") {
+            if (Editor* partner = m_linkedEditor.data())
+                partner->asyncSendMessageWithResultP("C_CMD_APPLY_CHANGES", data);
+            else if (m_collectingChanges)
+                m_pendingChanges.append(data);
         }
     });
 }
@@ -324,6 +329,7 @@ void Editor::setFilePath(const QUrl& filename)
 
     m_filePath = newUrl;
     emit fileNameChanged(old, newUrl);
+    mirror([newUrl](Editor* partner) { partner->setFilePath(newUrl); });
 }
 
 /**
@@ -345,11 +351,13 @@ QtPromise::QPromise<bool> Editor::isCleanP()
 
 QtPromise::QPromise<void> Editor::markClean()
 {
+    mirror([](Editor* partner) { partner->markClean(); });
     return asyncSendMessageWithResultP("C_CMD_MARK_CLEAN").then([]() {});
 }
 
 QtPromise::QPromise<void> Editor::markDirty()
 {
+    mirror([](Editor* partner) { partner->markDirty(); });
     return asyncSendMessageWithResultP("C_CMD_MARK_DIRTY").then([]() {});
 }
 
@@ -370,6 +378,7 @@ void Editor::setLanguage(const Language* lang)
         setIndentationMode(lang);
     }
     m_currentLanguage = lang;
+    mirror([lang](Editor* partner) { partner->setLanguage(lang); });
     QPointer<Editor> self = this;
     asyncSendMessageWithResultP("C_CMD_SET_LANGUAGE", lang->mime.isEmpty() ? lang->mode : lang->mime).then([self]() {
         Editor* editor = self.data();
@@ -771,6 +780,95 @@ void Editor::runBookmarkCommand(BookmarkCommand command)
     }
 }
 
+QtPromise::QPromise<void> Editor::cloneFrom(Editor* original)
+{
+    setFilePath(original->filePath());
+    m_codec = original->m_codec;
+    m_bom = original->m_bom;
+    m_endOfLineSequence = original->m_endOfLineSequence;
+    setLanguage(original->getLanguage());
+    setSpellCheck(original->m_spellCheckEnabled, original->m_spellCheckLanguage);
+
+    // The page takes the text and starts reporting edits in one step. Its reports can arrive before the
+    // continuation below runs, so the original keeps them until the two are linked.
+    original->m_collectingChanges = true;
+    QPointer<Editor> self = this;
+    QPointer<Editor> source = original;
+    return original->asyncSendMessageWithResultP("C_FUN_START_CHANGE_REPORTING")
+        .then([self, source](const QVariant& value) {
+            const QString text = value.toString();
+            Editor* clone = self.data();
+            Editor* origin = source.data();
+            if (clone == nullptr || origin == nullptr)
+                return QtPromise::QPromise<bool>::reject(0);
+            clone->asyncSendMessageWithResultP("C_CMD_SET_VALUE", text);
+            // Undoing the text the clone started with would empty both views.
+            clone->asyncSendMessageWithResultP("C_CMD_CLEAR_HISTORY");
+            link(origin, clone);
+            return origin->isCleanP();
+        })
+        .then([self, source](bool isClean) {
+            Editor* clone = self.data();
+            Editor* origin = source.data();
+            if (clone == nullptr || origin == nullptr)
+                return QtPromise::QPromise<IndentationMode>::reject(0);
+            // Only the clone's page needs the state; the original has it already.
+            clone->asyncSendMessageWithResultP(isClean ? "C_CMD_MARK_CLEAN" : "C_CMD_MARK_DIRTY");
+            return origin->indentationModeP();
+        })
+        .then([self, source](const IndentationMode& mode) {
+            Editor* clone = self.data();
+            Editor* origin = source.data();
+            if (clone != nullptr && origin != nullptr && origin->isUsingCustomIndentationMode())
+                clone->setCustomIndentationMode(mode.useTabs, mode.size);
+        })
+        .tapFail([source]() {
+            Editor* origin = source.data();
+            if (origin == nullptr || origin->m_linkedEditor)
+                return;
+            origin->m_collectingChanges = false;
+            origin->m_pendingChanges.clear();
+            origin->asyncSendMessageWithResultP("C_CMD_SET_CHANGE_REPORTING", false);
+        });
+}
+
+Editor* Editor::linkedEditor() const
+{ return m_linkedEditor.data(); }
+
+bool Editor::isClone() const
+{ return m_isClone && !m_linkedEditor.isNull(); }
+
+void Editor::link(Editor* original, Editor* clone)
+{
+    original->m_linkedEditor = clone;
+    clone->m_linkedEditor = original;
+    clone->m_isClone = true;
+    original->m_collectingChanges = false;
+    for (const QVariant& changes : std::exchange(original->m_pendingChanges, {}))
+        clone->asyncSendMessageWithResultP("C_CMD_APPLY_CHANGES", changes);
+    original->asyncSendMessageWithResultP("C_CMD_SET_CHANGE_REPORTING", true);
+    clone->asyncSendMessageWithResultP("C_CMD_SET_CHANGE_REPORTING", true);
+    connect(original, &QObject::destroyed, clone, &Editor::unlink);
+    connect(clone, &QObject::destroyed, original, &Editor::unlink);
+}
+
+void Editor::unlink()
+{
+    m_linkedEditor = nullptr;
+    m_isClone = false;
+    asyncSendMessageWithResultP("C_CMD_SET_CHANGE_REPORTING", false);
+}
+
+void Editor::mirror(const std::function<void(Editor*)>& apply)
+{
+    Editor* partner = m_linkedEditor.data();
+    if (partner == nullptr || m_mirroring)
+        return;
+    partner->m_mirroring = true;
+    apply(partner);
+    partner->m_mirroring = false;
+}
+
 void Editor::setSpellCheck(bool enabled, const QString& language)
 {
     m_spellCheckEnabled = enabled;
@@ -891,7 +989,10 @@ QString Editor::endOfLineSequence() const
 { return m_endOfLineSequence; }
 
 void Editor::setEndOfLineSequence(const QString& newLineSequence)
-{ m_endOfLineSequence = newLineSequence; }
+{
+    m_endOfLineSequence = newLineSequence;
+    mirror([newLineSequence](Editor* partner) { partner->setEndOfLineSequence(newLineSequence); });
+}
 
 void Editor::setFont(QString fontFamily, int fontSize, double lineHeight)
 {
@@ -909,13 +1010,19 @@ QTextCodec* Editor::codec() const
 { return m_codec; }
 
 void Editor::setCodec(QTextCodec* codec)
-{ m_codec = codec; }
+{
+    m_codec = codec;
+    mirror([codec](Editor* partner) { partner->setCodec(codec); });
+}
 
 bool Editor::bom() const
 { return m_bom; }
 
 void Editor::setBom(bool bom)
-{ m_bom = bom; }
+{
+    m_bom = bom;
+    mirror([bom](Editor* partner) { partner->setBom(bom); });
+}
 
 Editor::Theme Editor::themeFromName(QString name)
 {

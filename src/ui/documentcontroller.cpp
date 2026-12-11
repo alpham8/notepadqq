@@ -343,12 +343,32 @@ int DocumentController::askIfWantToSave(EditorTabWidget* tabWidget, int tab, int
     return msgBox.standardButton(msgBox.clickedButton());
 }
 
+QtPromise::QPromise<void> DocumentController::cloneToOtherView(EditorTabWidget* tabWidget, int tab)
+{
+    EditorNS::Editor* original = tabWidget->editor(tab);
+    if (EditorNS::Editor* existing = original->linkedEditor()) {
+        if (EditorTabWidget* otherView = m_editorContainer.tabWidgetFromEditor(existing)) {
+            otherView->setCurrentWidget(existing);
+            existing->setFocus();
+        }
+        return QtPromise::QPromise<void>::resolve();
+    }
+
+    EditorTabWidget* otherView = m_editorContainer.inactiveTabWidget(true);
+    const int cloneTab = otherView->addEditorTab(true, tabWidget->tabText(tab));
+    EditorNS::Editor* clone = otherView->editor(cloneTab);
+    return clone->cloneFrom(original);
+}
+
 QtPromise::QPromise<int> DocumentController::closeTab(EditorTabWidget* tabWidget, int tab, bool remove, bool force)
 {
     QPointer<DocumentController> self = this;
     QPointer<EditorTabWidget> guardedTabWidget = tabWidget;
     QPointer<EditorNS::Editor> editor = tabWidget->editor(tab);
     const bool closesLastTab = m_editorContainer.count() == 1 && tabWidget->count() == 1;
+
+    // The other view of a cloned document still holds the text, so closing one of the two asks nothing.
+    force = force || editor->linkedEditor() != nullptr;
 
     // Only the text of an untitled document matters: if it is empty, the tab closes without asking.
     const bool needsText = editor->filePath().isEmpty() && (closesLastTab || !force);

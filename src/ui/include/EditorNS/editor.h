@@ -339,6 +339,28 @@ public:
      */
     void setBookmarks(const QList<int>& lines);
 
+    /**
+     * @brief Makes this new, empty editor a second view of another editor's document ("Clone to Other View"): it
+     *        takes the document's file, encoding, line endings, language, indentation, spell checking, text and
+     *        clean state, and from then on the two editors are linked, see linkedEditor().
+     *
+     * Edits the original makes while the clone starts are not lost: the original reports its edits from the moment
+     * its text is taken.
+     * @param original The editor whose document to show; it must not be linked yet.
+     * @return Settles once the two are linked; rejected if either is destroyed or the original page does not answer.
+     */
+    QtPromise::QPromise<void> cloneFrom(Editor* original);
+
+    /**
+     * @brief The other view of this document, while there is one. Linked editors pass each other their edits, and
+     *        changes of the file path, encoding, BOM, line endings, language and clean state.
+     * @return The partner; null if this editor is not linked, or no longer, once the partner is gone.
+     */
+    Editor* linkedEditor() const;
+
+    /** Whether this editor was created as the clone of a linked pair; a session keeps only the original. */
+    bool isClone() const;
+
     /** A misspelled word of the document, as the page reports it for the context menu. */
     struct MisspelledWord {
         QString word; ///< The word; empty if there is none.
@@ -444,6 +466,22 @@ public:
     QtPromise::QPromise<int> lineCount();
 
 private:
+    /**
+     * @brief Links two editors of one document; see linkedEditor(). The link ends when either is destroyed.
+     * @param original The editor that was there first.
+     * @param clone The editor created by cloneFrom().
+     */
+    static void link(Editor* original, Editor* clone);
+
+    /** Ends the link once the partner is gone: this editor is an ordinary one again. */
+    void unlink();
+
+    /**
+     * @brief Applies a change of the document state to the linked editor too, unless it came from there.
+     * @param apply Changes the partner the same way; called with the partner.
+     */
+    void mirror(const std::function<void(Editor*)>& apply);
+
     /**
      * @brief Answers the page's J_EVT_SPELL_CHECK_WORDS: checks the words and sends back which are misspelled.
      * @param request {language, words} as the page sends it.
@@ -667,6 +705,14 @@ private:
     bool m_bom = false;
     bool m_customIndentationMode = false;
     bool m_spellCheckEnabled = false;
+    QPointer<Editor> m_linkedEditor;
+    bool m_isClone = false;
+    /** Set while the partner applies a change to this editor, so that it is not passed back. */
+    bool m_mirroring = false;
+    /** Set while a clone of this editor starts: edits reported before the link are kept for it. */
+    bool m_collectingChanges = false;
+    /** Edits reported while a clone starts, in order; handed to the clone when the two are linked. */
+    QVariantList m_pendingChanges;
     QString m_spellCheckLanguage;
     int m_maxLineLength = 0;
     const Language* m_currentLanguage = nullptr;
