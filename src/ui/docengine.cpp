@@ -284,10 +284,11 @@ QtPromise::QPromise<DocEngine::ReadOutcome> DocEngine::readWithRetry(const ReadR
 QtPromise::QPromise<bool> DocEngine::prepareReload(
     QPointer<Editor> editor, const QString& fileName, bool askBeforeDiscarding, std::shared_ptr<ReloadState> state)
 {
-    if (!editor)
+    Editor* target = editor.data();
+    if (target == nullptr)
         return QtPromise::QPromise<bool>::resolve(false);
 
-    state->language = editor->getLanguage();
+    state->language = target->getLanguage();
     QPointer<DocEngine> self = this;
     return editor->scrollPositionP()
         .then([editor, state](const QPair<int, int>& scrollPosition) {
@@ -302,11 +303,13 @@ QtPromise::QPromise<bool> DocEngine::prepareReload(
             return editor->isCleanP().then([self, editor, fileName](bool isClean) {
                 if (isClean)
                     return true;
-                if (!self || !editor)
+                DocEngine* engine = self.data();
+                Editor* shown = editor.data();
+                if (engine == nullptr || shown == nullptr)
                     return false;
 
-                if (EditorTabWidget* tabWidget = self->m_topEditorContainer->tabWidgetFromEditor(editor))
-                    tabWidget->setCurrentWidget(editor);
+                if (EditorTabWidget* tabWidget = engine->m_topEditorContainer->tabWidgetFromEditor(shown))
+                    tabWidget->setCurrentWidget(shown);
                 const int answer = showReloadDialog(fileName);
                 return answer != QMessageBox::Cancel && !editor.isNull();
             });
@@ -319,19 +322,23 @@ void DocEngine::closeUntouchedNewTab(EditorTabWidget* tabWidget, Editor* openedE
     if (tabWidget->count() != 2)
         return;
 
-    QPointer<Editor> victim = tabWidget->editor(0);
-    if (!victim || victim == openedEditor || victim->isLoading || !victim->filePath().isEmpty())
+    Editor* candidate = tabWidget->editor(0);
+    if (candidate == nullptr || candidate == openedEditor || candidate->isLoading || !candidate->filePath().isEmpty())
         return;
 
     QPointer<EditorTabWidget> guardedTabWidget = tabWidget;
-    victim->isCleanP().then([guardedTabWidget, victim](bool isClean) {
+    QPointer<Editor> victim = candidate;
+    candidate->isCleanP().then([guardedTabWidget, victim](bool isClean) {
         // The tab stays if it was changed, got a file or was closed while the editor page answered.
-        if (!isClean || !guardedTabWidget || !victim || victim->isLoading || !victim->filePath().isEmpty())
+        EditorTabWidget* tabs = guardedTabWidget.data();
+        Editor* untouched = victim.data();
+        if (!isClean || tabs == nullptr || untouched == nullptr || untouched->isLoading ||
+            !untouched->filePath().isEmpty())
             return;
 
-        const int index = guardedTabWidget->indexOf(victim);
-        if (index != -1 && guardedTabWidget->count() > 1)
-            guardedTabWidget->closeEditorTab(index);
+        const int index = tabs->indexOf(untouched);
+        if (index != -1 && tabs->count() > 1)
+            tabs->closeEditorTab(index);
     });
 }
 
@@ -424,8 +431,11 @@ QList<std::pair<Editor*, QtPromise::QPromise<Editor*>>> DocEngine::loadDocuments
             tabIndex = tabWidget->addEditorTab(false, fi.fileName());
         }
 
-        QPointer<Editor> editor = tabWidget->editor(tabIndex);
-        editor->isLoading = true;
+        Editor* addedEditor = tabWidget->editor(tabIndex);
+        if (addedEditor == nullptr)
+            continue;
+        addedEditor->isLoading = true;
+        QPointer<Editor> editor = addedEditor;
 
         // Once we are here, we can NOT remove the tab we've just added
 

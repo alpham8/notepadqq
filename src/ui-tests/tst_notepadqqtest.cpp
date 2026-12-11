@@ -510,12 +510,13 @@ void NotepadqqTest::openingFileKeepsTabThatIsStillLoading()
 
     window->getDocEngine()->getDocumentLoader().setUrl(openedUrl).setTabWidget(tabWidget).execute().wait();
 
-    QVERIFY(loadingEditor);
+    EditorNS::Editor* stillThere = loadingEditor.data();
+    QVERIFY(stillThere);
     QCOMPARE(tabWidget->count(), 2);
-    QCOMPARE(tabWidget->indexOf(loadingEditor), 0);
+    QCOMPARE(tabWidget->indexOf(stillThere), 0);
     QCOMPARE(tabWidget->editor(1)->filePath(), openedUrl);
 
-    loadingEditor->isLoading = false;
+    stillThere->isLoading = false;
     delete window;
 }
 
