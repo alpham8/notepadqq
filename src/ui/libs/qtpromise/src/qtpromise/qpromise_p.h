@@ -92,8 +92,8 @@ class PromiseValue
 {
 public:
     PromiseValue() { }
-    // Notepadqq: not QSharedPointer::create(), which GCC 16 with optimisation reports as reading an uninitialised
-    // pointer (a false positive in Qt's qsharedpointer_impl.h); see NQQ-PATCHES.md.
+    // Notepadqq: not QSharedPointer::create(), which GCC 16 with optimisation reports as reading an
+    // uninitialised pointer (a false positive in Qt's qsharedpointer_impl.h); see NQQ-PATCHES.md.
     PromiseValue(const T& data) : m_data(new T(data)) { }
     PromiseValue(T&& data) : m_data(new T(std::forward<T>(data))) { }
     bool isNull() const { return m_data.isNull(); }
