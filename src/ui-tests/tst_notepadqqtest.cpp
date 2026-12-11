@@ -72,6 +72,7 @@
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QTextCodec>
+#include <QThread>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -90,8 +91,13 @@
 
 #ifdef Q_OS_UNIX
 #include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <csignal>
+#endif
+#ifdef Q_OS_LINUX
+#include <sys/prctl.h>
 #endif
 
 class NotepadqqTest : public QObject {
@@ -948,6 +954,49 @@ void NotepadqqTest::writeFromStringReportsFullDisk()
     QVERIFY(!DocEngine::writeFromString(&file, text));
 }
 
+#ifdef Q_OS_UNIX
+/** How long the child process of writeWithSmallFileSizeLimit() may take before it counts as hanging. */
+static constexpr int kChildWriteTimeoutMs = 30000;
+
+// Writes the content with DocEngine::write() in a child process whose file size limit is 4 KiB, so that writing
+// fails half way as on a full disk. The limit applies to a whole process: set in the test process, it also hit the
+// threads of QtWebEngine, and the next editor page sometimes never became ready. The child never dumps core; one
+// that hangs is killed. Returns what write() returned, or nothing if the child did not finish normally.
+static std::optional<bool> writeWithSmallFileSizeLimit(const QString& path, const DocEngine::DecodedText& content)
+{
+    const pid_t child = fork();
+    if (child == -1)
+        return std::nullopt;
+
+    if (child == 0) {
+#ifdef Q_OS_LINUX
+        prctl(PR_SET_DUMPABLE, 0);
+#endif
+        const rlimit noCore{0, 0};
+        setrlimit(RLIMIT_CORE, &noCore);
+        // Exceeding the limit raises SIGXFSZ, which would end the child; ignored, write() fails with EFBIG.
+        std::signal(SIGXFSZ, SIG_IGN);
+        const rlimit smallFiles{4096, 4096};
+        setrlimit(RLIMIT_FSIZE, &smallFiles);
+        _exit(DocEngine::write(QUrl::fromLocalFile(path), content) ? 0 : 1);
+    }
+
+    const QDeadlineTimer deadline(kChildWriteTimeoutMs);
+    int status = 0;
+    pid_t finished = 0;
+    while ((finished = waitpid(child, &status, WNOHANG)) == 0 && !deadline.hasExpired())
+        QThread::msleep(10);
+    if (finished == 0) {
+        kill(child, SIGKILL);
+        waitpid(child, &status, 0);
+        return std::nullopt;
+    }
+    if (finished != child || !WIFEXITED(status))
+        return std::nullopt;
+    return WEXITSTATUS(status) == 0;
+}
+#endif
+
 // Ensures that a save which fails half way leaves the previous file content intact. A file size limit makes
 // every write beyond 4 KiB fail, like a disk that fills up during the save. Before the fix the file was
 // truncated first and then written in place, so it ended up holding only the first 4 KiB of the new text.
@@ -962,28 +1011,11 @@ void NotepadqqTest::writeKeepsOriginalWhenWritingFails()
     const QByteArray original("original content\n");
     QVERIFY(createFileWithBytes(path, original));
 
-    // unique_ptr also deletes the window when a QVERIFY returns early; a leaked window crashes Qt at exit.
-    auto window = std::make_unique<MainWindow>(QStringList());
-    window->setAttribute(Qt::WA_DeleteOnClose, false);
-    QVERIFY(settled(window->currentEditor()->setValue(QString(64 * 1024, QLatin1Char('x')))));
-    const auto content = answerOf(DocEngine::contentOf(window->currentEditor()));
-    QVERIFY(content.has_value());
+    DocEngine::DecodedText content;
+    content.text = QString(64 * 1024, QLatin1Char('x'));
+    content.codec = QTextCodec::codecForName("UTF-8");
 
-    // Exceeding the limit raises SIGXFSZ, which would end the test process; ignored, write() fails with EFBIG.
-    rlimit previousLimit{};
-    QCOMPARE(getrlimit(RLIMIT_FSIZE, &previousLimit), 0);
-    const auto previousHandler = std::signal(SIGXFSZ, SIG_IGN);
-    rlimit smallLimit = previousLimit;
-    smallLimit.rlim_cur = 4096;
-    QCOMPARE(setrlimit(RLIMIT_FSIZE, &smallLimit), 0);
-
-    const bool written = window->getDocEngine()->write(QUrl::fromLocalFile(path), *content);
-
-    setrlimit(RLIMIT_FSIZE, &previousLimit);
-    std::signal(SIGXFSZ, previousHandler);
-    window.reset();
-
-    QVERIFY(!written);
+    QCOMPARE(writeWithSmallFileSizeLimit(path, content), std::optional<bool>(false));
     QCOMPARE(readBytes(path), original);
 #endif
 }
@@ -1007,7 +1039,7 @@ void NotepadqqTest::writeKeepsSymlinkAndPermissions()
     QVERIFY(settled(window->currentEditor()->setValue("new content")));
     const auto content = answerOf(DocEngine::contentOf(window->currentEditor()));
     QVERIFY(content.has_value());
-    const bool written = window->getDocEngine()->write(QUrl::fromLocalFile(link), *content);
+    const bool written = DocEngine::write(QUrl::fromLocalFile(link), *content);
     window.reset();
 
     QVERIFY(written);
@@ -1039,7 +1071,7 @@ void NotepadqqTest::writeFallsBackToDirectWriteInReadOnlyDirectory()
     QVERIFY(settled(window->currentEditor()->setValue("new content")));
     const auto content = answerOf(DocEngine::contentOf(window->currentEditor()));
     QVERIFY(content.has_value());
-    const bool written = window->getDocEngine()->write(QUrl::fromLocalFile(path), *content);
+    const bool written = DocEngine::write(QUrl::fromLocalFile(path), *content);
     window.reset();
     QFile::setPermissions(subdirectory, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
 
@@ -1048,7 +1080,8 @@ void NotepadqqTest::writeFallsBackToDirectWriteInReadOnlyDirectory()
 }
 
 // Ensures that saving, which now replaces the file with a new one, neither reports the own save as an external
-// change nor stops noticing real external changes afterwards.
+// change nor stops noticing real external changes afterwards. macOS reports changes late, so the report of the own
+// save can come once the file is watched again; it must not count either. Before the fix it sometimes did there.
 void NotepadqqTest::saveKeepsWatchingTheReplacedFile()
 {
     QTemporaryDir directory;
@@ -1073,6 +1106,10 @@ void NotepadqqTest::saveKeepsWatchingTheReplacedFile()
 
     QTest::qWait(500);
     QVERIFY2(!editor->fileOnDiskChanged(), "the own save must not count as an external change");
+
+    // A late report of the own save, as the file system watcher sends it on macOS.
+    QVERIFY(QMetaObject::invokeMethod(docEngine, "documentChanged", Q_ARG(QString, path)));
+    QVERIFY2(!editor->fileOnDiskChanged(), "a late report of the own save must not count as an external change");
 
     QVERIFY(createFileWithBytes(path, "changed by another program"));
     QTRY_VERIFY_WITH_TIMEOUT(editor->fileOnDiskChanged(), 5000);
@@ -2177,13 +2214,20 @@ static constexpr int kKeyCodeD = 68;
 /** Key code of the letter U in a browser key event. */
 static constexpr int kKeyCodeU = 85;
 
-// Presses Ctrl and the given key in the editor page, as CodeMirror sees a key press.
+// Presses what Qt calls Ctrl, and the given key, in the editor page, as CodeMirror sees a key press. On macOS Qt's
+// Ctrl is the Command key, which the browser reports as metaKey.
 static void pressCtrlKeyInEditor(EditorNS::Editor* editor, int keyCode)
 {
+#ifdef Q_OS_MACOS
+    const QString modifier = "metaKey";
+#else
+    const QString modifier = "ctrlKey";
+#endif
     evaluateInEditor(editor,
-        QString("editor.triggerOnKeyDown({type: 'keydown', keyCode: %1, ctrlKey: true,"
+        QString("editor.triggerOnKeyDown({type: 'keydown', keyCode: %1, %2: true,"
                 " preventDefault: function () {}, stopPropagation: function () {}}); 'done'")
-            .arg(keyCode));
+            .arg(keyCode)
+            .arg(modifier));
 }
 
 // Ensures keys that Qt WebEngine hands to the editor page first, such as Ctrl+U and Ctrl+D on Linux, run the action
@@ -2680,7 +2724,7 @@ void NotepadqqTest::reopenClosedTabBringsFilesBack()
 
     // As the close button of the tab does it.
     for (const QString& name : {QStringLiteral("a.txt"), QStringLiteral("b.txt")}) {
-        emit tabWidget->tabCloseRequested(tabTitlesOf(tabWidget).indexOf(name));
+        emit tabWidget->tabCloseRequested(static_cast<int>(tabTitlesOf(tabWidget).indexOf(name)));
         QVERIFY(waitUntil([tabWidget, &name] { return !tabTitlesOf(tabWidget).contains(name); }, kEditorPageTimeoutMs));
     }
     QCOMPARE(tabTitlesOf(tabWidget), QStringList({"c.txt"}));

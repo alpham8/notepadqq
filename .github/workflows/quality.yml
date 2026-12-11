@@ -24,14 +24,14 @@ jobs:
         with:
           submodules: true
 
+      # The version developers format with (Fedora 45 has it): versions differ in a few line breaks (#110).
       - name: Install clang-format
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang-format-22
+        run: pipx install clang-format==23.1.5
 
       - name: Check formatting
         run: |
-          git ls-files '*.c' '*.cc' '*.cpp' '*.cxx' '*.h' '*.hh' '*.hpp' | xargs -r clang-format-22 --dry-run --Werror
+          clang-format --version
+          git ls-files '*.c' '*.cc' '*.cpp' '*.cxx' '*.h' '*.hh' '*.hpp' | xargs -r clang-format --dry-run --Werror
 
   build-and-test:
     name: ${{ matrix.os }} / ${{ matrix.preset }}${{ matrix.compiler && format(' / {0}', matrix.compiler) || '' }}
