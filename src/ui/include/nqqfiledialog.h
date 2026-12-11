@@ -55,10 +55,7 @@ QList<QUrl> getOpenFileUrls(QWidget* parent, const QString& caption, const QUrl&
  * @brief Asks the user for a single existing file.
  * @return The selected path, a null string if the user cancelled.
  */
-QString getOpenFileName(QWidget* parent,
-    const QString& caption,
-    const QString& dir = QString(),
-    const QString& filter = QString());
+QString getOpenFileName(QWidget* parent, const QString& caption, const QString& dir = {}, const QString& filter = {});
 
 /**
  * @brief Asks the user where to save a file.
