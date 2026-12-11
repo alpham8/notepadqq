@@ -114,6 +114,9 @@ private slots:
     void on_actionNew_triggered();
     void on_customTabContextMenuRequested(QPoint point, EditorTabWidget* tabWidget, int tabIndex);
     void on_actionMove_to_Other_View_triggered();
+
+    /** Shows the current document in the other view too; see DocumentController::cloneToOtherView(). */
+    void on_actionClone_to_Other_View_triggered();
     void on_actionOpen_triggered();
     void on_actionOpen_Folder_triggered();
     void on_tabCloseRequested(EditorTabWidget* tabWidget, int tab);

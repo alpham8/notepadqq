@@ -52,6 +52,15 @@ public:
     /// Opens URLs dropped on an editor, or on the active view when @p sourceEditor is null.
     void openDroppedUrls(QList<QUrl> urls, EditorNS::Editor* sourceEditor = nullptr);
 
+    /**
+     * @brief Shows a document in the other view too ("Clone to Other View"); the two editors stay linked, see
+     *        EditorNS::Editor::linkedEditor(). A document that already has a clone shows that one instead.
+     * @param tabWidget View of the document.
+     * @param tab Tab of the document in that view.
+     * @return Settles once the clone holds the text; rejected if the document's page does not answer.
+     */
+    QtPromise::QPromise<void> cloneToOtherView(EditorTabWidget* tabWidget, int tab);
+
     /// Shows the file picker and opens the selected documents.
     void openFiles();
 

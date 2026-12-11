@@ -155,6 +155,7 @@ private Q_SLOTS:
     void multipleSelectionActionsSelect();
     void bookmarksFollowActionsEditsAndClicks();
     void spellCheckUnderlinesAndCorrects();
+    void clonedDocumentStaysInSync();
     void commentActionsToggleComments_data();
     void commentActionsToggleComments();
     void cursorInTagMarksItsPartner();
@@ -3419,6 +3420,105 @@ void NotepadqqTest::editorConfigAppliesWhenOpeningAndSaving()
     QVERIFY(waitUntil([editor] { return answerOf(editor->isCleanP()).value_or(false); }, kEditorPageTimeoutMs));
 
     settings.General.setShowColumnRulers(savedRulers);
+}
+
+// Ensures "Clone to Other View" shows a document in the other view, linked: edits in either view reach the other,
+// also several at once; the language and the clean state after saving follow; the session keeps only the original;
+// and closing the clone asks nothing, leaves the original as an ordinary editor and keeps watching the file.
+// Before, the menu entry was hidden and did nothing (notepadqq/notepadqq#711).
+void NotepadqqTest::clonedDocumentStaysInSync()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    QVERIFY(openFilesIn(window.get(), directory, {"shared.txt"}));
+    TopEditorContainer* container = window->topEditorContainer();
+    EditorTabWidget* firstView = container->currentTabWidget();
+    EditorNS::Editor* original = firstView->currentEditor();
+    QVERIFY(waitForEditorPage(original));
+    QVERIFY(settled(original->setValue("one\ntwo\n")));
+    QVERIFY(settled(original->markClean()));
+
+    window->findChild<QAction*>("actionClone_to_Other_View")->trigger();
+    // An edit while the clone starts: whether it lands before or after the original's text is taken, the clone
+    // must end up with it.
+    auto* originalView = original->findChild<QWebEngineView*>();
+    QVERIFY(originalView);
+#ifdef NQQ_USE_MONACO
+    originalView->page()->runJavaScript(
+        "editor.executeEdits('test', [{range: new monaco.Range(1, 1, 1, 1), text: 'Z'}])");
+#else
+    originalView->page()->runJavaScript("editor.replaceRange('Z', CodeMirror.Pos(0, 0))");
+#endif
+    QVERIFY(waitUntil([container] { return container->count() == 2; }, kEditorPageTimeoutMs));
+    EditorTabWidget* otherView =
+        container->tabWidget(0) == firstView ? container->tabWidget(1) : container->tabWidget(0);
+    EditorNS::Editor* clone = otherView->editor(0);
+    QVERIFY(waitUntil([&] { return original->linkedEditor() == clone; }, kEditorPageTimeoutMs));
+    QVERIFY(clone->isClone());
+    QVERIFY(!original->isClone());
+    QCOMPARE(clone->filePath(), original->filePath());
+    QVERIFY(waitUntil([clone] { return valueOf(clone) == "Zone\ntwo\n"; }, kEditorPageTimeoutMs));
+    QCOMPARE(valueOf(original), QString("Zone\ntwo\n"));
+
+    // Two edits in one operation of the original, then one in the clone.
+#ifdef NQQ_USE_MONACO
+    evaluateInEditor(original,
+        "editor.executeEdits('test', [{range: new monaco.Range(1, 1, 1, 1), text: 'X'},"
+        " {range: new monaco.Range(2, 1, 2, 1), text: 'Y'}]); 'done'");
+    evaluateInEditor(
+        clone, "editor.executeEdits('test', [{range: new monaco.Range(3, 1, 3, 1), text: 'end'}]); 'done'");
+#else
+    evaluateInEditor(original,
+        "editor.operation(function () { editor.replaceRange('X', CodeMirror.Pos(0, 0));"
+        " editor.replaceRange('Y', CodeMirror.Pos(1, 0)); }); 'done'");
+    evaluateInEditor(clone, "editor.replaceRange('end', CodeMirror.Pos(2, 0)); 'done'");
+#endif
+    const QString expected = "XZone\nYtwo\nend";
+    QVERIFY(
+        waitUntil([&] { return valueOf(original) == expected && valueOf(clone) == expected; }, kEditorPageTimeoutMs));
+
+    original->setLanguage("markdown");
+    QCOMPARE(clone->getLanguage()->id, QString("markdown"));
+
+    // Saving from the clone writes the file and leaves both views clean.
+    QCOMPARE(answerOf(window->getDocEngine()->saveDocument(otherView, 0)).value_or(-1),
+        static_cast<int>(DocEngine::saveFileResult_Saved));
+    QFile saved(directory.filePath("shared.txt"));
+    QVERIFY(saved.open(QIODevice::ReadOnly));
+    QCOMPARE(saved.readAll(), expected.toUtf8());
+    QVERIFY(waitUntil([&] { return answerOf(original->isCleanP()).value_or(false); }, kEditorPageTimeoutMs));
+    QVERIFY(answerOf(clone->isCleanP()).value_or(false));
+
+    QTemporaryDir sessionDirectory;
+    QVERIFY(sessionDirectory.isValid());
+    const QString sessionPath = sessionDirectory.filePath("session.xml");
+    QVERIFY(answerOf(
+        Sessions::saveSession(window->getDocEngine(), container, sessionPath, sessionDirectory.filePath("cache")))
+            .value_or(false));
+    QFile session(sessionPath);
+    QVERIFY(session.open(QIODevice::ReadOnly));
+    QCOMPARE(session.readAll().count("<Tab "), 1);
+
+    // A file changed by another program is reloaded into the original, and the clone follows.
+    NqqSettings& settings = NqqSettings::getInstance();
+    const bool savedReload = settings.General.getReloadChangedFiles();
+    const auto restoreReload = qScopeGuard([&] { settings.General.setReloadChangedFiles(savedReload); });
+    settings.General.setReloadChangedFiles(true);
+    QVERIFY(createFileWithBytes(directory.filePath("shared.txt"), "changed elsewhere\n"));
+    QVERIFY(QMetaObject::invokeMethod(
+        window->getDocEngine(), "documentChanged", Q_ARG(QString, directory.filePath("shared.txt"))));
+    QVERIFY(waitUntil([clone] { return valueOf(clone) == "changed elsewhere\n"; }, kEditorPageTimeoutMs));
+    QCOMPARE(valueOf(original), QString("changed elsewhere\n"));
+
+    // Closing the clone, as its close button does, asks nothing; the original stays and keeps watching the file.
+    QPointer<EditorNS::Editor> guardedClone = clone;
+    emit otherView->tabCloseRequested(0);
+    QVERIFY(waitUntil([&guardedClone] { return guardedClone.isNull(); }, kEditorPageTimeoutMs));
+    QVERIFY(original->linkedEditor() == nullptr);
+    QVERIFY(!original->isClone());
+    QVERIFY(window->getDocEngine()->isMonitored(original));
 }
 
 // Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.

@@ -543,6 +543,9 @@ bool writeSession(TopEditorContainer* editorContainer, const EditorSnapshots& sn
 
         for (int j = 0; j < tabCount; j++) {
             auto editor = tabWidget->editor(j);
+            // A clone is a second view of a document whose original is saved.
+            if (editor->isClone())
+                continue;
             const auto snapshotEntry = snapshots.find(editor);
             // A tab opened while the editor pages answered is saved with the next session.
             if (snapshotEntry == snapshots.end() || snapshotEntry->second.editor != editor)

@@ -687,8 +687,8 @@
    <property name="text">
     <string>&amp;Clone to Other View</string>
    </property>
-   <property name="visible">
-    <bool>false</bool>
+   <property name="toolTip">
+    <string>Show this document in the other view too; edits in either view appear in both</string>
    </property>
   </action>
   <action name="actionMove_to_New_Window">

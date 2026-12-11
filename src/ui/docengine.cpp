@@ -1344,8 +1344,11 @@ void DocEngine::reloadChangedDocument(EditorTabWidget* tabWidget, Editor* editor
 void DocEngine::closeDocument(EditorTabWidget* tabWidget, int tab)
 {
     auto editor = tabWidget->editor(tab);
-    unmonitorDocument(editor);
-    m_savedFiles.remove(editor->filePath().toLocalFile());
+    // The other view of a cloned document stays open on the same file.
+    if (editor->linkedEditor() == nullptr) {
+        unmonitorDocument(editor);
+        m_savedFiles.remove(editor->filePath().toLocalFile());
+    }
 
     // Silence ALL slots ever connected to this editor's signals, also outside of this class. Unlike a wildcard
     // disconnect(), this keeps destroyed() working: Qt emits it even for blocked objects, and others rely on it.
