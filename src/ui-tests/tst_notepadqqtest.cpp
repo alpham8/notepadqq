@@ -146,6 +146,7 @@ private Q_SLOTS:
     void editorConfigAppliesWhenOpeningAndSaving();
     void multipleSelectionActionsSelect_data();
     void multipleSelectionActionsSelect();
+    void bookmarksFollowActionsEditsAndClicks();
     void commentActionsToggleComments_data();
     void commentActionsToggleComments();
     void cursorInTagMarksItsPartner();
@@ -350,6 +351,9 @@ template <typename Predicate> static bool waitUntil(Predicate predicate, int tim
     }
     return true;
 }
+
+/** Line and column, as Editor::cursorPositionP() reports them; a name keeps the comma out of QCOMPARE. */
+using CursorPosition = QPair<int, int>;
 
 // Waits for the editor page's answer to a query; empty if it did not answer in time.
 template <typename T> static std::optional<T> answerOf(QtPromise::QPromise<T> query)
@@ -2639,6 +2643,96 @@ void NotepadqqTest::multipleSelectionActionsSelect()
         qPrintable(actual));
 }
 
+// Ensures Search → Bookmarks works: Toggle Bookmark on the cursor line, Next and Previous wrapping around the
+// document, bookmarks moving down with a line inserted above them, and Clear All Bookmarks. On the CodeMirror page
+// also the mouse: a click left of the line numbers toggles a bookmark, a click on a line number selects the line,
+// dragging extends the selection by whole lines, and Shift+click extends it to the clicked line.
+void NotepadqqTest::bookmarksFollowActionsEditsAndClicks()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    auto typing = editor->setValue("zero\none\ntwo\nthree\nfour");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+
+    const auto triggerAction = [&window](const char* name) {
+        auto* action = window->findChild<QAction*>(name);
+        if (action != nullptr)
+            action->trigger();
+        return action != nullptr;
+    };
+    const auto bookmarks = [editor] { return answerOf(editor->bookmarksP()).value_or(QList<int>({-1})); };
+    const auto cursorLine = [editor] {
+        return answerOf(editor->cursorPositionP()).value_or(CursorPosition(-1, 0)).first;
+    };
+
+    // Bookmarks on lines 1 and 3, set where the cursor is.
+    editor->setCursorPosition(1, 2);
+    QVERIFY(triggerAction("actionToggle_Bookmark"));
+    editor->setCursorPosition(3, 0);
+    QVERIFY(triggerAction("actionToggle_Bookmark"));
+    QCOMPARE(bookmarks(), QList<int>({1, 3}));
+
+    // From line 3, "next" wraps to line 1; "previous" from line 1 wraps back to line 3.
+    const QList<std::pair<const char*, int>> jumps = {{"actionNext_Bookmark", 1},
+        {"actionNext_Bookmark", 3},
+        {"actionPrevious_Bookmark", 1},
+        {"actionPrevious_Bookmark", 3}};
+    for (const auto& [action, line] : jumps) {
+        QVERIFY(triggerAction(action));
+        QCOMPARE(cursorLine(), line);
+    }
+
+    // Toggling again removes the bookmark of the cursor line.
+    QVERIFY(triggerAction("actionToggle_Bookmark"));
+    QCOMPARE(bookmarks(), QList<int>({1}));
+    QVERIFY(triggerAction("actionToggle_Bookmark"));
+
+    // A line inserted at the top moves both bookmarks down with their lines.
+#ifdef NQQ_USE_MONACO
+    evaluateInEditor(editor, "editor.executeEdits('test', [{range: new monaco.Range(1, 1, 1, 1), text: 'new\\n'}])");
+#else
+    evaluateInEditor(editor, "editor.replaceRange('new\\n', CodeMirror.Pos(0, 0))");
+#endif
+    QCOMPARE(bookmarks(), QList<int>({2, 4}));
+
+#ifndef NQQ_USE_MONACO
+    // CodeMirror reports a click in a gutter as "gutterClick"; the page tells the gutters apart by name.
+    const auto clickGutter = [editor](const char* gutter, int line, bool shift) {
+        evaluateInEditor(editor,
+            QString("CodeMirror.signal(editor, 'gutterClick', editor, %1, '%2', {button: 0, shiftKey: %3})")
+                .arg(line)
+                .arg(gutter)
+                .arg(shift ? "true" : "false"));
+    };
+    const QString describeSelection =
+        "var range = editor.listSelections()[0];"
+        "range.from().line + ':' + range.from().ch + '-' + range.to().line + ':' +"
+        "range.to().ch";
+
+    clickGutter("nqq-bookmarks", 0, false);
+    QCOMPARE(bookmarks(), QList<int>({0, 2, 4}));
+
+    // Pressing on line 1's number and dragging up to line 0 selects both lines.
+    clickGutter("CodeMirror-linenumbers", 1, false);
+    QCOMPARE(evaluateInEditor(editor, describeSelection), QString("1:0-2:0"));
+    evaluateInEditor(editor,
+        "var lineZeroY = editor.charCoords(CodeMirror.Pos(0, 0), 'window').top + 2;"
+        "document.dispatchEvent(new MouseEvent('mousemove', {clientY: lineZeroY}));"
+        "document.dispatchEvent(new MouseEvent('mouseup'));");
+    QCOMPARE(evaluateInEditor(editor, describeSelection), QString("0:0-2:0"));
+
+    // Shift+click on line 3's number extends the selection from line 1, where the drag started, to line 3.
+    clickGutter("CodeMirror-linenumbers", 3, true);
+    evaluateInEditor(editor, "document.dispatchEvent(new MouseEvent('mouseup'))");
+    QCOMPARE(evaluateInEditor(editor, describeSelection), QString("1:0-4:0"));
+#endif
+
+    QVERIFY(triggerAction("actionClear_All_Bookmarks"));
+    QCOMPARE(bookmarks(), QList<int>());
+}
+
 // Titles of the tabs of a tab widget, in their order.
 static QStringList tabTitlesOf(EditorTabWidget* tabWidget)
 {
@@ -3517,12 +3611,9 @@ void NotepadqqTest::restoredUntitledTabKeepsItsName()
     QVERIFY2(titles.contains("new 3"), qPrintable(titles.join(", ")));
 }
 
-/** Line and column, as Editor::cursorPositionP() reports them; a name keeps the comma out of QCOMPARE. */
-using CursorPosition = QPair<int, int>;
-
 // Ensures a restored session loads only the page of its active tab; the others load theirs when first shown. Saving
-// the session meanwhile keeps their cursor without loading them. Before, every tab of the session loaded its page at
-// once, and with about 100 tabs many pages never became ready (#37).
+// the session meanwhile keeps their cursor and bookmarks without loading them. Before, every tab of the session loaded
+// its page at once, and with about 100 tabs many pages never became ready (#37).
 void NotepadqqTest::restoredSessionLoadsBackgroundTabsOnFirstShow()
 {
     QTemporaryDir directory;
@@ -3546,7 +3637,9 @@ void NotepadqqTest::restoredSessionLoadsBackgroundTabsOnFirstShow()
         QVERIFY(waitUntil([&loading] { return loading.isFulfilled(); }, kEditorPageTimeoutMs));
         EditorNS::Editor* third = tabWidget->editor(tabWidget->count() - 1);
         third->setCursorPosition(2, 4);
+        third->setBookmarks({0, 2});
         QCOMPARE(answerOf(third->cursorPositionP()), std::optional<CursorPosition>(CursorPosition(2, 4)));
+        QCOMPARE(answerOf(third->bookmarksP()), std::optional<QList<int>>({0, 2}));
         tabWidget->setCurrentIndex(0);
         QVERIFY(
             answerOf(Sessions::saveSession(window->getDocEngine(), window->topEditorContainer(), sessionPath, cacheDir))
@@ -3582,6 +3675,7 @@ void NotepadqqTest::restoredSessionLoadsBackgroundTabsOnFirstShow()
             .value_or(false));
     QVERIFY(editors["third.txt"]->isPageDeferred());
     QCOMPARE(answerOf(editors["third.txt"]->cursorPositionP()), std::optional<CursorPosition>(CursorPosition(2, 4)));
+    QCOMPARE(answerOf(editors["third.txt"]->bookmarksP()), std::optional<QList<int>>({0, 2}));
 
     // Showing the tab loads its page, which gets the text and the cursor the session had.
     QShowEvent show;
@@ -3595,6 +3689,7 @@ void NotepadqqTest::restoredSessionLoadsBackgroundTabsOnFirstShow()
         kEditorPageTimeoutMs));
     QCOMPARE(evaluateInEditor(editors["third.txt"], "editor.getCursor().line + ',' + editor.getCursor().ch"),
         QString("2,4"));
+    QCOMPARE(evaluateInEditor(editors["third.txt"], "bookmarkedLines().join(',')"), QString("0,2"));
     QVERIFY(editors["second.txt"]->isPageDeferred());
 }
 

@@ -13,6 +13,7 @@ CodeMirror.defineExtension("getHistoryGeneration", function () {
 CodeMirror.defineMIME("text/x-markdown", { name: "gfm", highlightFormatting: true });
 
 UiDriver.registerEventHandler("C_CMD_SET_VALUE", function(msg, data, prevReturn) {
+    clearBookmarks();
     editor.setValue(data);
 });
 
@@ -912,6 +913,151 @@ UiDriver.registerEventHandler("C_CMD_TRIM_LEADING_SPACE", function(msg, data, pr
     editLines(function (x) { return x.replace(/^\s+/, ""); });
 });
 
+/* Bookmarks are markers in their own gutter. CodeMirror moves a gutter marker with its line and drops it with a
+   deleted line, so the handles of the marked lines are the bookmarks. */
+var BOOKMARK_GUTTER = "nqq-bookmarks";
+var bookmarkHandles = [];
+
+/* Whether a line, as editor.lineInfo() describes it, carries a bookmark; CodeMirror leaves gutterMarkers unset or
+   null on lines without any marker. */
+function hasBookmarkMarker(info) {
+    return info !== null && Boolean(info.gutterMarkers && info.gutterMarkers[BOOKMARK_GUTTER]);
+}
+
+function isBookmarked(line) {
+    return hasBookmarkMarker(editor.lineInfo(line));
+}
+
+function setBookmark(line, isOn) {
+    var marker = null;
+    if (isOn) {
+        marker = document.createElement("div");
+        marker.className = "nqq-bookmark";
+    }
+    var handle = editor.setGutterMarker(line, BOOKMARK_GUTTER, marker);
+    if (isOn && bookmarkHandles.indexOf(handle) === -1)
+        bookmarkHandles.push(handle);
+}
+
+/* The bookmarked lines in ascending order; forgets the handles of deleted or unmarked lines. */
+function bookmarkedLines() {
+    var lines = [];
+    bookmarkHandles = bookmarkHandles.filter(function(handle) {
+        var info = editor.lineInfo(handle);
+        if (!hasBookmarkMarker(info))
+            return false;
+        lines.push(info.line);
+        return true;
+    });
+    return lines.sort(function(a, b) { return a - b; });
+}
+
+/* Moves the cursor to the next bookmark after the cursor line, or the previous one before it, wrapping around. */
+function jumpToBookmark(isForward) {
+    var lines = bookmarkedLines();
+    if (lines.length === 0)
+        return;
+
+    var current = editor.getCursor().line;
+    var target = isForward ? lines[0] : lines[lines.length - 1];
+    for (var i = 0; i < lines.length; i++) {
+        var line = isForward ? lines[i] : lines[lines.length - 1 - i];
+        if (isForward ? line > current : line < current) {
+            target = line;
+            break;
+        }
+    }
+    editor.setCursor(target, 0);
+    editor.scrollIntoView(null, editor.getScrollInfo().clientHeight / 3);
+}
+
+UiDriver.registerEventHandler("C_CMD_TOGGLE_BOOKMARK", function(msg, data, prevReturn) {
+    var line = editor.getCursor().line;
+    setBookmark(line, !isBookmarked(line));
+});
+
+UiDriver.registerEventHandler("C_CMD_NEXT_BOOKMARK", function(msg, data, prevReturn) {
+    jumpToBookmark(true);
+});
+
+UiDriver.registerEventHandler("C_CMD_PREVIOUS_BOOKMARK", function(msg, data, prevReturn) {
+    jumpToBookmark(false);
+});
+
+function clearBookmarks() {
+    editor.clearGutter(BOOKMARK_GUTTER);
+    bookmarkHandles = [];
+}
+
+UiDriver.registerEventHandler("C_CMD_CLEAR_BOOKMARKS", function(msg, data, prevReturn) {
+    clearBookmarks();
+});
+
+/* Replaces the bookmarks with the given lines (0-based); lines past the end of the document are left out. */
+UiDriver.registerEventHandler("C_CMD_SET_BOOKMARKS", function(msg, data, prevReturn) {
+    editor.operation(function() {
+        clearBookmarks();
+        (data || []).forEach(function(line) {
+            if (line >= 0 && line <= editor.lastLine())
+                setBookmark(line, true);
+        });
+    });
+});
+
+UiDriver.registerEventHandler("C_FUN_GET_BOOKMARKS", function(msg, data, prevReturn) {
+    return bookmarkedLines();
+});
+
+/* The position after a whole line: the start of the next line, or the end of the last one. */
+function endOfWholeLine(line) {
+    if (line < editor.lastLine())
+        return CodeMirror.Pos(line + 1, 0);
+    return CodeMirror.Pos(line, editor.getLine(line).length);
+}
+
+/* Selects the whole lines from anchorLine to headLine, in either direction. */
+function selectWholeLines(anchorLine, headLine) {
+    if (headLine >= anchorLine)
+        editor.setSelection(CodeMirror.Pos(anchorLine, 0), endOfWholeLine(headLine));
+    else
+        editor.setSelection(endOfWholeLine(anchorLine), CodeMirror.Pos(headLine, 0));
+}
+
+/* The line a selection of whole lines started from, so that Shift+click on a line number extends it. */
+function wholeLineAnchor() {
+    var anchor = editor.getCursor("anchor");
+    var head = editor.getCursor("head");
+    if (anchor.ch === 0 && CodeMirror.cmpPos(anchor, head) > 0)
+        return anchor.line - 1;
+    return anchor.line;
+}
+
+/* A click on a line number selects the line, Shift extends the selection to it, and dragging selects more lines. */
+function selectLinesFromGutter(line, event) {
+    var anchorLine = event.shiftKey ? wholeLineAnchor() : line;
+    selectWholeLines(anchorLine, line);
+    editor.focus();
+
+    function onMove(moveEvent) {
+        selectWholeLines(anchorLine, editor.lineAtHeight(moveEvent.clientY, "window"));
+    }
+    function onUp() {
+        document.removeEventListener("mousemove", onMove);
+        document.removeEventListener("mouseup", onUp);
+    }
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+}
+
+function onGutterClick(cm, line, gutter, event) {
+    if (event.button !== 0)
+        return;
+    if (gutter === BOOKMARK_GUTTER)
+        setBookmark(line, !isBookmarked(line));
+    else if (gutter === "CodeMirror-linenumbers")
+        selectLinesFromGutter(line, event);
+}
+
 UiDriver.registerEventHandler("C_CMD_ENABLE_MATH", function(msg, data, prevReturn) {
     require(['features/latex/latex'], function(math) {
         if (data) {
@@ -1113,7 +1259,7 @@ $(document).ready(function () {
         styleSelectedText: true,
         styleActiveLine: true,
         foldGutter: true,
-        gutters: ["CodeMirror-linenumbers", "CodeMirror-foldgutter"],
+        gutters: [BOOKMARK_GUTTER, "CodeMirror-linenumbers", "CodeMirror-foldgutter"],
         indentWithTabs: true,
         indentUnit: 4,
         tabSize: 4,
@@ -1163,6 +1309,7 @@ $(document).ready(function () {
 
     editor.on("change", onChange);
     editor.on("cursorActivity", onCursorActivity);
+    editor.on("gutterClick", onGutterClick);
 
     editor.on("focus", function() {
         UiDriver.sendMessage("J_EVT_GOT_FOCUS");

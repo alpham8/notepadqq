@@ -56,6 +56,12 @@ public:
     QList<Command> takeCommands();
 
 private:
+    /** Applies the bookmark commands, as the page does, to m_bookmarks and m_cursor. */
+    void recordBookmarkCommand(const QString& message, const QVariant& data);
+
+    /** Number of lines of the text, as the page counts them. */
+    int lineCount() const;
+
     QList<Command> m_commands;
     QString m_value;
     bool m_clean = true;
@@ -63,6 +69,7 @@ private:
     QVariantList m_cursor{0, 0};
     QVariantList m_scroll{0, 0};
     QVariantMap m_indentation{{"useTabs", true}, {"size", 4}};
+    QList<int> m_bookmarks; ///< Bookmarked lines, 0-based and ascending.
 };
 
 } // namespace EditorNS

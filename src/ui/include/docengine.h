@@ -360,6 +360,7 @@ private:
     struct ReloadState {
         QPair<int, int> scrollPosition;
         QPair<int, int> cursorPosition;
+        QList<int> bookmarks;
         const EditorNS::Language* language = nullptr;
     };
 

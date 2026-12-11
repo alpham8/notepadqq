@@ -46,6 +46,7 @@
  *    Sessions of older versions lack them; their cache files are in the encoding of the document.
  * -> string codec, int bom - optional, with cacheCodec: the document's own encoding, given back to it on restore.
  * -> string title - optional, the tab title of a document without a file, such as "new 3"; kept on restore.
+ * -> string bookmarks - optional, the bookmarked lines, 0-based and separated by commas, such as "3,17".
  *
  * */
 
@@ -71,7 +72,35 @@ struct TabData {
     QString codec;
     bool bom = false;
     QString title;
+    QList<int> bookmarks;
 };
+
+namespace {
+
+/** The bookmarks attribute of a <Tab>, such as "3,17"; entries that are not numbers are left out. */
+QList<int> parseBookmarks(QStringView attribute)
+{
+    QList<int> lines;
+    const QList<QStringView> parts = attribute.split(QLatin1Char(','), Qt::SkipEmptyParts);
+    for (const QStringView part : parts) {
+        bool isNumber = false;
+        const int line = part.toInt(&isNumber);
+        if (isNumber)
+            lines.append(line);
+    }
+    return lines;
+}
+
+/** The bookmarks attribute of a <Tab>; see parseBookmarks(). */
+QString formatBookmarks(const QList<int>& lines)
+{
+    QStringList parts;
+    for (const int line : lines)
+        parts.append(QString::number(line));
+    return parts.join(QLatin1Char(','));
+}
+
+} // namespace
 
 struct ViewData {
     std::vector<TabData> tabs;
@@ -202,6 +231,7 @@ std::vector<TabData> SessionReader::readTabData()
             td.codec = attrs.value("codec").toString();
             td.bom = attrs.value("bom").toInt() != 0;
             td.title = attrs.value("title").toString();
+            td.bookmarks = parseBookmarks(attrs.value("bookmarks"));
 
             result.push_back(td);
 
@@ -273,6 +303,9 @@ void SessionWriter::addTabData(const TabData& td)
 
     if (!td.title.isEmpty())
         attrs.push_back(QXmlStreamAttribute("title", td.title));
+
+    if (!td.bookmarks.isEmpty())
+        attrs.push_back(QXmlStreamAttribute("bookmarks", formatBookmarks(td.bookmarks)));
 
     if (!td.cacheCodec.isEmpty()) {
         attrs.push_back(QXmlStreamAttribute("cacheCodec", td.cacheCodec));
@@ -365,6 +398,7 @@ struct EditorSnapshot {
     IndentationMode indentation;
     QPair<int, int> cursorPosition;
     QPair<int, int> scrollPosition;
+    QList<int> bookmarks;
     DocEngine::DecodedText content; ///< Text with the document's line endings; only taken for unsaved documents.
 };
 
@@ -405,8 +439,12 @@ QtPromise::QPromise<EditorSnapshot> takeSnapshot(Editor* editor, bool withConten
             snapshot->cursorPosition = cursorPosition;
             return guarded ? guarded->scrollPositionP() : QtPromise::QPromise<QPair<int, int>>::reject(0);
         })
-        .then([guarded, snapshot, withContent](const QPair<int, int>& scrollPosition) {
+        .then([guarded, snapshot](const QPair<int, int>& scrollPosition) {
             snapshot->scrollPosition = scrollPosition;
+            return guarded ? guarded->bookmarksP() : QtPromise::QPromise<QList<int>>::reject(0);
+        })
+        .then([guarded, snapshot, withContent](const QList<int>& bookmarks) {
+            snapshot->bookmarks = bookmarks;
             if (!withContent || snapshot->isClean)
                 return QtPromise::QPromise<QString>::resolve(QString());
             return guarded ? guarded->valueP() : QtPromise::QPromise<QString>::reject(0);
@@ -547,6 +585,7 @@ bool writeSession(DocEngine* docEngine,
             td.cursorY = cursorPos.second;
             td.scrollX = scrollPos.first;
             td.scrollY = scrollPos.second;
+            td.bookmarks = snapshot.bookmarks;
             td.active = tabWidget->currentEditor() == editor;
             td.language = editor->getLanguage()->id;
 
@@ -665,6 +704,8 @@ LoadResult loadSession(DocEngine* docEngine, TopEditorContainer* editorContainer
 
                                   editor->setCursorPosition(tab.cursorX, tab.cursorY);
                                   editor->setScrollPosition(tab.scrollX, tab.scrollY);
+                                  if (!tab.bookmarks.isEmpty())
+                                      editor->setBookmarks(tab.bookmarks);
 
                                   if (tab.customIndent) {
                                       editor->setCustomIndentationMode(tab.useTabs, tab.tabSize);

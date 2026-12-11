@@ -730,6 +730,43 @@ void Editor::setScrollPosition(const int left, const int top)
 void Editor::setScrollPosition(const QPair<int, int>& position)
 { setScrollPosition(position.first, position.second); }
 
+QtPromise::QPromise<QList<int>> Editor::bookmarksP()
+{
+    return asyncSendMessageWithResultP("C_FUN_GET_BOOKMARKS").then([](const QVariant& v) {
+        QList<int> lines;
+        const QVariantList answer = v.toList();
+        for (const QVariant& line : answer)
+            lines.append(line.toInt());
+        return lines;
+    });
+}
+
+void Editor::runBookmarkCommand(BookmarkCommand command)
+{
+    switch (command) {
+    case BookmarkCommand::Toggle:
+        asyncSendMessageWithResultP("C_CMD_TOGGLE_BOOKMARK");
+        break;
+    case BookmarkCommand::Next:
+        asyncSendMessageWithResultP("C_CMD_NEXT_BOOKMARK");
+        break;
+    case BookmarkCommand::Previous:
+        asyncSendMessageWithResultP("C_CMD_PREVIOUS_BOOKMARK");
+        break;
+    case BookmarkCommand::ClearAll:
+        asyncSendMessageWithResultP("C_CMD_CLEAR_BOOKMARKS");
+        break;
+    }
+}
+
+void Editor::setBookmarks(const QList<int>& lines)
+{
+    QVariantList data;
+    for (const int line : lines)
+        data.append(line);
+    asyncSendMessageWithResultP("C_CMD_SET_BOOKMARKS", data);
+}
+
 QString Editor::endOfLineSequence() const
 { return m_endOfLineSequence; }
 

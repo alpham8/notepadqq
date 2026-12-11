@@ -202,6 +202,7 @@ function getDocumentInfo() {
 // ── Message handlers ──
 
 UiDriver.registerEventHandler("C_CMD_SET_VALUE", function(msg, data, prevReturn) {
+    bookmarkDecorations.clear();
     editor.getModel().setValue(data);
 });
 
@@ -636,6 +637,95 @@ UiDriver.registerEventHandler("C_CMD_ENSURE_FINAL_NEWLINE", function(msg, data, 
         editor.executeEdits("finalNewline", [{range: new monaco.Range(last, end, last, end), text: model.getEOL()}]);
 });
 
+/* Bookmarks are decorations with a marker in the glyph margin; Monaco moves them with their lines. */
+var bookmarkDecorations = null;
+
+function bookmarkDecoration(lineNumber) {
+    return {
+        range: new monaco.Range(lineNumber, 1, lineNumber, 1),
+        options: {
+            glyphMarginClassName: "nqq-bookmark-glyph",
+            stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges
+        }
+    };
+}
+
+/* The bookmarked lines, 0-based and ascending; bookmarks that a deletion moved onto the same line count once. */
+function bookmarkedLines() {
+    var lines = [];
+    bookmarkDecorations.getRanges().forEach(function(range) {
+        var line = range.startLineNumber - 1;
+        if (lines.indexOf(line) === -1)
+            lines.push(line);
+    });
+    return lines.sort(function(a, b) { return a - b; });
+}
+
+function setBookmarkedLines(lines) {
+    bookmarkDecorations.set(lines.map(function(line) { return bookmarkDecoration(line + 1); }));
+}
+
+function toggleBookmark(line) {
+    var lines = bookmarkedLines();
+    var index = lines.indexOf(line);
+    if (index === -1)
+        lines.push(line);
+    else
+        lines.splice(index, 1);
+    setBookmarkedLines(lines);
+}
+
+/* Moves the cursor to the next bookmark after the cursor line, or the previous one before it, wrapping around. */
+function jumpToBookmark(isForward) {
+    var lines = bookmarkedLines();
+    if (lines.length === 0)
+        return;
+
+    var current = editor.getPosition().lineNumber - 1;
+    var target = isForward ? lines[0] : lines[lines.length - 1];
+    for (var i = 0; i < lines.length; i++) {
+        var line = isForward ? lines[i] : lines[lines.length - 1 - i];
+        if (isForward ? line > current : line < current) {
+            target = line;
+            break;
+        }
+    }
+    editor.setPosition(posToMonaco(target, 0));
+    editor.revealLineInCenterIfOutsideViewport(target + 1);
+}
+
+UiDriver.registerEventHandler("C_CMD_TOGGLE_BOOKMARK", function(msg, data, prevReturn) {
+    toggleBookmark(editor.getPosition().lineNumber - 1);
+});
+
+UiDriver.registerEventHandler("C_CMD_NEXT_BOOKMARK", function(msg, data, prevReturn) {
+    jumpToBookmark(true);
+});
+
+UiDriver.registerEventHandler("C_CMD_PREVIOUS_BOOKMARK", function(msg, data, prevReturn) {
+    jumpToBookmark(false);
+});
+
+UiDriver.registerEventHandler("C_CMD_CLEAR_BOOKMARKS", function(msg, data, prevReturn) {
+    bookmarkDecorations.clear();
+});
+
+/* Replaces the bookmarks with the given lines (0-based); lines past the end of the document are left out. */
+UiDriver.registerEventHandler("C_CMD_SET_BOOKMARKS", function(msg, data, prevReturn) {
+    var lineCount = editor.getModel().getLineCount();
+    setBookmarkedLines((data || []).filter(function(line) { return line >= 0 && line < lineCount; }));
+});
+
+UiDriver.registerEventHandler("C_FUN_GET_BOOKMARKS", function(msg, data, prevReturn) {
+    return bookmarkedLines();
+});
+
+/* A click in the glyph margin, left of the line numbers, toggles the line's bookmark. */
+function onEditorMouseDown(event) {
+    if (event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN && event.event.leftButton)
+        toggleBookmark(event.target.position.lineNumber - 1);
+}
+
 UiDriver.registerEventHandler("C_CMD_TRIM_LEADING_SPACE", function(msg, data, prevReturn) {
     editLines(function(x) { return x.replace(/^\s+/, ""); });
 });
@@ -740,6 +830,7 @@ $(document).ready(function () {
         value: "",
         language: "plaintext",
         lineNumbers: "on",
+        glyphMargin: true,
         renderLineHighlight: "all",
         matchBrackets: true,
         folding: true,
@@ -752,6 +843,8 @@ $(document).ready(function () {
     });
 
     monacoModel = editor.getModel();
+    bookmarkDecorations = editor.createDecorationsCollection([]);
+    editor.onMouseDown(onEditorMouseDown);
 
     cleanVersionId = 0;
     currentVersionId = 0;
