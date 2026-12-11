@@ -294,7 +294,7 @@ public:
      * @param content Text with the document's line endings already applied, plus its codec and BOM setting.
      * @return true if the file was written completely.
      */
-    bool write(QUrl outFileName, const DecodedText& content);
+    static bool write(QUrl outFileName, const DecodedText& content);
 
     /**
      * @brief Name for a new, untitled document: "new N" with the lowest number no tab of this window uses.

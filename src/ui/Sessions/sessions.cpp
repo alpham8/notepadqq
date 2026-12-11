@@ -445,16 +445,12 @@ QtPromise::QPromise<std::shared_ptr<EditorSnapshots>> takeSnapshots(
 
 /**
  * @brief Writes the session file and the cache of unsaved documents from snapshots taken beforehand.
- * @param docEngine Writes the cached documents.
  * @param editorContainer Window whose views and tabs are saved; tabs without a snapshot are left out.
  * @param snapshots State of the editors, from takeSnapshots().
  * @param files Session file and cache directory.
  * @return Whether the save has been successful.
  */
-bool writeSession(DocEngine* docEngine,
-    TopEditorContainer* editorContainer,
-    const EditorSnapshots& snapshots,
-    const SessionFiles& files)
+bool writeSession(TopEditorContainer* editorContainer, const EditorSnapshots& snapshots, const SessionFiles& files)
 {
     const QString& sessionPath = files.sessionPath;
     const QString& cacheDirPath = files.cacheDirPath;
@@ -526,7 +522,7 @@ bool writeSession(DocEngine* docEngine,
                 td.codec = QString::fromLatin1(snapshot.content.codec->name());
                 td.bom = snapshot.content.bom;
 
-                if (!docEngine->write(cacheFilePath, cached)) {
+                if (!DocEngine::write(cacheFilePath, cached)) {
                     discardGeneration();
                     return false;
                 }
@@ -605,7 +601,7 @@ QtPromise::QPromise<bool> saveSession(
             // The window may have been closed while its editor pages answered.
             if (!guardedDocEngine || !guardedContainer)
                 return false;
-            return writeSession(guardedDocEngine, guardedContainer, *snapshots, files);
+            return writeSession(guardedContainer, *snapshots, files);
         })
         .fail([]() { return false; });
 }
