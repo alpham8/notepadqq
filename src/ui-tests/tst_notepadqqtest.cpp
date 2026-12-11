@@ -28,6 +28,7 @@
 #include "include/nqqrun.h"
 #include "include/nqqsettings.h"
 #include "include/shutdownguard.h"
+#include "include/spellchecker.h"
 #include "include/topeditorcontainer.h"
 
 #include <QAbstractButton>
@@ -153,6 +154,7 @@ private Q_SLOTS:
     void multipleSelectionActionsSelect_data();
     void multipleSelectionActionsSelect();
     void bookmarksFollowActionsEditsAndClicks();
+    void spellCheckUnderlinesAndCorrects();
     void commentActionsToggleComments_data();
     void commentActionsToggleComments();
     void cursorInTagMarksItsPartner();
@@ -272,6 +274,8 @@ private:
     void cancelUnansweredDialogs();
 
     QTemporaryDir m_settingsDirectory;
+    /** Holds the test dictionary "xx_TEST" (see initTestCase()), found through $DICPATH. */
+    QTemporaryDir m_dictionaryDirectory;
     /** Checks for unanswered message boxes while a test function runs. */
     QTimer m_dialogWatch;
     /** Title and text of the message boxes cancelled during the current test function. */
@@ -287,6 +291,19 @@ void NotepadqqTest::initTestCase()
     QCoreApplication::setApplicationName("Notepadqq-tests");
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDirectory.path());
+
+    // A dictionary of its own, so that spell checking tests do not depend on the dictionaries installed. It has to
+    // be in $DICPATH before SpellChecker::shared() is first used, which happens with the first editor.
+    QVERIFY(m_dictionaryDirectory.isValid());
+    QFile affix(m_dictionaryDirectory.filePath("xx_TEST.aff"));
+    QFile words(m_dictionaryDirectory.filePath("xx_TEST.dic"));
+    QVERIFY(affix.open(QIODevice::WriteOnly) && words.open(QIODevice::WriteOnly));
+    affix.write("SET UTF-8\nTRY esianrtolcdugmphbyfvkwz\n");
+    words.write("4\nhello\nworld\nand\nthe\n");
+    affix.close();
+    words.close();
+    qputenv("DICPATH", QFile::encodeName(m_dictionaryDirectory.path()));
+
     connect(&m_dialogWatch, &QTimer::timeout, this, [this] { cancelUnansweredDialogs(); });
 }
 
@@ -2781,6 +2798,95 @@ void NotepadqqTest::bookmarksFollowActionsEditsAndClicks()
     QCOMPARE(bookmarks(), QList<int>());
 }
 
+// Ensures spell checking underlines the misspelled words of a document and nothing that looks like code: camelCase,
+// capitals, digits and underscores are left alone. The context menu finds the word under the mouse, a suggestion
+// replaces it, "Add to Dictionary" makes another one correct at once, and switching off removes the underlines.
+// View → Spelling Language lists the dictionary and switches the current document to it.
+void NotepadqqTest::spellCheckUnderlinesAndCorrects()
+{
+    NqqSettings& settings = NqqSettings::getInstance();
+    const bool savedSpellCheck = settings.General.getSpellCheck();
+    const QString savedLanguage = settings.General.getSpellCheckLanguage();
+    // Choosing a language switches checking on for new documents; later tests expect it off again.
+    const auto restoreSettings = qScopeGuard([&] {
+        settings.General.setSpellCheck(savedSpellCheck);
+        settings.General.setSpellCheckLanguage(savedLanguage);
+    });
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    auto typing = editor->setValue("Hello wrld and camelCase HTTP x1 snake_case teh wrld");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+
+    // The menu lists the test dictionary; choosing it switches checking on for this document.
+    auto* language = window->findChild<QAction*>("xx_TEST");
+    QVERIFY(language);
+    language->trigger();
+    QVERIFY(editor->isSpellCheckEnabled());
+    QCOMPARE(editor->spellCheckLanguage(), QString("xx_TEST"));
+    QVERIFY(window->findChild<QAction*>("actionSpell_Check")->isChecked());
+
+#ifdef NQQ_USE_MONACO
+    // A hidden window does not draw Monaco's lines, so the decorations themselves are read.
+    const QString underlined =
+        "spellDecorations.getRanges().map(function (range) {"
+        " return editor.getModel().getValueInRange(range); }).join(',')";
+#else
+    // The test window has no height, so CodeMirror redraws, and runs the overlay, only when asked to.
+    const QString underlined =
+        "editor.refresh(); Array.from(document.querySelectorAll('.cm-spell-error'))"
+        ".map(function (e) { return e.textContent; }).join(',')";
+#endif
+    QString actual;
+    QVERIFY2(waitUntil(
+                 [&] {
+                     actual = evaluateInEditor(editor, underlined);
+                     return actual == "wrld,teh,wrld";
+                 },
+                 kEditorPageTimeoutMs),
+        qPrintable(actual));
+
+    QVERIFY(SpellChecker::shared().suggestions("xx_TEST", "wrld", 5).contains("world"));
+
+#ifndef NQQ_USE_MONACO
+    // The context menu asks for the word under the mouse: a point inside the first "wrld", in window coordinates.
+    const QStringList point = evaluateInEditor(
+        editor, "var c = editor.charCoords(CodeMirror.Pos(0, 8), 'window'); [c.left, c.top + 2].join(',')")
+                                  .split(',');
+    QCOMPARE(point.size(), 2);
+    const auto word = answerOf(editor->misspelledWordAtP(QPointF(point[0].toDouble(), point[1].toDouble())));
+    QVERIFY(word.has_value());
+    QCOMPARE(word->word, QString("wrld"));
+    QCOMPARE(QList<int>({word->fromLine, word->fromColumn, word->toLine, word->toColumn}), QList<int>({0, 6, 0, 10}));
+
+    // A point on a correct word finds nothing.
+    const QStringList onHello = evaluateInEditor(
+        editor, "var c = editor.charCoords(CodeMirror.Pos(0, 2), 'window'); [c.left, c.top + 2].join(',')")
+                                    .split(',');
+    QCOMPARE(
+        answerOf(editor->misspelledWordAtP(QPointF(onHello[0].toDouble(), onHello[1].toDouble())))->word, QString());
+
+    editor->replaceWord(*word, "world");
+    QVERIFY(waitUntil([editor] { return valueOf(editor) == "Hello world and camelCase HTTP x1 snake_case teh wrld"; },
+        kEditorPageTimeoutMs));
+#endif
+
+    // "Add to Dictionary" (the personal list lives in the test's settings directory) clears every underline of it.
+    QVERIFY(SpellChecker::shared().addToPersonalDictionary("teh"));
+    QVERIFY2(waitUntil(
+                 [&] {
+                     actual = evaluateInEditor(editor, underlined);
+                     return !actual.contains("teh") && actual.contains("wrld");
+                 },
+                 kEditorPageTimeoutMs),
+        qPrintable(actual));
+
+    window->findChild<QAction*>("actionSpell_Check")->trigger();
+    QVERIFY(!editor->isSpellCheckEnabled());
+    QVERIFY(waitUntil([&] { return evaluateInEditor(editor, underlined).isEmpty(); }, kEditorPageTimeoutMs));
+}
+
 // Titles of the tabs of a tab widget, in their order.
 static QStringList tabTitlesOf(EditorTabWidget* tabWidget)
 {
@@ -3660,8 +3766,8 @@ void NotepadqqTest::restoredUntitledTabKeepsItsName()
 }
 
 // Ensures a restored session loads only the page of its active tab; the others load theirs when first shown. Saving
-// the session meanwhile keeps their cursor and bookmarks without loading them. Before, every tab of the session loaded
-// its page at once, and with about 100 tabs many pages never became ready (#37).
+// the session meanwhile keeps their cursor, bookmarks and spell checking without loading them. Before, every tab of the
+// session loaded its page at once, and with about 100 tabs many pages never became ready (#37).
 void NotepadqqTest::restoredSessionLoadsBackgroundTabsOnFirstShow()
 {
     QTemporaryDir directory;
@@ -3686,6 +3792,7 @@ void NotepadqqTest::restoredSessionLoadsBackgroundTabsOnFirstShow()
         EditorNS::Editor* third = tabWidget->editor(tabWidget->count() - 1);
         third->setCursorPosition(2, 4);
         third->setBookmarks({0, 2});
+        third->setSpellCheck(true, "xx_TEST");
         QCOMPARE(answerOf(third->cursorPositionP()), std::optional<CursorPosition>(CursorPosition(2, 4)));
         QCOMPARE(answerOf(third->bookmarksP()), std::optional<QList<int>>({0, 2}));
         tabWidget->setCurrentIndex(0);
@@ -3724,6 +3831,9 @@ void NotepadqqTest::restoredSessionLoadsBackgroundTabsOnFirstShow()
     QVERIFY(editors["third.txt"]->isPageDeferred());
     QCOMPARE(answerOf(editors["third.txt"]->cursorPositionP()), std::optional<CursorPosition>(CursorPosition(2, 4)));
     QCOMPARE(answerOf(editors["third.txt"]->bookmarksP()), std::optional<QList<int>>({0, 2}));
+    QVERIFY(editors["third.txt"]->isSpellCheckEnabled());
+    QCOMPARE(editors["third.txt"]->spellCheckLanguage(), QString("xx_TEST"));
+    QVERIFY(!editors["second.txt"]->isSpellCheckEnabled());
 
     // Showing the tab loads its page, which gets the text and the cursor the session had.
     QShowEvent show;

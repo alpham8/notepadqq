@@ -1,6 +1,7 @@
 #ifndef CUSTOMQWEBVIEW_H
 #define CUSTOMQWEBVIEW_H
 
+#include <QMenu>
 #include <QWebEngineView>
 #include <QWheelEvent>
 
@@ -11,10 +12,23 @@ class CustomQWebView : public QWebEngineView {
 public:
     explicit CustomQWebView(QWidget* parent = nullptr);
 
+    /**
+     * @brief The editor's usual context menu: Cut, Copy, Paste and Select All.
+     * @return A new menu that deletes itself when it closes; the caller may add actions before showing it.
+     */
+    QMenu* createStandardContextMenu();
+
 signals:
     void mouseWheel(QWheelEvent* ev);
     void urlsDropped(QList<QUrl> urls);
     void gotFocus();
+
+    /**
+     * @brief The user asked for the context menu; the receiver builds and shows it.
+     * @param globalPos Where to show the menu, in screen coordinates.
+     * @param pos The same point in the coordinates of this view.
+     */
+    void contextMenuRequested(const QPoint& globalPos, const QPoint& pos);
 
 protected:
     void wheelEvent(QWheelEvent* ev) override;

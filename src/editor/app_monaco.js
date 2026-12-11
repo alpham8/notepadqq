@@ -720,6 +720,128 @@ UiDriver.registerEventHandler("C_FUN_GET_BOOKMARKS", function(msg, data, prevRet
     return bookmarkedLines();
 });
 
+/* Spell checking. Misspelled words of the visible lines are decorations; words not asked about yet are queued and
+   sent in one message shortly after. The answer (C_CMD_SET_SPELLING_RESULTS) redraws the decorations. Words with
+   digits or underscores, single letters, and words with capitals after the first letter (camelCase, HTTP) are left
+   alone, as on the CodeMirror page. */
+var SPELL_WORD = /[\p{L}\p{M}\p{N}_]+(?:['’][\p{L}\p{M}\p{N}_]+)*/gu;
+var SPELL_REQUEST_DELAY_MS = 100;
+var SPELL_REQUEST_MAX_WORDS = 1000;
+var SPELL_REDRAW_DELAY_MS = 50;
+var spellCheck = {enabled: false, language: "", known: Object.create(null), queue: [], timer: null, redraw: null};
+var spellDecorations = null;
+
+function isWordToCheck(word) {
+    return word.length > 1 && !/[\p{N}_]/u.test(word) && !/\p{Lu}/u.test(word.slice(1));
+}
+
+function sendQueuedWords() {
+    spellCheck.timer = null;
+    while (spellCheck.queue.length > 0) {
+        var words = spellCheck.queue.splice(0, SPELL_REQUEST_MAX_WORDS);
+        UiDriver.sendMessage("J_EVT_SPELL_CHECK_WORDS", {language: spellCheck.language, words: words});
+    }
+}
+
+/* Queues a word met for the first time; null in known marks it as asked, so that it is sent only once. */
+function queueWord(word) {
+    spellCheck.known[word] = null;
+    spellCheck.queue.push(word);
+    if (spellCheck.timer === null)
+        spellCheck.timer = setTimeout(sendQueuedWords, SPELL_REQUEST_DELAY_MS);
+}
+
+/* Underlines the misspelled words of the visible lines and queues the ones not asked about yet. */
+function redrawSpelling() {
+    spellCheck.redraw = null;
+    if (!spellCheck.enabled) {
+        spellDecorations.clear();
+        return;
+    }
+
+    var model = editor.getModel();
+    var decorations = [];
+    editor.getVisibleRanges().forEach(function(range) {
+        for (var line = range.startLineNumber; line <= range.endLineNumber; line++) {
+            var text = model.getLineContent(line);
+            var match;
+            SPELL_WORD.lastIndex = 0;
+            while ((match = SPELL_WORD.exec(text)) !== null) {
+                var word = match[0];
+                if (!isWordToCheck(word))
+                    continue;
+                var known = spellCheck.known[word];
+                if (known === undefined)
+                    queueWord(word);
+                else if (known === false)
+                    decorations.push({range: new monaco.Range(line, match.index + 1, line, match.index + 1 + word.length),
+                                      options: {inlineClassName: "nqq-spell-error"}});
+            }
+        }
+    });
+    spellDecorations.set(decorations);
+}
+
+function scheduleSpellingRedraw() {
+    if (spellCheck.redraw === null)
+        spellCheck.redraw = setTimeout(redrawSpelling, SPELL_REDRAW_DELAY_MS);
+}
+
+/* Switches spell checking for this document; data is {enabled, language}. Another language forgets the answers. */
+UiDriver.registerEventHandler("C_CMD_SET_SPELL_CHECK", function(msg, data, prevReturn) {
+    var language = data.language || "";
+    if (language !== spellCheck.language) {
+        spellCheck.known = Object.create(null);
+        spellCheck.queue = [];
+    }
+    spellCheck.language = language;
+    spellCheck.enabled = Boolean(data.enabled) && language !== "";
+    redrawSpelling();
+});
+
+/* The answer to J_EVT_SPELL_CHECK_WORDS, or a word added to the personal dictionary: {language, misspelled, correct}. */
+UiDriver.registerEventHandler("C_CMD_SET_SPELLING_RESULTS", function(msg, data, prevReturn) {
+    if (data.language !== spellCheck.language)
+        return;
+
+    (data.misspelled || []).forEach(function(word) { spellCheck.known[word] = false; });
+    (data.correct || []).forEach(function(word) { spellCheck.known[word] = true; });
+    redrawSpelling();
+});
+
+/* The misspelled word at a point of the window (CSS pixels): {word, from: [line, ch], to: [line, ch]}, or an empty
+   object if there is none, for the context menu. */
+UiDriver.registerEventHandler("C_FUN_GET_MISSPELLED_WORD_AT", function(msg, data, prevReturn) {
+    if (!spellCheck.enabled)
+        return {};
+
+    var target = editor.getTargetAtClientPoint(data[0], data[1]);
+    if (!target || !target.position)
+        return {};
+    var position = target.position;
+    var text = editor.getModel().getLineContent(position.lineNumber);
+    var column = position.column - 1;
+    var match;
+    SPELL_WORD.lastIndex = 0;
+    while ((match = SPELL_WORD.exec(text)) !== null) {
+        var start = match.index;
+        var end = start + match[0].length;
+        if (column >= start && column <= end && spellCheck.known[match[0]] === false)
+            return {word: match[0], from: [position.lineNumber - 1, start], to: [position.lineNumber - 1, end]};
+        if (start > column)
+            break;
+    }
+    return {};
+});
+
+/* Replaces a range of the document; data is [fromLine, fromCh, toLine, toCh, text]. */
+UiDriver.registerEventHandler("C_CMD_REPLACE_RANGE", function(msg, data, prevReturn) {
+    var from = posToMonaco(data[0], data[1]);
+    var to = posToMonaco(data[2], data[3]);
+    editor.executeEdits("notepadqq", [{range: new monaco.Range(from.lineNumber, from.column, to.lineNumber, to.column),
+                                       text: data[4]}]);
+});
+
 /* A click in the glyph margin, left of the line numbers, toggles the line's bookmark. */
 function onEditorMouseDown(event) {
     if (event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN && event.event.leftButton)
@@ -844,6 +966,9 @@ $(document).ready(function () {
 
     monacoModel = editor.getModel();
     bookmarkDecorations = editor.createDecorationsCollection([]);
+    spellDecorations = editor.createDecorationsCollection([]);
+    editor.onDidScrollChange(scheduleSpellingRedraw);
+    editor.onDidChangeModelContent(scheduleSpellingRedraw);
     editor.onMouseDown(onEditorMouseDown);
 
     cleanVersionId = 0;

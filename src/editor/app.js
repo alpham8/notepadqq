@@ -1058,6 +1058,109 @@ function onGutterClick(cm, line, gutter, event) {
         selectLinesFromGutter(line, event);
 }
 
+/* Spell checking. The overlay looks at the words of the lines CodeMirror draws: a word the C++ side reported as
+   misspelled is underlined, a word not asked about yet is queued and sent in one message shortly after. The answer
+   (C_CMD_SET_SPELLING_RESULTS) redraws the overlay. Words with digits or underscores, single letters, and words with
+   capitals after the first letter (camelCase, HTTP) are left alone, so that code stays mostly clean. */
+var SPELL_WORD = /[\p{L}\p{M}\p{N}_]+(?:['’][\p{L}\p{M}\p{N}_]+)*/u;
+var SPELL_REQUEST_DELAY_MS = 100;
+var SPELL_REQUEST_MAX_WORDS = 1000;
+var spellCheck = {enabled: false, language: "", known: Object.create(null), queue: [], timer: null};
+
+function isWordToCheck(word) {
+    return word.length > 1 && !/[\p{N}_]/u.test(word) && !/\p{Lu}/u.test(word.slice(1));
+}
+
+function sendQueuedWords() {
+    spellCheck.timer = null;
+    while (spellCheck.queue.length > 0) {
+        var words = spellCheck.queue.splice(0, SPELL_REQUEST_MAX_WORDS);
+        UiDriver.sendMessage("J_EVT_SPELL_CHECK_WORDS", {language: spellCheck.language, words: words});
+    }
+}
+
+/* The overlay style of a word: "spell-error" if it is known to be misspelled. A word met for the first time is
+   queued; null in known marks it as asked, so that it is sent only once. */
+function spellingStyle(word) {
+    if (!isWordToCheck(word))
+        return null;
+
+    var known = spellCheck.known[word];
+    if (known === undefined) {
+        spellCheck.known[word] = null;
+        spellCheck.queue.push(word);
+        if (spellCheck.timer === null)
+            spellCheck.timer = setTimeout(sendQueuedWords, SPELL_REQUEST_DELAY_MS);
+    }
+    return known === false ? "spell-error" : null;
+}
+
+var spellOverlay = {
+    name: "spellcheck",
+    token: function(stream) {
+        var match = stream.match(SPELL_WORD);
+        if (match)
+            return spellingStyle(match[0]);
+        stream.next();
+        stream.eatWhile(/[^\p{L}\p{M}\p{N}_]/u);
+        return null;
+    }
+};
+
+function redrawSpelling() {
+    editor.removeOverlay(spellOverlay);
+    if (spellCheck.enabled)
+        editor.addOverlay(spellOverlay);
+}
+
+/* Switches spell checking for this document; data is {enabled, language}. Another language forgets the answers. */
+UiDriver.registerEventHandler("C_CMD_SET_SPELL_CHECK", function(msg, data, prevReturn) {
+    var language = data.language || "";
+    if (language !== spellCheck.language) {
+        spellCheck.known = Object.create(null);
+        spellCheck.queue = [];
+    }
+    spellCheck.language = language;
+    spellCheck.enabled = Boolean(data.enabled) && language !== "";
+    redrawSpelling();
+});
+
+/* The answer to J_EVT_SPELL_CHECK_WORDS, or a word added to the personal dictionary: {language, misspelled, correct}. */
+UiDriver.registerEventHandler("C_CMD_SET_SPELLING_RESULTS", function(msg, data, prevReturn) {
+    if (data.language !== spellCheck.language)
+        return;
+
+    (data.misspelled || []).forEach(function(word) { spellCheck.known[word] = false; });
+    (data.correct || []).forEach(function(word) { spellCheck.known[word] = true; });
+    redrawSpelling();
+});
+
+/* The misspelled word at a point of the window (CSS pixels): {word, from: [line, ch], to: [line, ch]}, or an empty
+   object if there is none, for the context menu. */
+UiDriver.registerEventHandler("C_FUN_GET_MISSPELLED_WORD_AT", function(msg, data, prevReturn) {
+    if (!spellCheck.enabled)
+        return {};
+
+    var pos = editor.coordsChar({left: data[0], top: data[1]}, "window");
+    var text = editor.getLine(pos.line);
+    var words = new RegExp(SPELL_WORD.source, "gu");
+    var match;
+    while ((match = words.exec(text)) !== null) {
+        var start = match.index;
+        var end = start + match[0].length;
+        if (pos.ch >= start && pos.ch <= end && spellCheck.known[match[0]] === false)
+            return {word: match[0], from: [pos.line, start], to: [pos.line, end]};
+        if (start > pos.ch)
+            break;
+    }
+    return {};
+});
+
+/* Replaces a range of the document; data is [fromLine, fromCh, toLine, toCh, text]. */
+UiDriver.registerEventHandler("C_CMD_REPLACE_RANGE", function(msg, data, prevReturn) {
+    editor.replaceRange(data[4], CodeMirror.Pos(data[0], data[1]), CodeMirror.Pos(data[2], data[3]));
+});
+
 UiDriver.registerEventHandler("C_CMD_ENABLE_MATH", function(msg, data, prevReturn) {
     require(['features/latex/latex'], function(math) {
         if (data) {

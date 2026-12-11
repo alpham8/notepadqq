@@ -13,13 +13,16 @@
 #include "include/mainwindow.h"
 #include "include/notepadqq.h"
 #include "include/nqqsettings.h"
+#include "include/spellchecker.h"
 #include "include/topeditorcontainer.h"
 #include "include/uithemepalette.h"
 #include "ui_mainwindow.h"
 
+#include <QActionGroup>
 #include <QApplication>
 #include <QClipboard>
 #include <QDialog>
+#include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPointer>
@@ -142,6 +145,69 @@ void EditorUiController::setupLanguagesMenu()
     }
 }
 
+void EditorUiController::setupSpellingMenu()
+{
+    m_spellingLanguages = new QActionGroup(&m_window);
+    m_spellingLanguages->setExclusive(true);
+    const QStringList languages = SpellChecker::shared().availableLanguages();
+    for (const QString& language : languages) {
+        auto* action = new QAction(spellingLanguageName(language), m_spellingLanguages);
+        action->setObjectName(language);
+        action->setCheckable(true);
+        connect(action, &QAction::triggered, this, [this, language] { setSpellCheckLanguage(language); });
+        m_ui.menuSpelling_Language->addAction(action);
+    }
+
+    if (languages.isEmpty()) {
+        QAction* none = m_ui.menuSpelling_Language->addAction(m_window.tr("No Dictionaries Installed"));
+        none->setEnabled(false);
+        m_ui.actionSpell_Check->setEnabled(false);
+        m_ui.actionSpell_Check->setToolTip(m_window.tr("Install Hunspell dictionaries to check spelling"));
+    }
+    refreshSpellCheckMenu(currentEditor());
+}
+
+void EditorUiController::setSpellCheckEnabled(bool enabled)
+{
+    Editor* editor = currentEditor();
+    const QString language = editor->spellCheckLanguage().isEmpty()
+                                 ? SpellChecker::shared().defaultLanguage(m_settings.General.getSpellCheckLanguage())
+                                 : editor->spellCheckLanguage();
+    editor->setSpellCheck(enabled, language);
+    m_settings.General.setSpellCheck(enabled);
+    refreshSpellCheckMenu(editor);
+}
+
+void EditorUiController::setSpellCheckLanguage(const QString& language)
+{
+    Editor* editor = currentEditor();
+    editor->setSpellCheck(true, language);
+    m_settings.General.setSpellCheck(true);
+    m_settings.General.setSpellCheckLanguage(language);
+    refreshSpellCheckMenu(editor);
+}
+
+void EditorUiController::refreshSpellCheckMenu(Editor* editor)
+{
+    if (m_spellingLanguages == nullptr || editor == nullptr)
+        return;
+
+    m_ui.actionSpell_Check->setChecked(editor->isSpellCheckEnabled());
+    const QList<QAction*> actions = m_spellingLanguages->actions();
+    for (QAction* action : actions)
+        action->setChecked(action->objectName() == editor->spellCheckLanguage());
+}
+
+QString EditorUiController::spellingLanguageName(const QString& language)
+{
+    const QLocale locale(language);
+    QString name = locale.nativeLanguageName();
+    if (locale.language() == QLocale::C || name.isEmpty())
+        return language;
+    name[0] = name[0].toUpper();
+    return QStringLiteral("%1 (%2)").arg(name, language);
+}
+
 Editor* EditorUiController::currentEditor() const
 { return m_editorContainer.currentTabWidget()->currentEditor(); }
 
@@ -186,10 +252,13 @@ void EditorUiController::connectEditor(EditorTabWidget* tabWidget, int tab)
     connect(editor, &Editor::shortcutPressed, this, &EditorUiController::triggerActionFor);
     connect(editor, &Editor::pageRestoredAfterCrash, this, [this, editor] {
         applyEditorSettings(editor);
+        editor->setSpellCheck(editor->isSpellCheckEnabled(), editor->spellCheckLanguage());
         m_window.m_documentController->restoreDocumentAfterCrash(editor);
     });
 
     applyEditorSettings(editor);
+    editor->setSpellCheck(m_settings.General.getSpellCheck(),
+        SpellChecker::shared().defaultLanguage(m_settings.General.getSpellCheckLanguage()));
 }
 
 void EditorUiController::applyEditorSettings(Editor* editor)
@@ -297,6 +366,8 @@ void EditorUiController::refreshCurrentEditor(Editor* editor)
         m_ui.actionIndentation_Custom->setChecked(true);
     else
         m_ui.actionIndentation_Default_Settings->setChecked(true);
+
+    refreshSpellCheckMenu(editor);
 }
 
 void EditorUiController::refreshCursorInfo(const QMap<QString, QVariant>& data)

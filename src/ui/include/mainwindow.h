@@ -267,6 +267,9 @@ private slots:
 
     /** Shows or hides the column rulers in every editor of the window and remembers the choice. */
     void on_actionShow_Column_Ruler_toggled(bool on);
+
+    /** Switches spell checking of the current document; new documents follow the choice. */
+    void on_actionSpell_Check_triggered(bool on);
     void on_actionToggle_To_Former_Tab_triggered();
 
     /** Opens the file of the tab closed last in this window again. */

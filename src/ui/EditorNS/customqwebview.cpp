@@ -57,17 +57,20 @@ void CustomQWebView::focusInEvent(QFocusEvent* event)
     emit gotFocus();
 }
 
-void CustomQWebView::contextMenuEvent(QContextMenuEvent* event)
+QMenu* CustomQWebView::createStandardContextMenu()
 {
     QMenu* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
 
     menu->insertAction(nullptr, page()->action(QWebEnginePage::Cut));
     menu->insertAction(nullptr, page()->action(QWebEnginePage::Copy));
     menu->insertAction(nullptr, page()->action(QWebEnginePage::Paste));
     menu->insertAction(nullptr, page()->action(QWebEnginePage::SelectAll));
-
-    menu->popup(event->globalPos());
+    return menu;
 }
+
+void CustomQWebView::contextMenuEvent(QContextMenuEvent* event)
+{ emit contextMenuRequested(event->globalPos(), event->pos()); }
 
 bool EditorNS::CustomQWebView::eventFilter(QObject* obj, QEvent* ev)
 {
