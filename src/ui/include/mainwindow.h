@@ -235,6 +235,16 @@ private slots:
     void on_actionSpace_to_TAB_Leading_triggered();
     void on_editorUrlsDropped(QList<QUrl> urls);
     void on_actionGo_to_Line_triggered();
+
+    /** Sets or removes the bookmark on the cursor line; bookmarks show left of the line numbers. */
+    void on_actionToggle_Bookmark_triggered();
+
+    /** Moves the cursor to the next or previous bookmarked line, wrapping around the document. */
+    void on_actionNext_Bookmark_triggered();
+    void on_actionPrevious_Bookmark_triggered();
+
+    /** Removes all bookmarks of the current document. */
+    void on_actionClear_All_Bookmarks_triggered();
     void on_actionInstall_Extension_triggered();
     void on_actionFull_Screen_toggled(bool on);
     void on_actionShow_End_of_Line_triggered(bool on);

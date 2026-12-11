@@ -1130,6 +1130,18 @@ void MainWindow::on_actionSpace_to_TAB_Leading_triggered()
 void MainWindow::on_actionGo_to_Line_triggered()
 { m_editorUiController->goToLine(); }
 
+void MainWindow::on_actionToggle_Bookmark_triggered()
+{ currentEditor()->runBookmarkCommand(Editor::BookmarkCommand::Toggle); }
+
+void MainWindow::on_actionNext_Bookmark_triggered()
+{ currentEditor()->runBookmarkCommand(Editor::BookmarkCommand::Next); }
+
+void MainWindow::on_actionPrevious_Bookmark_triggered()
+{ currentEditor()->runBookmarkCommand(Editor::BookmarkCommand::Previous); }
+
+void MainWindow::on_actionClear_All_Bookmarks_triggered()
+{ currentEditor()->runBookmarkCommand(Editor::BookmarkCommand::ClearAll); }
+
 void MainWindow::on_actionInstall_Extension_triggered()
 {
     // See https://github.com/notepadqq/notepadqq/issues/654

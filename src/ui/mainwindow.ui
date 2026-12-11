@@ -188,8 +188,19 @@
     <addaction name="actionFind_Previous"/>
     <addaction name="separator"/>
     <addaction name="actionReplace"/>
+    <widget class="QMenu" name="menuBookmarks">
+     <property name="title">
+      <string>&amp;Bookmarks</string>
+     </property>
+     <addaction name="actionToggle_Bookmark"/>
+     <addaction name="actionNext_Bookmark"/>
+     <addaction name="actionPrevious_Bookmark"/>
+     <addaction name="separator"/>
+     <addaction name="actionClear_All_Bookmarks"/>
+    </widget>
     <addaction name="separator"/>
     <addaction name="actionGo_to_Line"/>
+    <addaction name="menuBookmarks"/>
    </widget>
    <widget class="QMenu" name="menu_View">
     <property name="title">
@@ -1171,6 +1182,38 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+G</string>
+   </property>
+  </action>
+  <action name="actionToggle_Bookmark">
+   <property name="text">
+    <string>&amp;Toggle Bookmark</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+F2</string>
+   </property>
+  </action>
+  <action name="actionNext_Bookmark">
+   <property name="text">
+    <string>&amp;Next Bookmark</string>
+   </property>
+   <property name="shortcut">
+    <string>F2</string>
+   </property>
+  </action>
+  <action name="actionPrevious_Bookmark">
+   <property name="text">
+    <string>&amp;Previous Bookmark</string>
+   </property>
+   <property name="shortcut">
+    <string>Shift+F2</string>
+   </property>
+  </action>
+  <action name="actionClear_All_Bookmarks">
+   <property name="text">
+    <string>&amp;Clear All Bookmarks</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Shift+F2</string>
    </property>
   </action>
   <action name="actionInstall_Extension">

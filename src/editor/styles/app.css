@@ -50,6 +50,21 @@ body {
     cursor: default;
 }
 
+.CodeMirror .nqq-bookmarks {
+    width: 1em;
+}
+
+.nqq-bookmark,
+.nqq-bookmark-glyph::before {
+    margin: 0.3em auto 0;
+    border-radius: 50%;
+    height: 0.7em;
+    width: 0.7em;
+    display: block;
+    background: #2f6fd6;
+    content: "";
+}
+
 .editor.show-tabs .cm-tab {
     content: "\2192";
 }

@@ -189,6 +189,7 @@ private Q_SLOTS:
     void searchPlainText_handlesContentEndingInLf();
     void searchResultDetectsChangedContent();
     void deferredPageStateStandsInForThePage();
+    void deferredPageStateKeepsBookmarks();
     void columnRulersKeepValidColumns_data();
     void columnRulersKeepValidColumns();
     void formatJsonIndentsAndKeepsOrder_data();
@@ -1674,6 +1675,48 @@ void CppCorrectnessTest::deferredPageStateStandsInForThePage()
             "C_CMD_SET_INDENTATION_MODE",
             "C_CMD_MARK_DIRTY"}));
     QVERIFY(state.takeCommands().isEmpty());
+}
+
+// Ensures the stand-in for a page that is not loaded yet keeps bookmarks as the page does: a session gives them back
+// before the tab is shown, F2 and Shift+F2 move the cursor between them with wrapping, and new text drops them.
+void CppCorrectnessTest::deferredPageStateKeepsBookmarks()
+{
+    EditorNS::DeferredPageState state;
+    const auto bookmarks = [&state] { return state.answer("C_FUN_GET_BOOKMARKS"); };
+    const auto cursor = [&state] { return state.answer("C_FUN_GET_CURSOR"); };
+
+    // Five lines; the session's line 9 lies past the end and its line 3 comes twice, as the page would drop both.
+    state.record("C_CMD_SET_VALUE", QString("a\nb\nc\nd\ne"));
+    state.record("C_CMD_SET_BOOKMARKS", QVariantList{3, 1, 9, 3});
+    QCOMPARE(bookmarks(), std::optional<QVariant>(QVariantList({1, 3})));
+
+    // Toggling on line 4 adds it in order; toggling on line 1 removes that one.
+    state.record("C_CMD_SET_CURSOR", QVariantList{4, 0});
+    state.record("C_CMD_TOGGLE_BOOKMARK", QVariant());
+    QCOMPARE(bookmarks(), std::optional<QVariant>(QVariantList({1, 3, 4})));
+    state.record("C_CMD_SET_CURSOR", QVariantList{1, 0});
+    state.record("C_CMD_TOGGLE_BOOKMARK", QVariant());
+    QCOMPARE(bookmarks(), std::optional<QVariant>(QVariantList({3, 4})));
+
+    // From line 1, "next" goes to 3, then 4, then wraps to 3; "previous" from 3 wraps to 4.
+    state.record("C_CMD_NEXT_BOOKMARK", QVariant());
+    QCOMPARE(cursor(), std::optional<QVariant>(QVariantList({3, 0})));
+    state.record("C_CMD_NEXT_BOOKMARK", QVariant());
+    QCOMPARE(cursor(), std::optional<QVariant>(QVariantList({4, 0})));
+    state.record("C_CMD_NEXT_BOOKMARK", QVariant());
+    QCOMPARE(cursor(), std::optional<QVariant>(QVariantList({3, 0})));
+    state.record("C_CMD_PREVIOUS_BOOKMARK", QVariant());
+    QCOMPARE(cursor(), std::optional<QVariant>(QVariantList({4, 0})));
+
+    state.record("C_CMD_CLEAR_BOOKMARKS", QVariant());
+    QCOMPARE(bookmarks(), std::optional<QVariant>(QVariantList()));
+
+    // Without bookmarks, "next" leaves the cursor where it is; new text starts without bookmarks.
+    state.record("C_CMD_NEXT_BOOKMARK", QVariant());
+    QCOMPARE(cursor(), std::optional<QVariant>(QVariantList({4, 0})));
+    state.record("C_CMD_SET_BOOKMARKS", QVariantList{0});
+    state.record("C_CMD_SET_VALUE", QString("new"));
+    QCOMPARE(bookmarks(), std::optional<QVariant>(QVariantList()));
 }
 
 void CppCorrectnessTest::columnRulersKeepValidColumns_data()

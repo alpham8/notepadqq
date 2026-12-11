@@ -295,8 +295,12 @@ QtPromise::QPromise<bool> DocEngine::prepareReload(
             state->scrollPosition = scrollPosition;
             return editor ? editor->cursorPositionP() : QtPromise::QPromise<QPair<int, int>>::reject(0);
         })
-        .then([self, editor, fileName, askBeforeDiscarding, state](const QPair<int, int>& cursorPosition) {
+        .then([editor, state](const QPair<int, int>& cursorPosition) {
             state->cursorPosition = cursorPosition;
+            return editor ? editor->bookmarksP() : QtPromise::QPromise<QList<int>>::reject(0);
+        })
+        .then([self, editor, fileName, askBeforeDiscarding, state](const QList<int>& bookmarks) {
+            state->bookmarks = bookmarks;
             if (!askBeforeDiscarding || !editor)
                 return QtPromise::QPromise<bool>::resolve(!editor.isNull());
 
@@ -504,6 +508,7 @@ QList<std::pair<Editor*, QtPromise::QPromise<Editor*>>> DocEngine::loadDocuments
                             // In case of reload, restore cursor, scroll position, language
                             editor->setScrollPosition(reloadState->scrollPosition);
                             editor->setCursorPosition(reloadState->cursorPosition);
+                            editor->setBookmarks(reloadState->bookmarks);
                             editor->setLanguage(reloadState->language);
 
                             editor->setFileOnDiskChanged(false);
@@ -681,6 +686,7 @@ QtPromise::QPromise<void> DocEngine::loadDocuments(const DocEngine::DocumentLoad
                 if (isAlreadyOpen) {
                     editor->setScrollPosition(reloadState->scrollPosition);
                     editor->setCursorPosition(reloadState->cursorPosition);
+                    editor->setBookmarks(reloadState->bookmarks);
                     editor->setLanguage(reloadState->language);
                 }
 
@@ -887,6 +893,10 @@ QtPromise::QPromise<void> DocEngine::reinterpretEncoding(Editor* editor, QTextCo
         })
         .then([guarded, view](const QPair<int, int>& cursorPosition) {
             view->cursorPosition = cursorPosition;
+            return guarded ? guarded->bookmarksP() : QtPromise::QPromise<QList<int>>::reject(0);
+        })
+        .then([guarded, view](const QList<int>& bookmarks) {
+            view->bookmarks = bookmarks;
             return guarded ? guarded->valueP() : QtPromise::QPromise<QString>::reject(0);
         })
         .then([guarded, view, oldCodec, codec, bom](const QString& text) {
@@ -900,6 +910,7 @@ QtPromise::QPromise<void> DocEngine::reinterpretEncoding(Editor* editor, QTextCo
 
             guarded->setScrollPosition(view->scrollPosition);
             guarded->setCursorPosition(view->cursorPosition);
+            guarded->setBookmarks(view->bookmarks);
         })
         .fail([]() {});
 }

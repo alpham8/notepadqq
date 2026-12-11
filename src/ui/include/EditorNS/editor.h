@@ -310,6 +310,35 @@ public:
     QtPromise::QPromise<QPair<int, int>> scrollPositionP();
     void setScrollPosition(const int left, const int top);
     void setScrollPosition(const QPair<int, int>& position);
+
+    /** The bookmark commands of Search → Bookmarks. */
+    enum class BookmarkCommand {
+        Toggle,   ///< Sets or removes the bookmark on the cursor line.
+        Next,     ///< Moves the cursor to the next bookmarked line, wrapping to the first.
+        Previous, ///< Moves the cursor to the previous bookmarked line, wrapping to the last.
+        ClearAll, ///< Removes all bookmarks.
+    };
+
+    /**
+     * @brief Runs a bookmark command. Unlike sendMessage(), it does not load a deferred page: the deferred state
+     *        follows the command, so that a session saved meanwhile has the right bookmarks.
+     * @param command What to do.
+     */
+    void runBookmarkCommand(BookmarkCommand command);
+
+    /**
+     * @brief Asks the editor page for the bookmarked lines without waiting for the answer.
+     * @return Settles with the 0-based line numbers in ascending order, empty if there are none; rejected if the page
+     *         does not answer in time or the editor is destroyed first.
+     */
+    QtPromise::QPromise<QList<int>> bookmarksP();
+
+    /**
+     * @brief Replaces the document's bookmarks, as when a session or a reloaded file gives them back.
+     * @param lines 0-based line numbers; lines past the end of the document are left out.
+     */
+    void setBookmarks(const QList<int>& lines);
+
     QString endOfLineSequence() const;
     void setEndOfLineSequence(const QString& endOfLineSequence);
 
