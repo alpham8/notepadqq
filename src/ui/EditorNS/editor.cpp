@@ -5,8 +5,10 @@
 #include "include/EditorNS/editorpage.h"
 #include "include/notepadqq.h"
 #include "include/nqqsettings.h"
+#include "include/spellchecker.h"
 
 #include <QDir>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QShowEvent>
@@ -25,6 +27,8 @@ constexpr std::chrono::seconds kEditorReplyTimeout{10};
 // How long a request may wait for the page to load. Loading normally takes well under a second, but can take
 // much longer on a busy system; this only bounds a page that never becomes ready.
 constexpr std::chrono::minutes kEditorReadyTimeout{2};
+// How many corrections the context menu offers for a misspelled word.
+constexpr int kMaxSpellingSuggestions = 5;
 
 QColor colorFromRgb(const QVariant& rgb)
 {
@@ -136,6 +140,12 @@ void Editor::fullConstructor(const Theme& theme, PageLoad pageLoad)
     connect(m_webView, &CustomQWebView::mouseWheel, this, &Editor::mouseWheel);
     connect(m_webView, &CustomQWebView::urlsDropped, this, &Editor::urlsDropped);
     connect(m_webView, &CustomQWebView::gotFocus, this, &Editor::gotFocus);
+    connect(m_webView, &CustomQWebView::contextMenuRequested, this, &Editor::showContextMenu);
+    connect(&SpellChecker::shared(), &SpellChecker::personalDictionaryChanged, this, [this](const QString& word) {
+        if (m_spellCheckEnabled)
+            asyncSendMessageWithResultP("C_CMD_SET_SPELLING_RESULTS",
+                QVariantMap{{"language", m_spellCheckLanguage}, {"correct", QVariantList{word}}});
+    });
     setLanguage(nullptr);
 }
 
@@ -289,6 +299,8 @@ void Editor::on_proxyMessageReceived(QString msg, QVariant data)
                 colorFromRgb(colors.value("link"))});
         } else if (msg == "J_EVT_SHORTCUT") {
             emit shortcutPressed(QKeySequence::fromString(data.toString(), QKeySequence::PortableText));
+        } else if (msg == "J_EVT_SPELL_CHECK_WORDS") {
+            checkSpelling(data.toMap());
         }
     });
 }
@@ -757,6 +769,114 @@ void Editor::runBookmarkCommand(BookmarkCommand command)
         asyncSendMessageWithResultP("C_CMD_CLEAR_BOOKMARKS");
         break;
     }
+}
+
+void Editor::setSpellCheck(bool enabled, const QString& language)
+{
+    m_spellCheckEnabled = enabled;
+    m_spellCheckLanguage = language;
+    asyncSendMessageWithResultP("C_CMD_SET_SPELL_CHECK", QVariantMap{{"enabled", enabled}, {"language", language}});
+}
+
+bool Editor::isSpellCheckEnabled() const
+{ return m_spellCheckEnabled; }
+
+QString Editor::spellCheckLanguage() const
+{ return m_spellCheckLanguage; }
+
+QtPromise::QPromise<Editor::MisspelledWord> Editor::misspelledWordAtP(const QPointF& pagePoint)
+{
+    return asyncSendMessageWithResultP("C_FUN_GET_MISSPELLED_WORD_AT", QVariantList{pagePoint.x(), pagePoint.y()})
+        .then([](const QVariant& v) {
+            const QVariantMap answer = v.toMap();
+            const QVariantList from = answer.value("from").toList();
+            const QVariantList to = answer.value("to").toList();
+            MisspelledWord word;
+            if (from.size() < 2 || to.size() < 2)
+                return word;
+            word.word = answer.value("word").toString();
+            word.fromLine = from[0].toInt();
+            word.fromColumn = from[1].toInt();
+            word.toLine = to[0].toInt();
+            word.toColumn = to[1].toInt();
+            return word;
+        });
+}
+
+void Editor::replaceWord(const MisspelledWord& word, const QString& replacement)
+{
+    asyncSendMessageWithResultP(
+        "C_CMD_REPLACE_RANGE", QVariantList{word.fromLine, word.fromColumn, word.toLine, word.toColumn, replacement});
+}
+
+void Editor::checkSpelling(const QVariantMap& request)
+{
+    const QString language = request.value("language").toString();
+    const QVariantList words = request.value("words").toList();
+    SpellChecker& checker = SpellChecker::shared();
+    QVariantList misspelled;
+    QVariantList correct;
+    for (const QVariant& word : words) {
+        const QString text = word.toString();
+        if (checker.isCorrect(language, text))
+            correct.append(text);
+        else
+            misspelled.append(text);
+    }
+    asyncSendMessageWithResultP("C_CMD_SET_SPELLING_RESULTS",
+        QVariantMap{{"language", language}, {"misspelled", misspelled}, {"correct", correct}});
+}
+
+void Editor::showContextMenu(const QPoint& globalPos, const QPoint& pos)
+{
+    if (!m_spellCheckEnabled) {
+        popupContextMenu(globalPos, MisspelledWord());
+        return;
+    }
+
+    QPointer<Editor> self = this;
+    misspelledWordAtP(QPointF(pos) / m_webView->zoomFactor())
+        .then([self, globalPos](const MisspelledWord& word) {
+            if (Editor* editor = self.data())
+                editor->popupContextMenu(globalPos, word);
+        })
+        .fail([self, globalPos]() {
+            if (Editor* editor = self.data())
+                editor->popupContextMenu(globalPos, MisspelledWord());
+        });
+}
+
+void Editor::popupContextMenu(const QPoint& globalPos, const MisspelledWord& word)
+{
+    QMenu* menu = m_webView->createStandardContextMenu();
+    if (!word.word.isEmpty())
+        addSpellingActions(menu, word);
+    menu->popup(globalPos);
+}
+
+void Editor::addSpellingActions(QMenu* menu, const MisspelledWord& word)
+{
+    QAction* first = menu->actions().value(0);
+    const QStringList suggestions =
+        SpellChecker::shared().suggestions(m_spellCheckLanguage, word.word, kMaxSpellingSuggestions);
+    for (const QString& suggestion : suggestions) {
+        // An ampersand would otherwise mark a mnemonic.
+        auto* action = new QAction(QString(suggestion).replace('&', QLatin1String("&&")), menu);
+        connect(action, &QAction::triggered, this, [this, word, suggestion] { replaceWord(word, suggestion); });
+        menu->insertAction(first, action);
+    }
+    if (suggestions.isEmpty()) {
+        auto* none = new QAction(tr("No Suggestions"), menu);
+        none->setEnabled(false);
+        menu->insertAction(first, none);
+    }
+
+    auto* add =
+        new QAction(tr("Add \"%1\" to Dictionary").arg(QString(word.word).replace('&', QLatin1String("&&"))), menu);
+    connect(
+        add, &QAction::triggered, this, [added = word.word] { SpellChecker::shared().addToPersonalDictionary(added); });
+    menu->insertAction(first, add);
+    menu->insertSeparator(first);
 }
 
 void Editor::setBookmarks(const QList<int>& lines)

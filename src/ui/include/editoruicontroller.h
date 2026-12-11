@@ -18,6 +18,7 @@ class DocEngine;
 class EditorTabWidget;
 class MainWindow;
 class NqqSettings;
+class QActionGroup;
 class QTextCodec;
 class TopEditorContainer;
 class QWheelEvent;
@@ -52,6 +53,25 @@ public:
 
     /// Populates the Language menu and binds each language action to the active editor.
     void setupLanguagesMenu();
+
+    /**
+     * @brief Fills View → Spelling Language with the installed dictionaries. Without any dictionary it says so, and
+     *        View → Spell Check is disabled.
+     */
+    void setupSpellingMenu();
+
+    /**
+     * @brief Switches spell checking of the current document, and remembers the choice for new documents.
+     * @param enabled Whether to check.
+     */
+    void setSpellCheckEnabled(bool enabled);
+
+    /**
+     * @brief Checks the current document in another language, switching checking on, and remembers the language for
+     *        new documents.
+     * @param language Dictionary name, such as "de_DE".
+     */
+    void setSpellCheckLanguage(const QString& language);
 
     /// Returns the active editor in the active editor pane.
     EditorNS::Editor* currentEditor() const;
@@ -232,6 +252,18 @@ public:
 
 private:
     /**
+     * @brief Shows in the View menu whether and in which language an editor is spell checked.
+     * @param editor The current editor.
+     */
+    void refreshSpellCheckMenu(EditorNS::Editor* editor);
+
+    /**
+     * @brief The menu text of a dictionary, such as "Deutsch (de_DE)".
+     * @param language Dictionary name; shown as it is if it names no language Qt knows.
+     */
+    static QString spellingLanguageName(const QString& language);
+
+    /**
      * @brief The columns of the rulers of an editor: the line length of its .editorconfig if there is one, else the
      *        columns of the preferences.
      * @param editor The editor.
@@ -285,6 +317,8 @@ private:
     QPair<int, int> m_beginSelectPosition;
     bool m_beginSelectPositionSet = false;
     QList<QKeySequence> m_forwardedShortcuts;
+    /** The language actions of View → Spelling Language, named after their dictionary; null before setup. */
+    QActionGroup* m_spellingLanguages = nullptr;
 };
 
 #endif // EDITORUICONTROLLER_H

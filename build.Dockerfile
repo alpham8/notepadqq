@@ -27,7 +27,8 @@ RUN apt-get -qq update && apt-get --no-install-recommends -y install \
     qt6-webengine-dev \
     qt6-l10n-tools \
     libuchardet-dev \
-    libeditorconfig-dev
+    libeditorconfig-dev \
+    libhunspell-dev
 
 COPY . /app/
 WORKDIR /app/

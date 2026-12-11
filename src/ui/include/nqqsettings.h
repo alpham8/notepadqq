@@ -110,6 +110,10 @@ public:
     NQQ_SETTING(ShowIndentGuides, bool, true)
     NQQ_SETTING(ShowWrapSymbol, bool, false)
     NQQ_SETTING(ShowColumnRulers, bool, false)
+    // Whether new documents are spell checked, and in which language (a dictionary name such as "de_DE"); both follow
+    // the last choice in the View menu.
+    NQQ_SETTING(SpellCheck, bool, false)
+    NQQ_SETTING(SpellCheckLanguage, QString, "")
     // Reload a file changed on disk without asking, unless its tab has unsaved changes.
     NQQ_SETTING(ReloadChangedFiles, bool, false)
     NQQ_SETTING(UseNativeFilePicker, bool, true)

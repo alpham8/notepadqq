@@ -339,6 +339,43 @@ public:
      */
     void setBookmarks(const QList<int>& lines);
 
+    /** A misspelled word of the document, as the page reports it for the context menu. */
+    struct MisspelledWord {
+        QString word; ///< The word; empty if there is none.
+        int fromLine = 0;
+        int fromColumn = 0;
+        int toLine = 0;
+        int toColumn = 0;
+    };
+
+    /**
+     * @brief Switches spell checking of this document. The page then underlines misspelled words of the lines it
+     *        shows, checked with SpellChecker::shared().
+     * @param enabled Whether to check.
+     * @param language Dictionary to check with, such as "en_US"; checking stays off without one.
+     */
+    void setSpellCheck(bool enabled, const QString& language);
+
+    /** Whether spell checking is switched on for this document; see setSpellCheck(). */
+    bool isSpellCheckEnabled() const;
+
+    /** The dictionary this document is checked with; empty if none was set. */
+    QString spellCheckLanguage() const;
+
+    /**
+     * @brief Asks the page for the misspelled word at a point, for the context menu.
+     * @param pagePoint Point in the page's CSS pixels, relative to the editor view.
+     * @return Settles with the word and its range; the word is empty if there is none there or checking is off.
+     */
+    QtPromise::QPromise<MisspelledWord> misspelledWordAtP(const QPointF& pagePoint);
+
+    /**
+     * @brief Replaces a misspelled word, as choosing a suggestion of the context menu does.
+     * @param word The word with its range, from misspelledWordAtP().
+     * @param replacement Text to put in its place.
+     */
+    void replaceWord(const MisspelledWord& word, const QString& replacement);
+
     QString endOfLineSequence() const;
     void setEndOfLineSequence(const QString& endOfLineSequence);
 
@@ -407,6 +444,25 @@ public:
     QtPromise::QPromise<int> lineCount();
 
 private:
+    /**
+     * @brief Answers the page's J_EVT_SPELL_CHECK_WORDS: checks the words and sends back which are misspelled.
+     * @param request {language, words} as the page sends it.
+     */
+    void checkSpelling(const QVariantMap& request);
+
+    /**
+     * @brief Shows the context menu; on a misspelled word with suggestions and "Add to Dictionary" first.
+     * @param globalPos Where to show it, in screen coordinates.
+     * @param pos The same point in the coordinates of the web view.
+     */
+    void showContextMenu(const QPoint& globalPos, const QPoint& pos);
+
+    /** Shows the standard context menu, with the spelling actions for the word unless it is empty. */
+    void popupContextMenu(const QPoint& globalPos, const MisspelledWord& word);
+
+    /** Puts suggestions and "Add to Dictionary" for a misspelled word at the top of a menu. */
+    void addSpellingActions(QMenu* menu, const MisspelledWord& word);
+
     /**
      * @brief Puts the editor's look back after printToPdf() has printed it: the normal style, the given stylesheet
      *        and background, the configured theme and line wrapping.
@@ -610,6 +666,8 @@ private:
     QTextCodec* m_codec = QTextCodec::codecForName("UTF-8");
     bool m_bom = false;
     bool m_customIndentationMode = false;
+    bool m_spellCheckEnabled = false;
+    QString m_spellCheckLanguage;
     int m_maxLineLength = 0;
     const Language* m_currentLanguage = nullptr;
 

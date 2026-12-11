@@ -227,6 +227,11 @@
      <addaction name="actionZoom_Out"/>
      <addaction name="actionRestore_Default_Zoom"/>
     </widget>
+    <widget class="QMenu" name="menuSpelling_Language">
+     <property name="title">
+      <string>Spelling &amp;Language</string>
+     </property>
+    </widget>
     <widget class="QMenu" name="menuMove_Clone_Current_Document">
      <property name="title">
       <string>&amp;Move/Clone Current Document</string>
@@ -242,6 +247,8 @@
     <addaction name="menuMove_Clone_Current_Document"/>
     <addaction name="actionWord_wrap"/>
     <addaction name="actionMath_Rendering"/>
+    <addaction name="actionSpell_Check"/>
+    <addaction name="menuSpelling_Language"/>
     <addaction name="actionToggle_To_Former_Tab"/>
     <addaction name="actionMove_Tab_Left"/>
     <addaction name="actionMove_Tab_Right"/>
@@ -603,6 +610,17 @@
    </property>
    <property name="toolTip">
     <string>Show a vertical line at the columns set in the preferences</string>
+   </property>
+  </action>
+  <action name="actionSpell_Check">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Spell Chec&amp;k</string>
+   </property>
+   <property name="toolTip">
+    <string>Underline misspelled words of this document</string>
    </property>
   </action>
   <action name="actionWord_wrap">

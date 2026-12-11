@@ -111,6 +111,7 @@ MainWindow::MainWindow(const QString& workingDirectory, const QStringList& argum
     loadToolBar();
 
     setupLanguagesMenu();
+    m_editorUiController->setupSpellingMenu();
 
     // Registers all actions so that NqqSettings knows their default and current shortcuts.
     const QList<QAction*> allActions = getActions();
@@ -353,6 +354,9 @@ void MainWindow::on_actionShow_Wrap_Symbol_toggled(bool on)
 
 void MainWindow::on_actionShow_Column_Ruler_toggled(bool on)
 { m_editorUiController->setColumnRulersVisible(on); }
+
+void MainWindow::on_actionSpell_Check_triggered(bool on)
+{ m_editorUiController->setSpellCheckEnabled(on); }
 
 void MainWindow::applyColumnRulerSettings()
 { m_editorUiController->setColumnRulersVisible(ui->actionShow_Column_Ruler->isChecked()); }

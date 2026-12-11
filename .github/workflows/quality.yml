@@ -82,14 +82,14 @@ jobs:
         shell: bash
         run: |
           brew update
-          brew install cmake ninja qt@6 uchardet editorconfig
+          brew install cmake ninja qt@6 uchardet editorconfig hunspell
 
       - name: Configure macOS Qt environment
         if: runner.os == 'macOS'
         shell: bash
         run: |
           echo "CMAKE_PREFIX_PATH=$(brew --prefix qt@6)" >> "$GITHUB_ENV"
-          echo "PKG_CONFIG_PATH=$(brew --prefix uchardet)/lib/pkgconfig:$(brew --prefix editorconfig)/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$(brew --prefix uchardet)/lib/pkgconfig:$(brew --prefix editorconfig)/lib/pkgconfig:$(brew --prefix hunspell)/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
 
       - name: Select Clang
         if: matrix.compiler == 'clang'

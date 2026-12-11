@@ -22,6 +22,7 @@
 #include "include/localsockethelpers.h"
 #include "include/notepadqq.h"
 #include "include/printoutput.h"
+#include "include/spellchecker.h"
 #include "include/uithemepalette.h"
 
 #include <QDBusConnection>
@@ -39,6 +40,7 @@
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTextCodec>
 #include <QThread>
 #include <QTimer>
 #include <QtTest>
@@ -200,6 +202,9 @@ private Q_SLOTS:
     void editorConfigPropertiesAreMapped();
     void editorConfigIsReadForAFile_data();
     void editorConfigIsReadForAFile();
+    void spellCheckerFindsInstalledDictionaries();
+    void spellCheckerChecksAndSuggests();
+    void spellCheckerKeepsPersonalWords();
     void malformedEditorConfigIsIgnored();
     void unescapeKeepsUnknownEscapes_data();
     void unescapeKeepsUnknownEscapes();
@@ -1921,6 +1926,115 @@ void CppCorrectnessTest::editorConfigIsReadForAFile()
     QCOMPARE(properties.indentWithTabs, tabs);
     QCOMPARE(properties.indentSize, size);
     QCOMPARE(properties.insertFinalNewline, finalNewline);
+}
+
+// Writes a Hunspell dictionary, <language>.aff and <language>.dic, into a directory. The affix file declares the
+// encoding and the letters to try for suggestions; the word list is encoded in that encoding, as Hunspell expects.
+static bool writeDictionary(
+    const QString& directory, const QString& language, const QByteArray& encoding, const QStringList& words)
+{
+    QFile affix(QDir(directory).filePath(language + ".aff"));
+    QFile list(QDir(directory).filePath(language + ".dic"));
+    QTextCodec* codec = QTextCodec::codecForName(encoding);
+    if (codec == nullptr || !affix.open(QIODevice::WriteOnly) || !list.open(QIODevice::WriteOnly))
+        return false;
+    affix.write("SET " + encoding + "\nTRY esianrtolcdugmphbyfvkwz\n");
+    list.write(QByteArray::number(words.size()) + "\n");
+    for (const QString& word : words)
+        list.write(codec->fromUnicode(word) + "\n");
+    return true;
+}
+
+// Ensures dictionaries are found in the search directories: a language needs both files, the first directory that
+// has a language wins, and each language is listed once and sorted. The default language prefers the user's last
+// choice and falls back to an installed one.
+void CppCorrectnessTest::spellCheckerFindsInstalledDictionaries()
+{
+    QTemporaryDir first;
+    QTemporaryDir second;
+    QVERIFY(first.isValid() && second.isValid());
+    QVERIFY(writeDictionary(first.path(), "zz_ZZ", "UTF-8", {"zed"}));
+    QVERIFY(writeDictionary(second.path(), "zz_ZZ", "UTF-8", {"other"}));
+    QVERIFY(writeDictionary(second.path(), "xx_XX", "UTF-8", {"ex"}));
+    // A word list without an affix file is no dictionary.
+    QFile lonely(QDir(first.path()).filePath("yy_YY.dic"));
+    QVERIFY(lonely.open(QIODevice::WriteOnly));
+    lonely.close();
+
+    SpellChecker checker({first.path(), second.path(), first.filePath("missing")}, first.filePath("words.txt"));
+    QCOMPARE(checker.availableLanguages(), QStringList({"xx_XX", "zz_ZZ"}));
+    // zz_ZZ comes from the first directory, which knows "zed" but not "other".
+    QVERIFY(checker.isCorrect("zz_ZZ", "zed"));
+    QVERIFY(!checker.isCorrect("zz_ZZ", "other"));
+
+    QCOMPARE(checker.defaultLanguage("zz_ZZ"), QString("zz_ZZ"));
+    // Neither the system locale nor en_US is installed here, so the first installed language is taken.
+    QCOMPARE(checker.defaultLanguage("qq_QQ"), QString("xx_XX"));
+
+    SpellChecker empty({first.filePath("missing")}, first.filePath("words.txt"));
+    QCOMPARE(empty.availableLanguages(), QStringList());
+    QCOMPARE(empty.defaultLanguage("zz_ZZ"), QString());
+}
+
+// Ensures words are checked in the dictionary's own encoding: a UTF-8 and an ISO 8859-1 dictionary both know their
+// words with umlauts and reject misspellings; suggestions come back as Qt strings. Words the dictionary cannot even
+// represent, and languages without a dictionary, are not flagged.
+void CppCorrectnessTest::spellCheckerChecksAndSuggests()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY(writeDictionary(directory.path(), "en_TEST", "UTF-8", {"hello", "world", "straße"}));
+    QVERIFY(writeDictionary(directory.path(), "de_TEST", "ISO8859-1", {"Größe", "Tür"}));
+    SpellChecker checker({directory.path()}, directory.filePath("words.txt"));
+
+    QVERIFY(checker.isCorrect("en_TEST", "hello"));
+    QVERIFY(checker.isCorrect("en_TEST", "straße"));
+    QVERIFY(!checker.isCorrect("en_TEST", "helo"));
+    QVERIFY(checker.isCorrect("de_TEST", "Größe"));
+    QVERIFY(checker.isCorrect("de_TEST", "Tür"));
+    QVERIFY(!checker.isCorrect("de_TEST", "Grösse"));
+    // ISO 8859-1 has no Cyrillic letters; such a word is left alone rather than flagged.
+    QVERIFY(checker.isCorrect("de_TEST", QString::fromUtf8("Привет")));
+    QVERIFY(checker.isCorrect("none_NONE", "anything"));
+
+    QVERIFY(checker.suggestions("en_TEST", "helo", 5).contains("hello"));
+    // The suggestion comes back from ISO 8859-1 with its umlaut intact.
+    QVERIFY(checker.suggestions("de_TEST", QString::fromUtf8("Größa"), 5).contains(QString::fromUtf8("Größe")));
+    QCOMPARE(checker.suggestions("en_TEST", "helo", 0), QStringList());
+    QCOMPARE(checker.suggestions("none_NONE", "helo", 5), QStringList());
+}
+
+// Ensures a word added to the personal list counts as correct at once, in every language, is written to the list
+// file, and is known again to a checker started later. Empty input and several words are refused.
+void CppCorrectnessTest::spellCheckerKeepsPersonalWords()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY(writeDictionary(directory.path(), "en_TEST", "UTF-8", {"hello"}));
+    QVERIFY(writeDictionary(directory.path(), "de_TEST", "ISO8859-1", {"Tür"}));
+    // The list lives in a directory that does not exist yet, as on a first start.
+    const QString listPath = directory.filePath("config/spelling-words.txt");
+    SpellChecker checker({directory.path()}, listPath);
+    QVERIFY(!checker.isCorrect("en_TEST", "Notepadqq"));
+
+    QSignalSpy added(&checker, &SpellChecker::personalDictionaryChanged);
+    QVERIFY(checker.addToPersonalDictionary(" Notepadqq "));
+    QCOMPARE(added.count(), 1);
+    QCOMPARE(added.first().first().toString(), QString("Notepadqq"));
+    QVERIFY(checker.isCorrect("en_TEST", "Notepadqq"));
+    QVERIFY(checker.isCorrect("de_TEST", "Notepadqq"));
+    // Adding it again writes nothing more.
+    QVERIFY(checker.addToPersonalDictionary("Notepadqq"));
+
+    QVERIFY(!checker.addToPersonalDictionary(""));
+    QVERIFY(!checker.addToPersonalDictionary("two words"));
+
+    QFile list(listPath);
+    QVERIFY(list.open(QIODevice::ReadOnly));
+    QCOMPARE(list.readAll(), QByteArray("Notepadqq\n"));
+
+    SpellChecker later({directory.path()}, listPath);
+    QVERIFY(later.isCorrect("en_TEST", "Notepadqq"));
 }
 
 // Ensures a .editorconfig the library cannot read gives no properties, so that the file opens as without one.

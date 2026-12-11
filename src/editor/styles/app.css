@@ -54,6 +54,13 @@ body {
     width: 1em;
 }
 
+.cm-spell-error,
+.nqq-spell-error {
+    text-decoration: underline wavy #d93025;
+    text-decoration-skip-ink: none;
+    text-underline-offset: 0.15em;
+}
+
 .nqq-bookmark,
 .nqq-bookmark-glyph::before {
     margin: 0.3em auto 0;
