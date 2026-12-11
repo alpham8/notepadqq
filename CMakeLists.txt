@@ -35,6 +35,7 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS
 )
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(UCHARDET REQUIRED IMPORTED_TARGET uchardet)
+pkg_check_modules(EDITORCONFIG REQUIRED IMPORTED_TARGET editorconfig)
 
 qt_standard_project_setup(REQUIRES 6.4)
 
@@ -62,6 +63,7 @@ set(NQQ_APP_SOURCES
     src/ui/EditorNS/deferredpagestate.cpp
     src/ui/columnrulers.cpp
     src/ui/documentformatter.cpp
+    src/ui/editorconfig.cpp
     src/ui/EditorNS/bannerfilechanged.cpp
     src/ui/EditorNS/bannerbasicmessage.cpp
     src/ui/EditorNS/editorpagewatch.cpp
@@ -130,6 +132,7 @@ set(NQQ_APP_HEADERS
     src/ui/include/EditorNS/deferredpagestate.h
     src/ui/include/columnrulers.h
     src/ui/include/documentformatter.h
+    src/ui/include/editorconfig.h
     src/ui/include/EditorNS/bannerfilechanged.h
     src/ui/include/EditorNS/bannerbasicmessage.h
     src/ui/include/EditorNS/editorpagewatch.h
@@ -314,6 +317,7 @@ target_link_libraries(${NQQ_TARGET_NAME} PRIVATE
     Qt6::WebSockets
     Qt6::Widgets
     PkgConfig::UCHARDET
+    PkgConfig::EDITORCONFIG
 )
 
 if(APPLE)
@@ -434,6 +438,7 @@ if(NQQ_BUILD_TESTS)
         Qt6::WebSockets
         Qt6::Widgets
         PkgConfig::UCHARDET
+        PkgConfig::EDITORCONFIG
     )
 
     nqq_enable_warnings(ui-tests)
@@ -482,6 +487,8 @@ if(NQQ_BUILD_TESTS)
         src/ui/include/columnrulers.h
         src/ui/documentformatter.cpp
         src/ui/include/documentformatter.h
+        src/ui/editorconfig.cpp
+        src/ui/include/editorconfig.h
         src/ui/EditorNS/editorpagewatch.cpp
         src/ui/include/EditorNS/editorpagewatch.h
         src/ui/Search/filesearcher.cpp
@@ -532,6 +539,7 @@ if(NQQ_BUILD_TESTS)
         Qt6::WebSockets
         Qt6::Widgets
         PkgConfig::UCHARDET
+        PkgConfig::EDITORCONFIG
     )
     nqq_enable_warnings(cpp-correctness-tests)
     target_compile_options(cpp-correctness-tests PRIVATE

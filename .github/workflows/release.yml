@@ -56,14 +56,14 @@ jobs:
         shell: bash
         run: |
           brew update
-          brew install cmake ninja qt@6 uchardet
+          brew install cmake ninja qt@6 uchardet editorconfig
 
       - name: Configure macOS Qt environment
         shell: bash
         run: |
           echo "PATH=$(brew --prefix qt@6)/bin:${PATH}" >> "$GITHUB_ENV"
           echo "CMAKE_PREFIX_PATH=$(brew --prefix qt@6)" >> "$GITHUB_ENV"
-          echo "PKG_CONFIG_PATH=$(brew --prefix uchardet)/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$(brew --prefix uchardet)/lib/pkgconfig:$(brew --prefix editorconfig)/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
 
       - name: Configure
         shell: bash

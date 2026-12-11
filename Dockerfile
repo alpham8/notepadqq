@@ -17,7 +17,8 @@ RUN apt-get -qq update && apt-get --no-install-recommends -y install \
     qt6-tools-dev-tools \
     qt6-webengine-dev \
     qt6-l10n-tools \
-    libuchardet-dev
+    libuchardet-dev \
+    libeditorconfig-dev
 
 WORKDIR /app/
 CMD bash

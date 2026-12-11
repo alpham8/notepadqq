@@ -149,6 +149,7 @@ private Q_SLOTS:
     void languageIsFoundByFirstLine();
     void newLanguagesAreHighlighted_data();
     void newLanguagesAreHighlighted();
+    void editorConfigAppliesWhenOpeningAndSaving();
     void multipleSelectionActionsSelect_data();
     void multipleSelectionActionsSelect();
     void commentActionsToggleComments_data();
@@ -3169,6 +3170,54 @@ void NotepadqqTest::newLanguagesAreHighlighted()
                  },
                  kEditorPageTimeoutMs),
         qPrintable(actual));
+}
+
+// Ensures a file under an .editorconfig opens with its indentation and line length, and is saved with trailing white
+// space trimmed, a final line break, and its line endings.
+void NotepadqqTest::editorConfigAppliesWhenOpeningAndSaving()
+{
+    NqqSettings& settings = NqqSettings::getInstance();
+    const bool savedRulers = settings.General.getShowColumnRulers();
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QFile config(directory.filePath(".editorconfig"));
+    QVERIFY(config.open(QIODevice::WriteOnly));
+    config.write(
+        "root = true\n[*.txt]\nindent_style = space\nindent_size = 3\ntrim_trailing_whitespace = true\n"
+        "insert_final_newline = true\nend_of_line = crlf\nmax_line_length = 72\n");
+    config.close();
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    QVERIFY(openFilesIn(window.get(), directory, {"notes.txt"}));
+    EditorNS::Editor* editor = window->topEditorContainer()->currentTabWidget()->editor(0);
+    QVERIFY(waitUntil(
+        [editor] {
+            const std::optional<EditorNS::IndentationMode> mode = answerOf(editor->indentationModeP());
+            return mode && !mode->useTabs && mode->size == 3;
+        },
+        kEditorPageTimeoutMs));
+
+    window->findChild<QAction*>("actionShow_Column_Ruler")->setChecked(true);
+    const QString rulers =
+        "JSON.stringify((editor.getOption('rulers') || []).map(function (ruler) { return ruler.column; }))";
+    QVERIFY(waitUntil([editor, &rulers] { return evaluateInEditor(editor, rulers) == "[72]"; }, kEditorPageTimeoutMs));
+
+    auto typing = editor->setValue("first line  \nsecond line\t");
+    QVERIFY(waitUntil([&typing] { return typing.isFulfilled(); }, kEditorPageTimeoutMs));
+    window->findChild<QAction*>("actionSave")->trigger();
+    const QString path = directory.filePath("notes.txt");
+    QVERIFY(waitUntil(
+        [&path] {
+            QFile saved(path);
+            return saved.open(QIODevice::ReadOnly) && saved.readAll() == "first line\r\nsecond line\r\n";
+        },
+        kEditorPageTimeoutMs));
+    // Saving marks the document clean only once the page has confirmed that nothing was typed meanwhile, which
+    // can be after the file is written.
+    QVERIFY(waitUntil([editor] { return answerOf(editor->isCleanP()).value_or(false); }, kEditorPageTimeoutMs));
+
+    settings.General.setShowColumnRulers(savedRulers);
 }
 
 // Ensures Markdown headers, quotes, links, code, bold and italic text stand out from plain text in every bundled theme.

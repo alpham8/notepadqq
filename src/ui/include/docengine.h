@@ -219,6 +219,15 @@ public:
      */
     static QtPromise::QPromise<DecodedText> contentOf(Editor* editor);
 
+    /**
+     * @brief Applies the .editorconfig of the file a document is saved to: line endings and encoding to the editor,
+     *        and trimming trailing white space and a final line break to its text.
+     * @param editor Editor of the document.
+     * @param outFileName The file the document is saved to; its .editorconfig counts, also for "Save As".
+     * @return Settles once the page has made its edits; the text it gives afterwards is the one to write.
+     */
+    static QtPromise::QPromise<void> applyEditorConfigForSaving(Editor* editor, const QUrl& outFileName);
+
     void closeDocument(EditorTabWidget* tabWidget, int tab);
 
     QPair<int, int> findOpenEditorByUrl(const QUrl& filename) const;

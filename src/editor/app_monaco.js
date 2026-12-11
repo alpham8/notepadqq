@@ -627,6 +627,15 @@ UiDriver.registerEventHandler("C_CMD_TRIM_TRAILING_SPACE", function(msg, data, p
     editLines(function(x) { return x.replace(/\s+$/, ""); });
 });
 
+/* Adds a line break at the end of the document unless it ends with one; for insert_final_newline. */
+UiDriver.registerEventHandler("C_CMD_ENSURE_FINAL_NEWLINE", function(msg, data, prevReturn) {
+    var model = editor.getModel();
+    var last = model.getLineCount();
+    var end = model.getLineMaxColumn(last);
+    if (end > 1)
+        editor.executeEdits("finalNewline", [{range: new monaco.Range(last, end, last, end), text: model.getEOL()}]);
+});
+
 UiDriver.registerEventHandler("C_CMD_TRIM_LEADING_SPACE", function(msg, data, prevReturn) {
     editLines(function(x) { return x.replace(/^\s+/, ""); });
 });

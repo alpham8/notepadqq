@@ -16,6 +16,7 @@
 #include "include/docengine.h"
 #include "include/documentcontroller.h"
 #include "include/documentformatter.h"
+#include "include/editorconfig.h"
 #include "include/editoruicontroller.h"
 #include "include/localcommunication.h"
 #include "include/localsockethelpers.h"
@@ -195,6 +196,10 @@ private Q_SLOTS:
     void formatXmlIndentsElements_data();
     void formatXmlIndentsElements();
     void formattersReportWhereTextIsInvalid();
+    void editorConfigPropertiesAreMapped();
+    void editorConfigIsReadForAFile_data();
+    void editorConfigIsReadForAFile();
+    void malformedEditorConfigIsIgnored();
     void unescapeKeepsUnknownEscapes_data();
     void unescapeKeepsUnknownEscapes();
     void regexReplacementKeepsBackReferences_data();
@@ -1785,6 +1790,106 @@ void CppCorrectnessTest::formattersReportWhereTextIsInvalid()
     QVERIFY(xmlError);
     QVERIFY(!xmlError->message.isEmpty());
     QCOMPARE(xmlError->line, 3);
+}
+
+// Ensures the .editorconfig properties become what Notepadqq uses: tabs or spaces with the right width, line endings,
+// codec and BOM, the switches and the line length; "unset" and unknown values leave a property empty.
+void CppCorrectnessTest::editorConfigPropertiesAreMapped()
+{
+    const EditorConfigProperties spaces = EditorConfig::propertiesFromPairs({{"indent_style", "space"},
+        {"indent_size", "2"},
+        {"end_of_line", "CRLF"},
+        {"charset", "utf-8-bom"},
+        {"trim_trailing_whitespace", "true"},
+        {"insert_final_newline", "false"},
+        {"max_line_length", "120"}});
+    QCOMPARE(spaces.indentWithTabs, std::optional<bool>(false));
+    QCOMPARE(spaces.indentSize, std::optional<int>(2));
+    QCOMPARE(spaces.endOfLine, std::optional<QString>("\r\n"));
+    QCOMPARE(spaces.codecName, std::optional<QString>("UTF-8"));
+    QCOMPARE(spaces.bom, std::optional<bool>(true));
+    QCOMPARE(spaces.trimTrailingWhitespace, std::optional<bool>(true));
+    QCOMPARE(spaces.insertFinalNewline, std::optional<bool>(false));
+    QCOMPARE(spaces.maxLineLength, std::optional<int>(120));
+    QVERIFY(spaces.setsIndentation());
+
+    // With tabs, a level is as wide as a tab; "indent_size = tab" means the same.
+    const auto tabs = EditorConfig::propertiesFromPairs({{"indent_style", "tab"}, {"tab_width", "8"}});
+    QCOMPARE(tabs.indentWithTabs, std::optional<bool>(true));
+    QCOMPARE(tabs.indentSize, std::optional<int>(8));
+    const auto sizeTab = EditorConfig::propertiesFromPairs({{"indent_size", "tab"}, {"tab_width", "3"}});
+    QCOMPARE(sizeTab.indentSize, std::optional<int>(3));
+
+    const auto unset = EditorConfig::propertiesFromPairs(
+        {{"indent_style", "unset"}, {"charset", "ebcdic"}, {"end_of_line", "nel"}, {"max_line_length", "off"}});
+    QVERIFY(!unset.setsIndentation());
+    QVERIFY(!unset.codecName.has_value());
+    QVERIFY(!unset.endOfLine.has_value());
+    QVERIFY(!unset.maxLineLength.has_value());
+}
+
+/** Writes a file, creating its folders; returns whether it worked. */
+static bool writeTextFile(const QString& path, const QByteArray& text)
+{
+    if (!QDir().mkpath(QFileInfo(path).absolutePath()))
+        return false;
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(text) == text.size();
+}
+
+void CppCorrectnessTest::editorConfigIsReadForAFile_data()
+{
+    QTest::addColumn<QString>("file");
+    QTest::addColumn<std::optional<bool>>("tabs");
+    QTest::addColumn<std::optional<int>>("size");
+    QTest::addColumn<std::optional<bool>>("finalNewline");
+
+    QTest::newRow("[*]") << "app.js" << std::optional<bool>(false) << std::optional<int>(2) << std::optional<bool>();
+    QTest::newRow("[*.py] overrides") << "tool.py" << std::optional<bool>(false) << std::optional<int>(4)
+                                      << std::optional<bool>();
+    QTest::newRow("[Makefile]") << "Makefile" << std::optional<bool>(true) << std::optional<int>(8)
+                                << std::optional<bool>();
+    QTest::newRow("[{*.json,*.yml}] in a subfolder")
+        << "config/app.yml" << std::optional<bool>(false) << std::optional<int>(2) << std::optional<bool>(true);
+    QTest::newRow("nested .editorconfig")
+        << "legacy/old.js" << std::optional<bool>(true) << std::optional<int>(4) << std::optional<bool>();
+}
+
+// Ensures the library applies the .editorconfig files of a project to a file: sections by pattern, later sections
+// over earlier ones, a nested file over its parent, and nothing above a "root = true".
+void CppCorrectnessTest::editorConfigIsReadForAFile()
+{
+    QFETCH(QString, file);
+    QFETCH(std::optional<bool>, tabs);
+    QFETCH(std::optional<int>, size);
+    QFETCH(std::optional<bool>, finalNewline);
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    // A .editorconfig above the root one must not count.
+    QVERIFY(writeTextFile(directory.filePath(".editorconfig"), "[*]\nindent_size = 7\ninsert_final_newline = false\n"));
+    const QString project = directory.filePath("project");
+    QVERIFY(writeTextFile(project + "/.editorconfig",
+        "root = true\n\n[*]\nindent_style = space\nindent_size = 2\n\n[*.py]\nindent_size = 4\n\n"
+        "[Makefile]\nindent_style = tab\ntab_width = 8\n\n[{*.json,*.yml}]\ninsert_final_newline = true\n"));
+    QVERIFY(writeTextFile(project + "/legacy/.editorconfig", "[*.js]\nindent_style = tab\nindent_size = 4\n"));
+
+    const EditorConfigProperties properties = EditorConfig::propertiesForFile(project + "/" + file);
+    QCOMPARE(properties.indentWithTabs, tabs);
+    QCOMPARE(properties.indentSize, size);
+    QCOMPARE(properties.insertFinalNewline, finalNewline);
+}
+
+// Ensures a .editorconfig the library cannot read gives no properties, so that the file opens as without one.
+void CppCorrectnessTest::malformedEditorConfigIsIgnored()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY(writeTextFile(directory.filePath(".editorconfig"), "root = true\n[*\nindent_size = 2\n"));
+    QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Ignoring the .editorconfig"));
+
+    const EditorConfigProperties properties = EditorConfig::propertiesForFile(directory.filePath("a.txt"));
+    QVERIFY(!properties.setsIndentation());
 }
 
 QTEST_GUILESS_MAIN(CppCorrectnessTest)

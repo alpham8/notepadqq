@@ -900,6 +900,14 @@ UiDriver.registerEventHandler("C_CMD_TRIM_TRAILING_SPACE", function(msg, data, p
     editLines(function (x) { return x.replace(/\s+$/, ""); });
 });
 
+/* Adds a line break at the end of the document unless it ends with one; for insert_final_newline. */
+UiDriver.registerEventHandler("C_CMD_ENSURE_FINAL_NEWLINE", function(msg, data, prevReturn) {
+    var last = editor.lastLine();
+    var text = editor.getLine(last);
+    if (text !== "")
+        editor.replaceRange("\n", CodeMirror.Pos(last, text.length));
+});
+
 UiDriver.registerEventHandler("C_CMD_TRIM_LEADING_SPACE", function(msg, data, prevReturn) {
     editLines(function (x) { return x.replace(/^\s+/, ""); });
 });
@@ -1017,9 +1025,10 @@ function editLines(funct){
         var len = editor.lineCount();
         for (var i = 0; i < len; i++) {
             var line = editor.getLine(i);
-            var from = {line: i, ch: 0};
-            var to = {line: i, ch: line.length};
-            editor.replaceRange(funct(line), from,to);
+            var changed = funct(line);
+            // Lines that stay the same are left alone, so that an edit of nothing is no change.
+            if (changed !== line)
+                editor.replaceRange(changed, {line: i, ch: 0}, {line: i, ch: line.length});
         }
     });
 }
