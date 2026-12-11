@@ -954,7 +954,7 @@ void NotepadqqTest::writeFromStringReportsFullDisk()
     QVERIFY(!DocEngine::writeFromString(&file, text));
 }
 
-#ifdef Q_OS_UNIX
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
 /** How long the child process of writeWithSmallFileSizeLimit() may take before it counts as hanging. */
 static constexpr int kChildWriteTimeoutMs = 30000;
 
@@ -1004,6 +1004,10 @@ void NotepadqqTest::writeKeepsOriginalWhenWritingFails()
 {
 #ifndef Q_OS_UNIX
     QSKIP("Needs RLIMIT_FSIZE");
+#elif defined(Q_OS_MACOS)
+    // The child would use Cocoa, which aborts in a child forked from a process with threads; QSaveFile, which this
+    // tests, behaves the same everywhere.
+    QSKIP("fork() without exec() is not safe in a process that uses Cocoa");
 #else
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
