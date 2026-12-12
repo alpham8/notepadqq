@@ -114,6 +114,8 @@ public:
     // the last choice in the View menu.
     NQQ_SETTING(SpellCheck, bool, false)
     NQQ_SETTING(SpellCheckLanguage, QString, "")
+    // Macros saved from the Macro menu, as Macro::toVariant() writes them.
+    NQQ_SETTING(SavedMacros, QList<QVariant>, QList<QVariant>())
     // Reload a file changed on disk without asking, unless its tab has unsaved changes.
     NQQ_SETTING(ReloadChangedFiles, bool, false)
     NQQ_SETTING(UseNativeFilePicker, bool, true)

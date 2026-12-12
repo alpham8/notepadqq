@@ -268,7 +268,11 @@ UiDriver.registerEventHandler("C_CMD_SET_FORWARDED_SHORTCUTS", function(msg, dat
     Object.keys(data).forEach(function(keyName) {
         var shortcut = data[keyName];
         keyMap[keyName] = function() {
-            UiDriver.sendMessage("J_EVT_SHORTCUT", shortcut);
+            // A macro plays its keys step by step: the shortcut is the answer to C_FUN_PLAY_KEY instead.
+            if (macroPlayback.active)
+                macroPlayback.shortcut = shortcut;
+            else
+                UiDriver.sendMessage("J_EVT_SHORTCUT", shortcut);
         };
     });
     forwardedShortcutsKeyMap = CodeMirror.normalizeKeyMap(keyMap);
@@ -1191,6 +1195,50 @@ UiDriver.registerEventHandler("C_CMD_APPLY_CHANGES", function(msg, data, prevRet
     } finally {
         linkedView.applying = false;
     }
+});
+
+/* Macro playback: types text or presses a key as the user did when recording. A key the page hands back as an
+   application shortcut is returned instead of sent, so that C++ triggers its action before the next step. */
+var macroPlayback = {active: false, shortcut: ""};
+
+function typeMacroText(text) {
+    if (text.length === 1) {
+        // Character key bindings, such as the brackets around a selection, come first, as they do when typing.
+        var handled = false;
+        editor.triggerOnKeyPress({type: "keypress", charCode: text.charCodeAt(0), keyCode: text.charCodeAt(0),
+                                  preventDefault: function() { handled = true; }, stopPropagation: function() {}});
+        if (handled)
+            return;
+    }
+    editor.operation(function() {
+        if (editor.state.overwrite && !editor.somethingSelected()) {
+            editor.setSelections(editor.listSelections().map(function(range) {
+                var end = Math.min(range.head.ch + text.length, editor.getLine(range.head.line).length);
+                return {anchor: range.head, head: CodeMirror.Pos(range.head.line, end)};
+            }));
+        }
+        editor.replaceSelection(text, "end", "+input");
+    });
+}
+
+/* data is {text} or {keyCode, key, code, ctrl, shift, alt, meta}; returns the shortcut of an action to trigger, or
+   an empty string. */
+UiDriver.registerEventHandler("C_FUN_PLAY_KEY", function(msg, data, prevReturn) {
+    if (data.text !== undefined) {
+        typeMacroText(data.text);
+        return "";
+    }
+
+    macroPlayback.active = true;
+    macroPlayback.shortcut = "";
+    try {
+        editor.triggerOnKeyDown({type: "keydown", keyCode: data.keyCode, key: data.key, code: data.code,
+                                 ctrlKey: data.ctrl, shiftKey: data.shift, altKey: data.alt, metaKey: data.meta,
+                                 preventDefault: function() {}, stopPropagation: function() {}});
+    } finally {
+        macroPlayback.active = false;
+    }
+    return macroPlayback.shortcut;
 });
 
 /* Replaces a range of the document; data is [fromLine, fromCh, toLine, toCh, text]. */

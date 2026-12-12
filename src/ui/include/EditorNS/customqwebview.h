@@ -30,6 +30,17 @@ signals:
      */
     void contextMenuRequested(const QPoint& globalPos, const QPoint& pos);
 
+    /**
+     * @brief A key was pressed in the page, as the page gets it; for recording macros.
+     * @param key Qt::Key of the event.
+     * @param modifiers Its modifiers.
+     * @param text The text it types; empty for keys that type nothing.
+     */
+    void keyPressed(int key, Qt::KeyboardModifiers modifiers, const QString& text);
+
+    /** An input method committed text in the page; for recording macros. */
+    void textCommitted(const QString& text);
+
 protected:
     void wheelEvent(QWheelEvent* ev) override;
     void keyPressEvent(QKeyEvent* ev) override;

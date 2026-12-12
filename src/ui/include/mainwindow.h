@@ -22,6 +22,7 @@ class MainWindow;
 class WindowUiController;
 class DocumentController;
 class EditorUiController;
+class MacroController;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -322,6 +323,8 @@ private:
     WindowUiController* m_windowUiController = nullptr;
     DocumentController* m_documentController = nullptr;
     EditorUiController* m_editorUiController = nullptr;
+    /** Owned by the window (QObject parent). */
+    MacroController* m_macroController = nullptr;
     NqqSettings& m_settings;
     frmSearchReplace* m_frmSearchReplace = nullptr;
     QString m_workingDirectory;

@@ -14,6 +14,7 @@
 #include "include/editoruicontroller.h"
 #include "include/frmabout.h"
 #include "include/frmpreferences.h"
+#include "include/macrocontroller.h"
 #include "include/notepadqq.h"
 #include "include/nqqfiledialog.h"
 #include "include/nqqrun.h"
@@ -112,6 +113,8 @@ MainWindow::MainWindow(const QString& workingDirectory, const QStringList& argum
 
     setupLanguagesMenu();
     m_editorUiController->setupSpellingMenu();
+    m_macroController = new MacroController(*this, *ui, *m_topEditorContainer, *m_editorUiController, m_settings);
+    m_macroController->setup();
 
     // Registers all actions so that NqqSettings knows their default and current shortcuts.
     const QList<QAction*> allActions = getActions();
@@ -230,7 +233,9 @@ QList<QAction*> MainWindow::getActions() const
             continue;
 
         for (auto&& action : menu->actions()) {
-            allActions.append(action);
+            // Saved macros keep their shortcuts with the macro, not with the window's actions.
+            if (!action->property(MacroController::kSavedMacroProperty).toBool())
+                allActions.append(action);
         }
     }
 

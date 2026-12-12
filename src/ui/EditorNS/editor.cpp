@@ -141,6 +141,8 @@ void Editor::fullConstructor(const Theme& theme, PageLoad pageLoad)
     connect(m_webView, &CustomQWebView::urlsDropped, this, &Editor::urlsDropped);
     connect(m_webView, &CustomQWebView::gotFocus, this, &Editor::gotFocus);
     connect(m_webView, &CustomQWebView::contextMenuRequested, this, &Editor::showContextMenu);
+    connect(m_webView, &CustomQWebView::keyPressed, this, &Editor::keyPressedInPage);
+    connect(m_webView, &CustomQWebView::textCommitted, this, &Editor::textCommittedInPage);
     connect(&SpellChecker::shared(), &SpellChecker::personalDictionaryChanged, this, [this](const QString& word) {
         if (m_spellCheckEnabled)
             asyncSendMessageWithResultP("C_CMD_SET_SPELLING_RESULTS",
@@ -868,6 +870,14 @@ void Editor::mirror(const std::function<void(Editor*)>& apply)
     apply(partner);
     partner->m_mirroring = false;
 }
+
+QtPromise::QPromise<QString> Editor::playMacroStepP(const QVariantMap& payload)
+{
+    return asyncSendMessageWithResultP("C_FUN_PLAY_KEY", payload).then([](const QVariant& v) { return v.toString(); });
+}
+
+bool Editor::hasPendingRequests() const
+{ return m_asyncRequestTracker->pendingCount() > 0; }
 
 void Editor::setSpellCheck(bool enabled, const QString& language)
 {
