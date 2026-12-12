@@ -739,39 +739,77 @@ UiDriver.registerEventHandler("C_CMD_DUPLICATE_LINE", function(msg, data, prevRe
     duplicateCurrentLine(editor);
 });
 
-UiDriver.registerEventHandler("C_CMD_MOVE_LINE_UP", function(msg, data, prevReturn) {
-    
-    var cur = editor.getCursor();
-    
-    //check previous line is not beginning of the document
-    if( (cur.line - 1) < 0) {
+/* The lines a selection covers, first and last; a selection that ends at the start of a line leaves that line out. */
+function linesOfSelection(range) {
+    var from = range.from(), to = range.to();
+    var last = to.ch === 0 && to.line > from.line ? to.line - 1 : to.line;
+    return {first: from.line, last: last};
+}
+
+/* Moves all lines the selections cover one line up (direction -1) or down (+1); the selections move along. */
+function moveSelectedLines(direction) {
+    var ranges = editor.listSelections();
+    var first = Infinity, last = -1;
+    ranges.forEach(function(range) {
+        var lines = linesOfSelection(range);
+        first = Math.min(first, lines.first);
+        last = Math.max(last, lines.last);
+    });
+    if ((direction < 0 && first === 0) || (direction > 0 && last === editor.lastLine()))
         return;
-    }
-    
-    var line = editor.getLine(cur.line) + '\n' + editor.getLine(cur.line-1);
-    var from = { line: cur.line - 1, ch: 0           };
-    var to   = { line: cur.line,     ch: line.length };
-    
-    editor.replaceRange(line, from, to);
-    editor.setCursor(cur.line - 1, cur.ch );
+
+    var block = editor.getRange(CodeMirror.Pos(first, 0), CodeMirror.Pos(last, editor.getLine(last).length));
+    editor.operation(function() {
+        if (direction < 0) {
+            var above = editor.getLine(first - 1);
+            editor.replaceRange(block + "\n" + above, CodeMirror.Pos(first - 1, 0),
+                                CodeMirror.Pos(last, editor.getLine(last).length), "+moveLine");
+        } else {
+            var below = editor.getLine(last + 1);
+            editor.replaceRange(below + "\n" + block, CodeMirror.Pos(first, 0),
+                                CodeMirror.Pos(last + 1, editor.getLine(last + 1).length), "+moveLine");
+        }
+        editor.setSelections(ranges.map(function(range) {
+            return {anchor: CodeMirror.Pos(range.anchor.line + direction, range.anchor.ch),
+                    head: CodeMirror.Pos(range.head.line + direction, range.head.ch)};
+        }));
+    });
+}
+
+UiDriver.registerEventHandler("C_CMD_MOVE_LINE_UP", function(msg, data, prevReturn) {
+    moveSelectedLines(-1);
 });
 
 UiDriver.registerEventHandler("C_CMD_MOVE_LINE_DOWN", function(msg, data, prevReturn) {
-    
-    var cur = editor.getCursor();
-    
-    // check that next line is not past end of document
-    if( (cur.line + 1) == editor.lineCount() )  {
-        return;
-    }
-    
-    var line = editor.getLine(cur.line + 1) + '\n' + editor.getLine(cur.line);
-    var from = { line: cur.line,     ch: 0           };
-    var to   = { line: cur.line + 1, ch: line.length };
-    
-    editor.replaceRange(line, from, to);
-    editor.setCursor(cur.line + 1, cur.ch );
-    
+    moveSelectedLines(1);
+});
+
+/* Joins the lines of each selection, or the cursor's line with the next one, as Notepad++ does: one space where
+   lines meet, the white space around each line break removed, empty lines dropped. Bottom-up, so that earlier
+   selections keep their positions. */
+UiDriver.registerEventHandler("C_CMD_JOIN_LINES", function(msg, data, prevReturn) {
+    var ranges = editor.listSelections().slice().sort(function(a, b) { return b.from().line - a.from().line; });
+    editor.operation(function() {
+        ranges.forEach(function(range) {
+            var lines = linesOfSelection(range);
+            var last = lines.last === lines.first ? lines.first + 1 : lines.last;
+            if (last > editor.lastLine())
+                return;
+            var joined = editor.getLine(lines.first).replace(/\s+$/, "");
+            for (var line = lines.first + 1; line <= last; line++) {
+                var text = editor.getLine(line).trim();
+                if (text !== "")
+                    joined = joined.trim() === "" ? joined + text : joined + " " + text;
+            }
+            editor.replaceRange(joined, CodeMirror.Pos(lines.first, 0),
+                                CodeMirror.Pos(last, editor.getLine(last).length), "+joinLines");
+        });
+    });
+});
+
+/* Scrolls the view by data lines (negative: up) and leaves the cursor where it is. */
+UiDriver.registerEventHandler("C_CMD_SCROLL_LINES", function(msg, data, prevReturn) {
+    editor.scrollTo(null, editor.getScrollInfo().top + data * editor.defaultTextHeight());
 });
 
 /* The column (block) selection, by visual column, as long as the selections are the ones it made: anchor and head

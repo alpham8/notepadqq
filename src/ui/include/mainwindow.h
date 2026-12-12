@@ -200,6 +200,13 @@ private slots:
     void on_actionMove_Line_Down_triggered();
     void on_actionTranspose_Line_triggered();
 
+    /** Joins the selected lines, or the current line and the next one; see the page's C_CMD_JOIN_LINES. */
+    void on_actionJoin_Lines_triggered();
+
+    /** Scrolls the view by one line without moving the cursor, as Ctrl+Up and Ctrl+Down do in Notepad++. */
+    void on_actionScroll_Line_Up_triggered();
+    void on_actionScroll_Line_Down_triggered();
+
     /** Extends the column (block) selection, which keeps its columns from line to line; see the page's command. */
     void on_actionExtend_Column_Selection_Up_triggered();
     void on_actionExtend_Column_Selection_Down_triggered();

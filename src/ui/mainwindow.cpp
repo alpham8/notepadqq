@@ -1082,6 +1082,15 @@ void MainWindow::on_actionMove_Line_Down_triggered()
 void MainWindow::on_actionTranspose_Line_triggered()
 { m_editorUiController->sendEditorCommand("C_CMD_TRANSPOSE_LINE"); }
 
+void MainWindow::on_actionJoin_Lines_triggered()
+{ m_editorUiController->sendEditorCommand("C_CMD_JOIN_LINES"); }
+
+void MainWindow::on_actionScroll_Line_Up_triggered()
+{ currentEditor()->sendMessage("C_CMD_SCROLL_LINES", -1); }
+
+void MainWindow::on_actionScroll_Line_Down_triggered()
+{ currentEditor()->sendMessage("C_CMD_SCROLL_LINES", 1); }
+
 void MainWindow::on_actionExtend_Column_Selection_Up_triggered()
 { m_editorUiController->sendEditorCommand("C_CMD_EXTEND_COLUMN_SELECTION_UP"); }
 
