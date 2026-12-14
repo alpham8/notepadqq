@@ -108,6 +108,7 @@ set(NQQ_APP_SOURCES
     src/ui/nqqfiledialog.cpp
     src/ui/nqqrun.cpp
     src/ui/printoutput.cpp
+    src/ui/printportal.cpp
     src/ui/Search/filesearcher.cpp
     src/ui/Search/filereplacer.cpp
     src/ui/Search/searchobjects.cpp
@@ -180,6 +181,7 @@ set(NQQ_APP_HEADERS
     src/ui/include/nqqfiledialog.h
     src/ui/include/nqqrun.h
     src/ui/include/printoutput.h
+    src/ui/include/printportal.h
     src/ui/include/Search/filesearcher.h
     src/ui/include/Search/searchobjects.h
     src/ui/include/Search/filereplacer.h
@@ -519,6 +521,8 @@ if(NQQ_BUILD_TESTS)
         src/ui/include/localcommunication.h
         src/ui/printoutput.cpp
         src/ui/include/printoutput.h
+        src/ui/printportal.cpp
+        src/ui/include/printportal.h
         src/ui/commandlineopenruntime.cpp
         src/ui/include/commandlineopenruntime.h
         src/ui/uithemepalette.cpp
