@@ -33,4 +33,13 @@ esac
 
 export LD_LIBRARY_PATH="$SNAP/usr/lib/$ARCH_TRIPLET:$SNAP/usr/lib/$ARCH_TRIPLET/qt6:$SNAP/usr/lib/notepadqq:${LD_LIBRARY_PATH:-}"
 
+# Chromium's sandbox isolates the renderer that shows every opened file. It needs unprivileged user namespaces,
+# which some systems restrict (Ubuntu 23.10 and later: kernel.apparmor_restrict_unprivileged_userns=1). A classic
+# snap cannot bring the AppArmor profile that would allow them, so the renderer would not start there. Only on such
+# systems the sandbox is turned off; the probe creates the namespaces Chromium creates.
+if ! unshare --user --map-root-user --pid --net --fork true >/dev/null 2>&1; then
+    echo "notepadqq: user namespaces are not available, so the editor runs without Chromium's sandbox" >&2
+    export QTWEBENGINE_CHROMIUM_FLAGS="--no-sandbox${QTWEBENGINE_CHROMIUM_FLAGS:+ $QTWEBENGINE_CHROMIUM_FLAGS}"
+fi
+
 exec "$@"

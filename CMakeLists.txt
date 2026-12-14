@@ -563,6 +563,16 @@ if(NQQ_BUILD_TESTS)
     nqq_enable_sanitizers(cpp-correctness-tests)
     add_test(NAME cpp-correctness-tests COMMAND cpp-correctness-tests)
 
+    # The snap's launcher decides whether Chromium's sandbox can run; it knows Linux architectures only.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        find_program(NQQ_BASH_EXECUTABLE bash)
+        if(NQQ_BASH_EXECUTABLE)
+            add_test(NAME snap-launch-tests
+                COMMAND "${NQQ_BASH_EXECUTABLE}" "${NQQ_ROOT_DIR}/src/ui-tests/snap-launch-test.sh"
+                    "${NQQ_ROOT_DIR}/snap/local/notepadqq-launch.sh")
+        endif()
+    endif()
+
     # The extension tools run on the Node.js the user configures; test them when Node.js is available.
     find_program(NQQ_NODE_EXECUTABLE NAMES node nodejs)
     if(NQQ_NODE_EXECUTABLE)

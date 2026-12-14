@@ -28,7 +28,6 @@ apps:
       # LD_LIBRARY_PATH: $SNAP/usr/lib/aarch64-linux-gnu:$SNAP/usr/lib/aarch64-linux-gnu/qt6:${LD_LIBRARY_PATH}
       DISABLE_WAYLAND: "1"
       QTWEBENGINEPROCESS_PATH: $SNAP/usr/lib/qt6/libexec/QtWebEngineProcess
-      QTWEBENGINE_CHROMIUM_FLAGS: --no-sandbox
       QTWEBENGINE_RESOURCES_PATH: $SNAP/usr/share/qt6/resources
     desktop: usr/share/applications/notepadqq.desktop
 
