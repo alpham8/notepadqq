@@ -571,6 +571,15 @@ UiDriver.registerEventHandler("C_CMD_MOVE_LINE_DOWN", function(msg, data, prevRe
     editor.trigger("keyboard", "editor.action.moveLinesDownAction");
 });
 
+UiDriver.registerEventHandler("C_CMD_JOIN_LINES", function(msg, data, prevReturn) {
+    editor.trigger("keyboard", "editor.action.joinLines");
+});
+
+/* Scrolls the view by data lines (negative: up) and leaves the cursor where it is. */
+UiDriver.registerEventHandler("C_CMD_SCROLL_LINES", function(msg, data, prevReturn) {
+    editor.setScrollTop(editor.getScrollTop() + data * editor.getOption(monaco.editor.EditorOption.lineHeight));
+});
+
 /* The multiple selection commands map to Monaco's own commands. */
 var multipleSelectionCommands = {
     "C_CMD_EXTEND_COLUMN_SELECTION_UP": "cursorColumnSelectUp",

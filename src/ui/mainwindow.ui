@@ -140,6 +140,7 @@
      <addaction name="actionMove_Line_Up"/>
      <addaction name="actionMove_Line_Down"/>
      <addaction name="actionTranspose_Line"/>
+     <addaction name="actionJoin_Lines"/>
     </widget>
     <widget class="QMenu" name="menuBlank_Operations">
      <property name="title">
@@ -249,6 +250,8 @@
     <addaction name="actionMath_Rendering"/>
     <addaction name="actionSpell_Check"/>
     <addaction name="menuSpelling_Language"/>
+    <addaction name="actionScroll_Line_Up"/>
+    <addaction name="actionScroll_Line_Down"/>
     <addaction name="actionToggle_To_Former_Tab"/>
     <addaction name="actionMove_Tab_Left"/>
     <addaction name="actionMove_Tab_Right"/>
@@ -987,7 +990,7 @@
     <string>&amp;Move Line Up</string>
    </property>
    <property name="toolTip">
-    <string>Move the current line up</string>
+    <string>Move the selected lines, or the current line, up</string>
    </property>
    <property name="shortcut">
     <string>Ctrl+Shift+Up</string>
@@ -998,7 +1001,7 @@
     <string>Move &amp;Line Down</string>
    </property>
    <property name="toolTip">
-    <string>Move the current line down</string>
+    <string>Move the selected lines, or the current line, down</string>
    </property>
    <property name="shortcut">
     <string>Ctrl+Shift+Down</string>
@@ -1242,6 +1245,39 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+Shift+F2</string>
+   </property>
+  </action>
+  <action name="actionJoin_Lines">
+   <property name="text">
+    <string>&amp;Join Lines</string>
+   </property>
+   <property name="toolTip">
+    <string>Join the selected lines, or the current line and the next one, into one line</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+J</string>
+   </property>
+  </action>
+  <action name="actionScroll_Line_Up">
+   <property name="text">
+    <string>Scroll Line U&amp;p</string>
+   </property>
+   <property name="toolTip">
+    <string>Scroll the view up by one line without moving the cursor</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Up</string>
+   </property>
+  </action>
+  <action name="actionScroll_Line_Down">
+   <property name="text">
+    <string>Scroll Line Do&amp;wn</string>
+   </property>
+   <property name="toolTip">
+    <string>Scroll the view down by one line without moving the cursor</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Down</string>
    </property>
   </action>
   <action name="actionInstall_Extension">

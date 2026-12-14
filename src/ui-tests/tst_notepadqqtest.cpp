@@ -158,6 +158,9 @@ private Q_SLOTS:
     void spellCheckUnderlinesAndCorrects();
     void clonedDocumentStaysInSync();
     void macrosRecordAndPlayBack();
+    void lineOperationsJoinAndMoveLines_data();
+    void lineOperationsJoinAndMoveLines();
+    void scrollLineKeepsTheCursor();
     void commentActionsToggleComments_data();
     void commentActionsToggleComments();
     void cursorInTagMarksItsPartner();
@@ -5351,4 +5354,116 @@ void NotepadqqTest::macrosRecordAndPlayBack()
     macros->removeMacro("Yell");
     QCOMPARE(menuEntries(), QStringList());
     QVERIFY(macros->savedMacros().isEmpty());
+}
+
+void NotepadqqTest::lineOperationsJoinAndMoveLines_data()
+{
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<QList<int>>("selection");
+    QTest::addColumn<QString>("action");
+    QTest::addColumn<QString>("expected");
+    QTest::addColumn<QString>("selections");
+
+    QTest::newRow("join selection") << "a\n  b  \nc\nd" << QList<int>({0, 0, 2, 1}) << "actionJoin_Lines"
+                                    << "a b c\nd" << "0:5-0:5";
+    QTest::newRow("join keeps indentation") << "  first\n second" << QList<int>({0, 2, 0, 2}) << "actionJoin_Lines"
+                                            << "  first second" << "0:14-0:14";
+    QTest::newRow("join drops empty lines") << "x\n\n  \ny" << QList<int>({0, 0, 3, 1}) << "actionJoin_Lines" << "x y"
+                                            << "0:3-0:3";
+    QTest::newRow("join on the last line") << "a\nb" << QList<int>({1, 0, 1, 0}) << "actionJoin_Lines" << "a\nb"
+                                           << "1:0-1:0";
+    QTest::newRow("move block down") << "1\n2\n3\n4" << QList<int>({0, 0, 1, 1}) << "actionMove_Line_Down"
+                                     << "3\n1\n2\n4" << "1:0-2:1";
+    QTest::newRow("move block up") << "1\n2\n3\n4" << QList<int>({2, 0, 3, 1}) << "actionMove_Line_Up"
+                                   << "1\n3\n4\n2" << "1:0-2:1";
+    QTest::newRow("move up at the top") << "1\n2\n3" << QList<int>({0, 0, 1, 1}) << "actionMove_Line_Up" << "1\n2\n3"
+                                        << "0:0-1:1";
+    // The line the selection ends at the start of stays.
+    QTest::newRow("selection to a line start") << "1\n2\n3" << QList<int>({0, 0, 1, 0}) << "actionMove_Line_Down"
+                                               << "2\n1\n3" << "1:0-2:0";
+}
+
+// Ensures Join Lines and Move Line Up/Down work on whole selected lines, as in Notepad++: joining keeps the first
+// line's indentation, puts one space where lines meet and drops empty lines; moving takes every line the selection
+// covers, but not a line it ends at the start of, and the selection moves along. Before, Join Lines did not exist
+// (notepadqq/notepadqq#1110) and moving took only the cursor's line (notepadqq/notepadqq#1021).
+void NotepadqqTest::lineOperationsJoinAndMoveLines()
+{
+#ifdef NQQ_USE_MONACO
+    QSKIP("The Monaco page uses Monaco's own commands for these");
+#endif
+    QFETCH(QString, text);
+    QFETCH(QList<int>, selection);
+    QFETCH(QString, action);
+    QFETCH(QString, expected);
+    QFETCH(QString, selections);
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    QVERIFY(settled(editor->setValue(text)));
+    editor->setSelection(selection[0], selection[1], selection[2], selection[3]);
+
+    auto* menuAction = window->findChild<QAction*>(action);
+    QVERIFY(menuAction);
+    menuAction->trigger();
+    const QString describeSelections =
+        "editor.listSelections().map(function (range) {"
+        " var from = range.from(), to = range.to();"
+        " return from.line + ':' + from.ch + '-' + to.line + ':' + to.ch; }).join(';')";
+    QString actual;
+    QVERIFY2(waitUntil(
+                 [&] {
+                     actual = valueOf(editor) + "|" + evaluateInEditor(editor, describeSelections);
+                     return actual == expected + "|" + selections;
+                 },
+                 kEditorPageTimeoutMs),
+        qPrintable(actual));
+}
+
+// Ensures Scroll Line Down and Up move the view by one line each and leave the cursor where it is, as Ctrl+Down and
+// Ctrl+Up do in Notepad++ (notepadqq/notepadqq#946, notepadqq/notepadqq#444).
+void NotepadqqTest::scrollLineKeepsTheCursor()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    QStringList lines;
+    for (int line = 0; line < 200; ++line)
+        lines.append(QString("line %1").arg(line));
+    QVERIFY(settled(editor->setValue(lines.join('\n'))));
+    editor->setCursorPosition(0, 2);
+    editor->setScrollPosition(0, 0);
+#ifndef NQQ_USE_MONACO
+    // A hidden test window has no size on some systems (Fedora 45): CodeMirror then has no viewport to scroll.
+    if (evaluateInEditor(editor, "String(editor.getScrollInfo().clientHeight)").toInt() <= 0)
+        QSKIP("The hidden test window has no size here, so the editor cannot scroll");
+#endif
+
+#ifdef NQQ_USE_MONACO
+    const double lineHeight =
+        evaluateInEditor(editor, "String(editor.getOption(monaco.editor.EditorOption.lineHeight))").toDouble();
+#else
+    const double lineHeight = evaluateInEditor(editor, "String(editor.defaultTextHeight())").toDouble();
+#endif
+    QVERIFY(lineHeight > 0);
+    const auto scrollTop = [editor] { return answerOf(editor->scrollPositionP()).value_or(qMakePair(0, -1)).second; };
+    QVERIFY(waitUntil([&] { return scrollTop() == 0; }, kEditorPageTimeoutMs));
+
+    // Three lines down and one up: two lines in all. The line height can be fractional, and the browser keeps the
+    // scroll position in whole pixels: up to one pixel per step is lost.
+    for (int i = 0; i < 3; ++i)
+        window->findChild<QAction*>("actionScroll_Line_Down")->trigger();
+    window->findChild<QAction*>("actionScroll_Line_Up")->trigger();
+    int scrolled = 0;
+    QVERIFY2(waitUntil(
+                 [&] {
+                     scrolled = scrollTop();
+                     return qAbs(scrolled - 2 * lineHeight) <= 4;
+                 },
+                 kEditorPageTimeoutMs),
+        qPrintable(QString("%1 vs %2").arg(scrolled).arg(lineHeight)));
+    QCOMPARE(answerOf(editor->cursorPositionP()), std::optional<CursorPosition>(CursorPosition(0, 2)));
 }
