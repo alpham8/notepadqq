@@ -77,6 +77,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QToolButton>
+#include <QTranslator>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QWebEnginePage>
@@ -183,6 +184,7 @@ private Q_SLOTS:
     void selectedWordHighlightsWholeWords();
     void savingNewFileAddsItToRecentDocuments();
     void qtTranslationCoversStandardButtons();
+    void englishTranslationWritesPlurals();
     void helpNoLongerOffersRunningAsRoot();
     void hiddenFilesSettingDrivesDialogFilter();
     void showingHiddenFilesGivesUpTheNativeDialog();
@@ -282,6 +284,8 @@ private:
     QTemporaryDir m_settingsDirectory;
     /** Holds the test dictionary "xx_TEST" (see initTestCase()), found through $DICPATH. */
     QTemporaryDir m_dictionaryDirectory;
+    /** The English translation, installed as Notepadqq installs it for English: it writes the plural forms. */
+    QTranslator m_englishTranslation;
     /** Checks for unanswered message boxes while a test function runs. */
     QTimer m_dialogWatch;
     /** Title and text of the message boxes cancelled during the current test function. */
@@ -309,6 +313,10 @@ void NotepadqqTest::initTestCase()
     affix.close();
     words.close();
     qputenv("DICPATH", QFile::encodeName(m_dictionaryDirectory.path()));
+
+    // The tests compare English texts, as an English user sees them.
+    QVERIFY(m_englishTranslation.load(QLocale("en"), "notepadqq", "_", ":/translations"));
+    QCoreApplication::installTranslator(&m_englishTranslation);
 
     connect(&m_dialogWatch, &QTimer::timeout, this, [this] { cancelUnansweredDialogs(); });
 }
@@ -2086,6 +2094,32 @@ void NotepadqqTest::qtTranslationCoversStandardButtons()
         QSKIP("Qt's own translations are not installed");
 
     QCOMPARE(translator.translate("QPlatformTheme", "Cancel"), QString("Abbrechen"));
+}
+
+// Ensures English is a language like the others, with its own translation file, and that this file writes the
+// counting messages in the right form: "1 file", "2 files". Before, English had no file and was added to the
+// language list by hand, and the messages read "1 file(s)".
+void NotepadqqTest::englishTranslationWritesPlurals()
+{
+    QCOMPARE(Notepadqq::translations().count("en"), 1);
+
+    QTranslator english;
+    QVERIFY(english.load(QLocale("en"), "notepadqq", "_", ":/translations"));
+    QCoreApplication::installTranslator(&english);
+    const auto removeTranslator = qScopeGuard([&english] { QCoreApplication::removeTranslator(&english); });
+
+    const auto translate = [](const char* context, const char* source, int count) {
+        return QCoreApplication::translate(context, source, nullptr, count);
+    };
+    QCOMPARE(translate("EditorNS::BannerIndentationDetected", "Use %n space(s)", 1), QString("Use 1 space"));
+    QCOMPARE(translate("EditorNS::BannerIndentationDetected", "Use %n space(s)", 4), QString("Use 4 spaces"));
+    QCOMPARE(translate("AdvancedSearchDock", "Replacing was unsuccessful for %n file(s):\n", 1),
+        QString("Replacing was unsuccessful for 1 file:\n"));
+    QCOMPARE(translate("QObject", "This will replace %n selected match(es) with \"%1\". Continue?", 3),
+        QString("This will replace 3 selected matches with \"%1\". Continue?"));
+    // The search results keep %1 for the padded count; the count only picks the form.
+    QCOMPARE(translate("QObject", "<b>%1</b> result(s) for:   '<b>%2</b>'", 1),
+        QString("<b>%1</b> result for:   '<b>%2</b>'"));
 }
 
 // Ensures a file created with "Save As" shows up in the recent documents. Before the fix only opening a file added

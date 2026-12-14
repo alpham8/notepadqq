@@ -32,7 +32,7 @@ BannerIndentationDetected::BannerIndentationDetected(
         message = (tr("This file is indented with %1 spaces, but your current settings specify to use %2 spaces."));
         message = message.arg(detected.size).arg(current.size);
 
-        tmp = addButton(tr("Use %1 spaces").arg(detected.size));
+        tmp = addButton(tr("Use %n space(s)", nullptr, detected.size));
         connect(tmp, &QPushButton::clicked, this, &BannerIndentationDetected::useDocumentSettings);
     }
 
