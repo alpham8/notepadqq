@@ -56,8 +56,7 @@ bool askConfirmationForReplace(QString replaceText, int numReplacements)
 {
     return QMessageBox::information(QApplication::activeWindow(),
                QObject::tr("Confirm Replacement"),
-               QObject::tr("This will replace %1 selected matches with \"%2\". Continue?")
-                   .arg(numReplacements)
+               QObject::tr("This will replace %n selected match(es) with \"%1\". Continue?", nullptr, numReplacements)
                    .arg(replaceText),
                QMessageBox::Ok | QMessageBox::Cancel,
                QMessageBox::Cancel) == QMessageBox::Ok;
@@ -981,7 +980,8 @@ void AdvancedSearchDock::showReplaceDialog(const SearchResult& filteredResults, 
 
     connect(w, &FileReplacer::resultReady, msgBox, &QMessageBox::close);
     connect(w, &FileReplacer::resultProgress, msgBox, [msgBox](qsizetype curr, qsizetype total) {
-        msgBox->setInformativeText(tr("Matches in %1 of %2 files replaced.").arg(curr).arg(total));
+        msgBox->setInformativeText(
+            tr("Matches in %1 of %n file(s) replaced.", nullptr, static_cast<int>(total)).arg(curr));
     });
     connect(msgBox, &QMessageBox::buttonClicked, w, &FileReplacer::cancel);
 
@@ -1002,7 +1002,7 @@ void AdvancedSearchDock::showReplaceDialog(const SearchResult& filteredResults, 
         const QVector<QString>& errors = w->getErrors();
         const qsizetype numErrors = errors.size();
         const qsizetype maxCount = std::min<qsizetype>(numErrors, 8);
-        QString errorString = tr("Replacing was unsuccessful for %1 file(s):\n").arg(numErrors);
+        QString errorString = tr("Replacing was unsuccessful for %n file(s):\n", nullptr, static_cast<int>(numErrors));
 
         for (qsizetype i = 0; i < maxCount; i++) {
             errorString += "\"" + errors[i] + "\"\n";

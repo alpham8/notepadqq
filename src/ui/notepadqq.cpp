@@ -132,9 +132,6 @@ QList<QString> Notepadqq::translations()
     QDir dir(":/translations");
     QStringList fileNames = dir.entryList(QStringList("notepadqq_*.qm"));
 
-    // English is the language of the source strings, so it has no .qm file.
-    out.append("en");
-
     for (int i = 0; i < fileNames.size(); ++i) {
         // get locale extracted by filename
         QString langCode;

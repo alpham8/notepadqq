@@ -205,6 +205,7 @@ set(NQQ_APP_FORMS
 
 set(NQQ_TS_FILES
     src/translations/notepadqq_de.ts
+    src/translations/notepadqq_en.ts
     src/translations/notepadqq_es.ts
     src/translations/notepadqq_fr.ts
     src/translations/notepadqq_hu.ts
@@ -417,6 +418,7 @@ if(NQQ_BUILD_TESTS)
         ${NQQ_APP_HEADERS}
         ${NQQ_APP_FORMS}
         ${NQQ_GENERATED_ICONS_QRC}
+        ${NQQ_TRANSLATIONS_QRC}
     )
     if(APPLE)
         set_target_properties(ui-tests PROPERTIES MACOSX_BUNDLE TRUE)

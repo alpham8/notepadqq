@@ -25,11 +25,13 @@ QString getFormattedLocationText(const DocResult& docResult, const QString& sear
     const QString relativePath =
         docResult.fileName.startsWith(searchLocation) ? docResult.fileName.mid(commonPathLength) : docResult.fileName;
 
-    return QString("<span style='white-space:pre-wrap;'>" +
-                   QObject::tr("<b>%1</b> Results for:   '<b>%2</b>'")
-                       .arg(docResult.results.size(), 4) // Pad the number so all rows line up nicely.
-                       .arg(relativePath.toHtmlEscaped()) +
-                   "</span>");
+    return QString(
+        "<span style='white-space:pre-wrap;'>" +
+        // %1 is the count again, padded so that all rows line up; the count picks the plural form.
+        QObject::tr("<b>%1</b> result(s) for:   '<b>%2</b>'", nullptr, static_cast<int>(docResult.results.size()))
+            .arg(docResult.results.size(), 4)
+            .arg(relativePath.toHtmlEscaped()) +
+        "</span>");
 }
 
 /**
