@@ -379,6 +379,18 @@ private:
     QtPromise::QPromise<int> save(EditorTabWidget* tabWidget, int tab);
     QtPromise::QPromise<int> saveAs(EditorTabWidget* tabWidget, int tab, bool copy);
     void setupLanguagesMenu();
+
+    /**
+     * @brief Prints through the desktop's print dialog (see PrintPortal): the document is rendered as a PDF in the
+     *        page setup chosen there. Falls back to printThroughPdfViewer() if the portal cannot print here.
+     */
+    void printThroughPortal();
+
+    /** Asks for the page setup, renders the document as a PDF and opens it in the PDF viewer, to print from there. */
+    void printThroughPdfViewer();
+
+    /** This window as the desktop portal names windows: "x11:<id>" on X11, empty elsewhere. */
+    QString portalParentWindow() const;
     void updateRecentDocsInMenu();
     void toggleOverwrite();
     void checkIndentationMode(Editor* editor);

@@ -19,10 +19,12 @@
 #include "include/nqqfiledialog.h"
 #include "include/nqqrun.h"
 #include "include/printoutput.h"
+#include "include/printportal.h"
 #include "include/windowuicontroller.h"
 #include "ui_mainwindow.h"
 
 #include <QClipboard>
+#include <QDBusConnection>
 #include <QDesktopServices>
 #include <QInputDialog>
 #include <QLineEdit>
@@ -947,6 +949,60 @@ void MainWindow::runCommand()
 }
 
 void MainWindow::on_actionPrint_triggered()
+{
+    if (PrintPortal::isAvailableOnSessionBus())
+        printThroughPortal();
+    else
+        printThroughPdfViewer();
+}
+
+void MainWindow::printThroughPortal()
+{
+    auto* portal = new PrintPortal(QDBusConnection::sessionBus(), PrintPortal::kDesktopService, this);
+    QPointer<MainWindow> self = this;
+    QPointer<Editor> editor = currentEditor();
+    EditorTabWidget* tabWidget = m_topEditorContainer->currentTabWidget();
+    const QString title = tabWidget->tabText(tabWidget->currentIndex());
+    const QString parentWindow = portalParentWindow();
+    // Whether the dialog was shown: a failure before that means the portal cannot print here, one after does not.
+    auto dialogShown = std::make_shared<bool>(false);
+
+    portal->prepare(title, parentWindow)
+        .then([portal, editor, title, parentWindow, dialogShown](const PrintPortal::Preparation& preparation) {
+            *dialogShown = true;
+            Editor* target = editor.data();
+            if (preparation.cancelled || target == nullptr)
+                return QtPromise::QPromise<bool>::resolve(false);
+            return target->printToPdf(preparation.pageLayout)
+                .then([portal, title, parentWindow, preparation](const QByteArray& data) {
+                    const QString fileName = PrintOutput::forThisProcess().writePdf(data);
+                    if (fileName.isEmpty())
+                        throw std::runtime_error("The PDF could not be written");
+                    return portal->print(title, fileName, preparation.token, parentWindow);
+                });
+        })
+        .fail([self, dialogShown] {
+            MainWindow* window = self.data();
+            if (window == nullptr)
+                return false;
+            if (!*dialogShown)
+                window->printThroughPdfViewer();
+            else
+                QMessageBox::warning(
+                    window, QCoreApplication::applicationName(), tr("The document could not be printed."));
+            return false;
+        })
+        .finally([portal] { portal->deleteLater(); });
+}
+
+QString MainWindow::portalParentWindow() const
+{
+    if (QGuiApplication::platformName() == QLatin1String("xcb"))
+        return QStringLiteral("x11:%1").arg(winId(), 0, 16);
+    return QString();
+}
+
+void MainWindow::printThroughPdfViewer()
 {
     QPageSetupDialog dlg;
     if (dlg.exec() == QDialog::Accepted) {

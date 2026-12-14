@@ -23,10 +23,16 @@
 #include "include/macro.h"
 #include "include/notepadqq.h"
 #include "include/printoutput.h"
+#include "include/printportal.h"
 #include "include/spellchecker.h"
 #include "include/uithemepalette.h"
 
 #include <QDBusConnection>
+#include <QDBusContext>
+#include <QDBusMessage>
+#include <QDBusObjectPath>
+#include <QDBusServer>
+#include <QDBusUnixFileDescriptor>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -206,6 +212,9 @@ private Q_SLOTS:
     void spellCheckerFindsInstalledDictionaries();
     void spellCheckerChecksAndSuggests();
     void spellCheckerKeepsPersonalWords();
+    void printPortalReadsThePageSetup();
+    void printPortalPreparesAndPrints();
+    void printPortalReportsCancelAndFailure();
     void macroStepsComeFromKeys_data();
     void macroStepsComeFromKeys();
     void macroKeysReachThePageAsTheBrowserNamesThem();
@@ -2160,6 +2169,185 @@ void CppCorrectnessTest::malformedEditorConfigIsIgnored()
 
     const EditorConfigProperties properties = EditorConfig::propertiesForFile(directory.filePath("a.txt"));
     QVERIFY(!properties.setsIndentation());
+}
+
+/**
+ * Plays the desktop's print portal on a private peer-to-peer connection, so that the print tests never reach the
+ * session bus or a printer. Each call answers with a request path and sends the request's Response right after, with
+ * the response code and results the test set.
+ */
+class FakePrintPortal : public QObject, protected QDBusContext {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.portal.Print")
+
+public:
+    explicit FakePrintPortal(const QDBusConnection& connection)
+        : m_connection(connection)
+    {
+    }
+
+    uint prepareResponse = 0;   ///< Response code of PreparePrint; 1 is cancelled.
+    QVariantMap pageSetup;      ///< The page setup the "dialog" returns.
+    uint printResponse = 0;     ///< Response code of Print.
+    bool failCalls = false;     ///< Answer calls with a D-Bus error instead.
+    QVariantMap prepareOptions; ///< What the last PreparePrint got.
+    QVariantMap printOptions;   ///< What the last Print got.
+    QByteArray printed;         ///< The file the last Print got.
+
+public slots:
+    QDBusObjectPath PreparePrint(const QString& /*parentWindow*/,
+        const QString& /*title*/,
+        const QVariantMap& /*settings*/,
+        const QVariantMap& /*pageSetup*/,
+        const QVariantMap& options)
+    {
+        prepareOptions = options;
+        if (failCalls) {
+            sendErrorReply(QDBusError::Failed, "The fake portal fails");
+            return {};
+        }
+        return respondLater(prepareResponse,
+            {{"token", QVariant::fromValue<uint>(kToken)}, {"settings", QVariantMap()}, {"page-setup", pageSetup}});
+    }
+
+    QDBusObjectPath Print(const QString& /*parentWindow*/,
+        const QString& /*title*/,
+        const QDBusUnixFileDescriptor& file,
+        const QVariantMap& options)
+    {
+        printOptions = options;
+        QFile pdf;
+        if (pdf.open(file.fileDescriptor(), QIODevice::ReadOnly))
+            printed = pdf.readAll();
+        return respondLater(printResponse, {});
+    }
+
+public:
+    /** The token the fake dialog hands out. */
+    static constexpr uint kToken = 7;
+
+private:
+    QDBusObjectPath respondLater(uint response, const QVariantMap& results)
+    {
+        const QString path = QStringLiteral("/org/freedesktop/portal/desktop/request/peer/r%1").arg(++m_requests);
+        QTimer::singleShot(0, this, [this, path, response, results] {
+            QDBusMessage signal = QDBusMessage::createSignal(path, "org.freedesktop.portal.Request", "Response");
+            signal << response << results;
+            m_connection.send(signal);
+        });
+        return QDBusObjectPath(path);
+    }
+
+    QDBusConnection m_connection;
+    int m_requests = 0;
+};
+
+/** A client connection to a FakePrintPortal over a private D-Bus server; nothing goes over a bus. */
+class PeerPrintPortal {
+public:
+    PeerPrintPortal()
+    {
+        QObject::connect(&m_server, &QDBusServer::newConnection, [this](const QDBusConnection& connection) {
+            fake = std::make_unique<FakePrintPortal>(connection);
+            QDBusConnection(connection)
+                .registerObject(PrintPortal::kDesktopPath, fake.get(), QDBusConnection::ExportAllSlots);
+        });
+        m_client = std::make_unique<QDBusConnection>(QDBusConnection::connectToPeer(m_server.address(), kClientName));
+    }
+
+    ~PeerPrintPortal() { QDBusConnection::disconnectFromPeer(kClientName); }
+
+    /** Whether the client is connected and the fake is registered. */
+    bool isReady() const { return m_client->isConnected() && fake != nullptr; }
+
+    const QDBusConnection& client() const { return *m_client; }
+
+    std::unique_ptr<FakePrintPortal> fake;
+
+private:
+    static constexpr const char* kClientName = "print-portal-test";
+    QDBusServer m_server;
+    std::unique_ptr<QDBusConnection> m_client;
+};
+
+/** The value a promise settles with; empty if it was rejected. */
+template <typename T> static std::optional<T> settledValue(QtPromise::QPromise<T> promise)
+{
+    std::optional<T> value;
+    promise.then([&value](const T& result) { value = result; }).fail([] {}).wait();
+    return value;
+}
+
+// Ensures the page setup of the desktop's print dialog becomes the PDF's page layout: paper size and margins in
+// millimetres and the orientation; a page setup without paper size falls back to A4.
+void CppCorrectnessTest::printPortalReadsThePageSetup()
+{
+    const QPageLayout a5 = PrintPortal::pageLayoutFrom({{"Width", 148.0},
+        {"Height", 210.0},
+        {"Orientation", "landscape"},
+        {"MarginTop", 10.0},
+        {"MarginBottom", 12.0},
+        {"MarginLeft", 15.0},
+        {"MarginRight", 5.0}});
+    QCOMPARE(a5.pageSize().id(), QPageSize::A5);
+    QCOMPARE(a5.orientation(), QPageLayout::Landscape);
+    QCOMPARE(a5.margins(QPageLayout::Millimeter), QMarginsF(15, 10, 5, 12));
+
+    const QPageLayout fallback = PrintPortal::pageLayoutFrom({});
+    QCOMPARE(fallback.pageSize().id(), QPageSize::A4);
+    QCOMPARE(fallback.orientation(), QPageLayout::Portrait);
+}
+
+// Ensures printing takes the portal's two steps: PreparePrint shows the dialog (modal, with a handle token) and
+// returns its page setup and token; Print gets the PDF itself, through a file descriptor, and that token.
+void CppCorrectnessTest::printPortalPreparesAndPrints()
+{
+    PeerPrintPortal peer;
+    QTRY_VERIFY(peer.isReady());
+    peer.fake->pageSetup = {{"Width", 210.0}, {"Height", 297.0}, {"Orientation", "portrait"}};
+    PrintPortal portal(peer.client(), QString());
+
+    const std::optional<PrintPortal::Preparation> prepared = settledValue(portal.prepare("notes.txt", QString()));
+    QVERIFY(prepared.has_value());
+    QVERIFY(!prepared->cancelled);
+    QCOMPARE(prepared->token, FakePrintPortal::kToken);
+    QCOMPARE(prepared->pageLayout.pageSize().id(), QPageSize::A4);
+    QVERIFY(peer.fake->prepareOptions.value("modal").toBool());
+    QVERIFY(!peer.fake->prepareOptions.value("handle_token").toString().isEmpty());
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString pdfPath = directory.filePath("job.pdf");
+    QFile pdf(pdfPath);
+    QVERIFY(pdf.open(QIODevice::WriteOnly));
+    pdf.write("%PDF-1.4 fake");
+    pdf.close();
+
+    QCOMPARE(settledValue(portal.print("notes.txt", pdfPath, prepared->token, QString())), std::optional<bool>(true));
+    QCOMPARE(peer.fake->printed, QByteArray("%PDF-1.4 fake"));
+    QCOMPARE(peer.fake->printOptions.value("token").toUInt(), FakePrintPortal::kToken);
+}
+
+// Ensures a cancelled dialog reports as cancelled rather than failed, so that nothing is printed and no fallback
+// starts; and that a portal that fails, or a PDF that cannot be read, rejects, so that the caller can fall back.
+void CppCorrectnessTest::printPortalReportsCancelAndFailure()
+{
+    PeerPrintPortal peer;
+    QTRY_VERIFY(peer.isReady());
+    PrintPortal portal(peer.client(), QString());
+
+    peer.fake->prepareResponse = 1;
+    const std::optional<PrintPortal::Preparation> cancelled = settledValue(portal.prepare("notes.txt", QString()));
+    QVERIFY(cancelled.has_value());
+    QVERIFY(cancelled->cancelled);
+
+    peer.fake->prepareResponse = 2;
+    QVERIFY(!settledValue(portal.prepare("notes.txt", QString())).has_value());
+
+    peer.fake->failCalls = true;
+    QVERIFY(!settledValue(portal.prepare("notes.txt", QString())).has_value());
+
+    QVERIFY(!settledValue(portal.print("notes.txt", "/nonexistent/job.pdf", 1, QString())).has_value());
 }
 
 QTEST_GUILESS_MAIN(CppCorrectnessTest)
