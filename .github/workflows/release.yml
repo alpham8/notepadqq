@@ -198,7 +198,8 @@ jobs:
           elif command -v dnf >/dev/null; then
             dnf install -y git
           else
-            zypper --non-interactive install git
+            # gawk now: git alone pulls in busybox-gawk on Tumbleweed, which rpm-build's gawk then conflicts with.
+            zypper --non-interactive install git gawk
           fi
 
       - name: Checkout
