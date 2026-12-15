@@ -9,6 +9,11 @@ on:
         description: "Existing git tag to publish assets for (example: v3.0.0)"
         required: true
         type: string
+      dry_run:
+        description: "Only build and check the packages; publish nothing"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -157,9 +162,152 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  package-distro:
+    name: ${{ matrix.label }}
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: debian-13
+            image: debian:13
+            format: DEB
+          - label: ubuntu-26.04
+            image: ubuntu:26.04
+            format: DEB
+          - label: fedora-45
+            image: registry.fedoraproject.org/fedora:45
+            format: RPM
+          - label: opensuse-leap-16.1
+            image: registry.opensuse.org/opensuse/leap:16.1
+            format: RPM
+          - label: opensuse-tumbleweed
+            image: registry.opensuse.org/opensuse/tumbleweed:latest
+            format: RPM
+    steps:
+      # Before the checkout: it needs git from the distribution for the submodules.
+      - name: Install build dependencies
+        shell: bash
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          if command -v apt-get >/dev/null; then
+            apt-get update
+            apt-get install -y --no-install-recommends git ca-certificates
+          elif command -v dnf >/dev/null; then
+            dnf install -y git
+          else
+            zypper --non-interactive install git
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Install package build requirements
+        shell: bash
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          # mapfile, not xargs: the minimal openSUSE images have no xargs. Ninja has a different name on Fedora and
+          # openSUSE, and neither resolves the other's capability for it.
+          if command -v apt-get >/dev/null; then
+            mapfile -t requirements < .github/ci/deb-package-build-packages.txt
+            apt-get install -y --no-install-recommends "${requirements[@]}"
+          elif command -v dnf >/dev/null; then
+            mapfile -t requirements < .github/ci/rpm-package-build-requires.txt
+            dnf install -y ninja-build "${requirements[@]}"
+          else
+            mapfile -t requirements < .github/ci/rpm-package-build-requires.txt
+            zypper --non-interactive install ninja "${requirements[@]}"
+          fi
+
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "release" ]]; then
+            tag="${{ github.event.release.tag_name }}"
+          else
+            tag="${{ inputs.tag }}"
+          fi
+
+          if [[ -z "$tag" ]]; then
+            echo "Release tag is required" >&2
+            exit 1
+          fi
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Build package
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          build-tools/package-linux-distro.sh "${{ matrix.format }}" "${{ matrix.label }}" dist "${{ steps.meta.outputs.tag }}"
+
+      - name: Upload package
+        uses: actions/upload-artifact@v7
+        with:
+          name: notepadqq-release-${{ matrix.label }}
+          path: dist/*
+          if-no-files-found: error
+
+  # Installs each package on a clean system of its distribution, so a missing dependency fails here and not for users.
+  verify-distro:
+    name: Install on ${{ matrix.label }}
+    needs: package-distro
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: debian-13
+            image: debian:13
+          - label: ubuntu-26.04
+            image: ubuntu:26.04
+          - label: fedora-45
+            image: registry.fedoraproject.org/fedora:45
+          - label: opensuse-leap-16.1
+            image: registry.opensuse.org/opensuse/leap:16.1
+          - label: opensuse-tumbleweed
+            image: registry.opensuse.org/opensuse/tumbleweed:latest
+    steps:
+      - name: Download package
+        uses: actions/download-artifact@v8
+        with:
+          name: notepadqq-release-${{ matrix.label }}
+          path: dist
+
+      - name: Install package
+        shell: bash
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          shopt -s nullglob
+          packages=("$PWD"/dist/*.deb "$PWD"/dist/*.rpm)
+          if command -v apt-get >/dev/null; then
+            apt-get update
+            apt-get install -y "${packages[@]}"
+          elif command -v dnf >/dev/null; then
+            dnf install -y "${packages[@]}"
+          else
+            zypper --non-interactive install --allow-unsigned-rpm "${packages[@]}"
+          fi
+
+      - name: Start Notepadqq
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+          LC_ALL: C.UTF-8
+        run: timeout -s TERM 60 notepadqq --version
+
   publish:
     name: Publish release assets
-    needs: [package-macos, package-linux]
+    needs: [package-macos, package-linux, verify-distro]
+    if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-24.04
     steps:
       - name: Resolve release tag
@@ -191,6 +339,8 @@ jobs:
           files: |
             dist/**/*.dmg
             dist/**/*.AppImage
+            dist/**/*.deb
+            dist/**/*.rpm
           fail_on_unmatched_files: true
 
       - name: Publish release

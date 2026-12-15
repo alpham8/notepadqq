@@ -638,6 +638,50 @@ if(UNIX AND NOT APPLE)
     )
 endif()
 
+# Distribution packages: `cpack -G DEB` on Debian/Ubuntu, `cpack -G RPM` on Fedora/openSUSE, each built on the
+# distribution it is for. The package tools find the library dependencies themselves.
+if(UNIX AND NOT APPLE)
+    set(CPACK_PACKAGE_NAME "notepadqq")
+    set(CPACK_PACKAGE_VENDOR "Notepadqq")
+    set(CPACK_PACKAGE_CONTACT "Notepadqq <https://github.com/alpham8/notepadqq/issues>")
+    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Text editor for developers")
+    string(CONCAT CPACK_PACKAGE_DESCRIPTION
+        "Notepadqq is a text editor for developers with syntax highlighting for more than 100 languages, "
+        "search and replace across files, multiple selections and fast handling of large files.")
+    set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/alpham8/notepadqq")
+    set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/COPYING")
+    set(CPACK_STRIP_FILES ON)
+
+    set(CPACK_DEBIAN_PACKAGE_SECTION "editors")
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+    set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "pkexec")
+    set(CPACK_DEBIAN_FILE_NAME "DEB-DEFAULT")
+
+    set(CPACK_RPM_PACKAGE_LICENSE "GPL-3.0-or-later")
+    set(CPACK_RPM_PACKAGE_GROUP "Productivity/Text/Editors")
+    set(CPACK_RPM_PACKAGE_URL "${CPACK_PACKAGE_HOMEPAGE_URL}")
+    set(CPACK_RPM_PACKAGE_AUTOREQ ON)
+    set(CPACK_RPM_FILE_NAME "RPM-DEFAULT")
+    # Directories that the system's packages own; claiming them would conflict with those packages.
+    set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
+        "${CMAKE_INSTALL_PREFIX}/libexec"
+        "${CMAKE_INSTALL_PREFIX}/share/applications"
+        "${CMAKE_INSTALL_PREFIX}/share/icons"
+        "${CMAKE_INSTALL_PREFIX}/share/icons/hicolor"
+        "${CMAKE_INSTALL_PREFIX}/share/man"
+        "${CMAKE_INSTALL_PREFIX}/share/man/man1"
+        "${CMAKE_INSTALL_PREFIX}/share/metainfo"
+        "${CMAKE_INSTALL_PREFIX}/share/polkit-1"
+        "${CMAKE_INSTALL_PREFIX}/share/polkit-1/actions"
+    )
+    foreach(NQQ_ICON_SIZE 16x16 22x22 24x24 32x32 48x48 64x64 96x96 128x128 256x256 512x512 scalable)
+        set(NQQ_ICON_DIR "${CMAKE_INSTALL_PREFIX}/share/icons/hicolor/${NQQ_ICON_SIZE}")
+        list(APPEND CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION "${NQQ_ICON_DIR}" "${NQQ_ICON_DIR}/apps")
+    endforeach()
+
+    include(CPack)
+endif()
+
 if(NOT TARGET uninstall)
     configure_file(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake_uninstall.cmake.in"
