@@ -19,6 +19,7 @@
 #include "include/documentformatter.h"
 #include "include/editorconfig.h"
 #include "include/editoruicontroller.h"
+#include "include/largefiledocument.h"
 #include "include/localcommunication.h"
 #include "include/localsockethelpers.h"
 #include "include/macro.h"
@@ -203,6 +204,10 @@ private Q_SLOTS:
     void deferredPageStateJoinsValueBlocks();
     void valueBlocksRejoinTheText_data();
     void valueBlocksRejoinTheText();
+    void largeFileDocumentIndexesLines();
+    void largeFileDocumentReadsAcrossBlocks();
+    void largeFileDocumentFinds();
+    void largeFileDocumentSurvivesAShorterFile();
     void columnRulersKeepValidColumns_data();
     void columnRulersKeepValidColumns();
     void formatJsonIndentsAndKeepsOrder_data();
@@ -1790,6 +1795,135 @@ void CppCorrectnessTest::valueBlocksRejoinTheText()
     const QStringList blocks = EditorNS::splitIntoBlocks(text, maxBlockSize);
     QCOMPARE(blocks, expected);
     QCOMPARE(blocks.join(QString()), text);
+}
+
+// Writes bytes to a file of a temporary directory and returns its path; empty if it cannot be written.
+static QString writeTestFile(const QTemporaryDir& directory, const QString& name, const QByteArray& bytes)
+{
+    QFile file(directory.filePath(name));
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size())
+        return QString();
+    return file.fileName();
+}
+
+// Ensures the large file viewer's model finds the lines of a file as the editor would show them: \n and \r\n line
+// breaks, an empty last line after a final break, a byte order mark left out, and lines decoded in the file's
+// encoding, UTF-8 or Latin-1.
+void CppCorrectnessTest::largeFileDocumentIndexesLines()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QTextCodec* utf8 = QTextCodec::codecForName("UTF-8");
+
+    LargeFileDocument windows;
+    QVERIFY(windows.open(writeTestFile(directory,
+                             "crlf.txt",
+                             "\xEF\xBB\xBF"
+                             "first\r\nsecond\r\n"),
+        utf8,
+        3));
+    QCOMPARE(windows.lineCount(), 3);
+    QCOMPARE(windows.lineText(0), QString("first"));
+    QCOMPARE(windows.lineText(1), QString("second"));
+    QCOMPARE(windows.lineText(2), QString());
+    QCOMPARE(windows.lineText(3), QString());
+    QCOMPARE(windows.lineEnding(), QString("\r\n"));
+    QCOMPARE(windows.longestLineBytes(), 7);
+
+    LargeFileDocument latin1;
+    QVERIFY(latin1.open(writeTestFile(directory, "latin1.txt", QByteArray("Gr\xF6\xDF") + "e\nT\xFCr"),
+        QTextCodec::codecForName("ISO-8859-1"),
+        0));
+    QCOMPARE(latin1.lineCount(), 2);
+    QCOMPARE(latin1.lineText(0), QString::fromUtf8("Größe"));
+    QCOMPARE(latin1.lineText(1), QString::fromUtf8("Tür"));
+    QCOMPARE(latin1.lineEnding(), QString("\n"));
+
+    QVERIFY(!LargeFileDocument().open(directory.filePath("missing.txt"), utf8, 0));
+}
+
+// Ensures lines and line breaks that cross the 4 MB blocks the file is read in are found whole, in a file of about
+// 9 MB, and that copying a selection over several lines gives their text.
+void CppCorrectnessTest::largeFileDocumentReadsAcrossBlocks()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QByteArray bytes;
+    for (int line = 0; line < 9000; ++line)
+        bytes += QByteArray::number(line).rightJustified(6, '0') + QByteArray(994, 'x') + "\r\n";
+    bytes += QByteArray(2 * 1024 * 1024, 'y'); // A last line of 2 MB without a line break.
+
+    LargeFileDocument document;
+    QVERIFY(document.open(writeTestFile(directory, "big.txt", bytes), QTextCodec::codecForName("UTF-8"), 0));
+    QCOMPARE(document.lineCount(), 9001);
+    QCOMPARE(document.lineText(4194).left(6), QString("004194"));
+    QCOMPARE(document.lineText(4194).size(), 1000);
+    QCOMPARE(document.lineText(8999).left(6), QString("008999"));
+    QCOMPARE(document.lineText(9000).size(), 2 * 1024 * 1024);
+    QCOMPARE(document.longestLineBytes(), 2 * 1024 * 1024);
+
+    QCOMPARE(document.text({1, 998}, {3, 3}), QString("xx\n000002") + QString(994, 'x') + "\n000");
+    // The positions may come in either order.
+    QCOMPARE(document.text({3, 3}, {1, 998}), document.text({1, 998}, {3, 3}));
+}
+
+// Ensures the search finds text forward and backward from a position, also where it crosses a 4 MB block border,
+// ignores ASCII case unless told otherwise, and reports where in the decoded line a match starts.
+void CppCorrectnessTest::largeFileDocumentFinds()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QByteArray bytes = QByteArray::fromStdString("Ärger am Anfang\n");
+    // "needle" straddles the first 4 MB border: it starts 3 bytes before it.
+    bytes += QByteArray(4 * 1024 * 1024 - bytes.size() - 3, 'a') + "needle tail\nlast NEEDLE\n";
+
+    LargeFileDocument document;
+    QVERIFY(document.open(writeTestFile(directory, "find.txt", bytes), QTextCodec::codecForName("UTF-8"), 0));
+    // The second line starts after the 17 bytes of the first ("Ä" takes two).
+    const qsizetype straddling = 4 * 1024 * 1024 - 3 - 17;
+
+    const auto forward =
+        document.find("needle", {0, 0}, LargeFileDocument::SearchDirection::Forward, Qt::CaseSensitive);
+    QVERIFY(forward.has_value());
+    QCOMPARE(*forward, LargeFileDocument::Position({1, straddling}));
+
+    // Case-sensitive, the second one is not found; ignoring case, it is.
+    QCOMPARE(
+        document.find("needle", {1, straddling + 1}, LargeFileDocument::SearchDirection::Forward, Qt::CaseSensitive),
+        std::nullopt);
+    QCOMPARE(
+        document.find("needle", {1, straddling + 1}, LargeFileDocument::SearchDirection::Forward, Qt::CaseInsensitive),
+        std::optional(LargeFileDocument::Position({2, 5})));
+
+    // Backward from the end finds the last one, and from there the one before.
+    QCOMPARE(document.find("needle", {3, 0}, LargeFileDocument::SearchDirection::Backward, Qt::CaseInsensitive),
+        std::optional(LargeFileDocument::Position({2, 5})));
+    QCOMPARE(
+        document.find("needle", {2, 5}, LargeFileDocument::SearchDirection::Backward, Qt::CaseInsensitive), forward);
+
+    // The column counts characters of the decoded line: "Ärger" has a two-byte character before "am".
+    QCOMPARE(document.find("am", {0, 0}, LargeFileDocument::SearchDirection::Forward, Qt::CaseSensitive),
+        std::optional(LargeFileDocument::Position({0, 6})));
+    QCOMPARE(document.find("", {0, 0}, LargeFileDocument::SearchDirection::Forward, Qt::CaseSensitive), std::nullopt);
+}
+
+// Ensures a file that another program shortens after it was opened yields short or empty lines, not a crash: the
+// viewer reads the file and does not map it.
+void CppCorrectnessTest::largeFileDocumentSurvivesAShorterFile()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = writeTestFile(directory, "shrinking.txt", "one\ntwo\nthree\n");
+    LargeFileDocument document;
+    QVERIFY(document.open(path, QTextCodec::codecForName("UTF-8"), 0));
+    QCOMPARE(document.lineCount(), 4);
+
+    QFile file(path);
+    QVERIFY(file.resize(5));
+    QCOMPARE(document.lineText(1), QString("t"));
+    QCOMPARE(document.lineText(2), QString());
+    QCOMPARE(
+        document.find("three", {0, 0}, LargeFileDocument::SearchDirection::Forward, Qt::CaseSensitive), std::nullopt);
 }
 
 void CppCorrectnessTest::columnRulersKeepValidColumns_data()

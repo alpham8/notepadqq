@@ -61,6 +61,20 @@ public:
      */
     QtPromise::QPromise<void> cloneToOtherView(EditorTabWidget* tabWidget, int tab);
 
+    /**
+     * @brief Loads the file of a large file viewer into the editor, after the user confirmed that this takes memory;
+     *        later reloads keep it in the editor.
+     * @param editor Editor that shows the large file viewer.
+     */
+    void openLargeFileForEditing(EditorNS::Editor* editor);
+
+    /**
+     * @brief Tells the user that a document shown in the large file viewer is read-only, if it is.
+     * @param editor The document's editor.
+     * @return True if it is read-only, so that the caller does not change or save it.
+     */
+    bool refuseLargeFileViewer(EditorNS::Editor* editor);
+
     /// Shows the file picker and opens the selected documents.
     void openFiles();
 

@@ -27,7 +27,9 @@ NQQ_DEFINE_EXTENSION_METHOD(EditorStub, setValue, args)
 
     Q_ASSERT(args.count() >= 1);
 
-    editor()->setValue(convertToString(args.at(0)));
+    // A large file viewer is read-only; its editor page holds no text.
+    if (!editor()->isLargeFileViewer())
+        editor()->setValue(convertToString(args.at(0)));
     return StubReturnValue();
 }
 

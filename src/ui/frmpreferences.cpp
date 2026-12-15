@@ -69,6 +69,7 @@ frmPreferences::frmPreferences(TopEditorContainer* topEditorContainer, QWidget* 
 
     ui->chkAutosave->setChecked(m_settings.General.getAutosaveInterval() > 0);
     ui->sbAutosaveInterval->setValue(m_settings.General.getAutosaveInterval());
+    ui->sbLargeFileViewerSize->setValue(m_settings.General.getLargeFileViewerSize());
 
     loadLanguages();
     loadAppearanceTab();
@@ -422,6 +423,7 @@ bool frmPreferences::applySettings()
 
     const int autosaveInSeconds = ui->chkAutosave->isChecked() ? ui->sbAutosaveInterval->value() : 0;
     m_settings.General.setAutosaveInterval(autosaveInSeconds);
+    m_settings.General.setLargeFileViewerSize(ui->sbLargeFileViewerSize->value());
 
     saveLanguages();
     saveAppearanceTab();

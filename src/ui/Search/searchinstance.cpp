@@ -252,6 +252,9 @@ void SearchInstance::searchOpenDocuments(const std::vector<Editor*>& editors)
     QVector<QtPromise::QPromise<void>> pending;
 
     for (std::size_t i = 0; i < editors.size(); ++i) {
+        // A large file viewer holds its text in the file, not in the editor page; it is not searched.
+        if (editors[i]->isLargeFileViewer())
+            continue;
         (*documents)[i].editor = editors[i];
         pending.append(editors[i]
                 ->valueP()

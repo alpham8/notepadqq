@@ -621,8 +621,8 @@ void AdvancedSearchDock::startReplace()
         for (const DocResult& res : filteredResults.results) {
             Editor* ed = res.editor;
 
-            // The editor might not be open anymore. Try to find it first
-            if (!ed || !tec->tabWidgetFromEditor(ed))
+            // The editor might not be open anymore. Try to find it first. A large file viewer is read-only.
+            if (!ed || !tec->tabWidgetFromEditor(ed) || ed->isLargeFileViewer())
                 continue;
 
             // The text lives in the editor page; replace in it once the page has handed it over.

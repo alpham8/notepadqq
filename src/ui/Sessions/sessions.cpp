@@ -439,10 +439,12 @@ QtPromise::QPromise<EditorSnapshot> takeSnapshot(Editor* editor, bool withConten
     snapshot->content.codec = editor->codec();
     snapshot->content.bom = editor->bom();
     const QString lineEnding = editor->endOfLineSequence();
+    // The large file viewer's text is the file itself; its empty editor page must never go into the cache.
+    const bool isLargeFileViewer = editor->isLargeFileViewer();
 
     return editor->isCleanP()
-        .then([guarded, snapshot](bool isClean) {
-            snapshot->isClean = isClean;
+        .then([guarded, snapshot, isLargeFileViewer](bool isClean) {
+            snapshot->isClean = isClean || isLargeFileViewer;
             return guarded ? guarded->indentationModeP() : QtPromise::QPromise<IndentationMode>::reject(0);
         })
         .then([guarded, snapshot](const IndentationMode& indentation) {
