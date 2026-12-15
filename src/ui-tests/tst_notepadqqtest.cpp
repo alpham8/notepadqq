@@ -1,6 +1,7 @@
 #include "include/EditorNS/editor.h"
 #include "include/EditorNS/editorpage.h"
 #include "include/EditorNS/languageservice.h"
+#include "include/EditorNS/valueblocks.h"
 #include "include/Extensions/Stubs/editorstub.h"
 #include "include/Extensions/extension.h"
 #include "include/Extensions/extensionproblems.h"
@@ -185,6 +186,7 @@ private Q_SLOTS:
     void savingNewFileAddsItToRecentDocuments();
     void qtTranslationCoversStandardButtons();
     void englishTranslationWritesPlurals();
+    void largeTextReachesThePageInBlocks();
     void helpNoLongerOffersRunningAsRoot();
     void hiddenFilesSettingDrivesDialogFilter();
     void showingHiddenFilesGivesUpTheNativeDialog();
@@ -2094,6 +2096,33 @@ void NotepadqqTest::qtTranslationCoversStandardButtons()
         QSKIP("Qt's own translations are not installed");
 
     QCOMPARE(translator.translate("QPlatformTheme", "Cancel"), QString("Abbrechen"));
+}
+
+// Ensures a text larger than one block reaches the editor page whole and in one step: lines, multi-byte characters
+// and Windows line breaks survive the block borders, and undo takes the whole text back at once, as it did when the
+// text came in one message. Large files are sent in blocks so that no single message holds all of them.
+void NotepadqqTest::largeTextReachesThePageInBlocks()
+{
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+
+    QString text;
+    for (int line = 0; text.size() < EditorNS::kValueBlockSize * 2 + 1000; ++line)
+        text += QString::fromUtf8("Zeile %1 mit Umlauten äöü und 😀\r\n").arg(line);
+    QVERIFY(EditorNS::splitIntoBlocks(text).size() >= 3);
+
+    QVERIFY(settled(editor->setValue(text)));
+    // CodeMirror reports \n line breaks; Monaco keeps the document's own.
+    QString pageText = text;
+#ifndef NQQ_USE_MONACO
+    pageText.replace("\r\n", "\n");
+#endif
+    QVERIFY(valueOf(editor) == pageText);
+#ifndef NQQ_USE_MONACO
+    QCOMPARE(evaluateInEditor(editor, "String(editor.historySize().undo)"), QString("1"));
+#endif
 }
 
 // Ensures English is a language like the others, with its own translation file, and that this file writes the

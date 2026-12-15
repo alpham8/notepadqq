@@ -26,9 +26,12 @@ void DeferredPageState::record(const QString& message, const QVariant& data)
 {
     m_commands.append({message, data});
 
-    if (message == QLatin1String("C_CMD_SET_VALUE")) {
+    if (message == QLatin1String("C_CMD_ADD_VALUE_BLOCK")) {
+        // The first blocks of a large text; the C_CMD_SET_VALUE that follows brings the last one.
+        m_pendingValue += data.toString();
+    } else if (message == QLatin1String("C_CMD_SET_VALUE")) {
         // Like CodeMirror's setValue(): a new history generation, the cursor and scroll position at the start.
-        m_value = data.toString();
+        m_value = std::exchange(m_pendingValue, QString()) + data.toString();
         m_clean = false;
         ++m_generation;
         m_cursor = {0, 0};

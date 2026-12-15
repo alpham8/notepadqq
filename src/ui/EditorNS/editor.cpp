@@ -3,6 +3,7 @@
 #include "include/EditorNS/bannerbasicmessage.h"
 #include "include/EditorNS/defer.h"
 #include "include/EditorNS/editorpage.h"
+#include "include/EditorNS/valueblocks.h"
 #include "include/notepadqq.h"
 #include "include/nqqsettings.h"
 #include "include/spellchecker.h"
@@ -466,7 +467,11 @@ QtPromise::QPromise<void> Editor::setValue(const QString& value)
     if (lang != nullptr) {
         setLanguage(lang);
     }
-    return asyncSendMessageWithResultP("C_CMD_SET_VALUE", value).then([]() {});
+    // A large text goes in blocks, so that no single message holds all of it; the page sets it with the last one.
+    const QStringList blocks = splitIntoBlocks(value);
+    for (qsizetype i = 0; i + 1 < blocks.size(); ++i)
+        asyncSendMessageWithResultP("C_CMD_ADD_VALUE_BLOCK", blocks.at(i));
+    return asyncSendMessageWithResultP("C_CMD_SET_VALUE", blocks.last()).then([]() {});
 }
 
 QtPromise::QPromise<QString> Editor::valueP()
