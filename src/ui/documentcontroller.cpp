@@ -346,6 +346,8 @@ int DocumentController::askIfWantToSave(EditorTabWidget* tabWidget, int tab, int
 QtPromise::QPromise<void> DocumentController::cloneToOtherView(EditorTabWidget* tabWidget, int tab)
 {
     EditorNS::Editor* original = tabWidget->editor(tab);
+    if (refuseLargeFileViewer(original))
+        return QtPromise::QPromise<void>::resolve();
     if (EditorNS::Editor* existing = original->linkedEditor()) {
         if (EditorTabWidget* otherView = m_editorContainer.tabWidgetFromEditor(existing)) {
             otherView->setCurrentWidget(existing);
@@ -358,6 +360,39 @@ QtPromise::QPromise<void> DocumentController::cloneToOtherView(EditorTabWidget* 
     const int cloneTab = otherView->addEditorTab(true, tabWidget->tabText(tab));
     EditorNS::Editor* clone = otherView->editor(cloneTab);
     return clone->cloneFrom(original);
+}
+
+void DocumentController::openLargeFileForEditing(EditorNS::Editor* editor)
+{
+    EditorTabWidget* tabWidget = m_editorContainer.tabWidgetFromEditor(editor);
+    if (tabWidget == nullptr || !editor->isLargeFileViewer())
+        return;
+
+    const QMessageBox::StandardButton answer = QMessageBox::question(&m_window,
+        QCoreApplication::applicationName(),
+        m_window.tr("Opening this file for editing loads all of it into memory, which can take a while and need "
+                    "several times its size. Continue?"));
+    if (answer != QMessageBox::Yes)
+        return;
+
+    editor->setLargeFileViewerAllowed(false);
+    m_docEngine.getDocumentLoader()
+        .setUrl(editor->filePath())
+        .setTabWidget(tabWidget)
+        .setTextCodec(editor->codec())
+        .setBOM(editor->bom())
+        .execute();
+}
+
+bool DocumentController::refuseLargeFileViewer(EditorNS::Editor* editor)
+{
+    if (!editor->isLargeFileViewer())
+        return false;
+    QMessageBox::information(&m_window,
+        QCoreApplication::applicationName(),
+        m_window.tr("This file is shown read-only because it is large. Use \"Open for Editing\" above it to change "
+                    "it."));
+    return true;
 }
 
 QtPromise::QPromise<int> DocumentController::closeTab(EditorTabWidget* tabWidget, int tab, bool remove, bool force)
@@ -507,6 +542,8 @@ QtPromise::QPromise<int> DocumentController::closeTab(EditorTabWidget* tabWidget
 QtPromise::QPromise<int> DocumentController::save(EditorTabWidget* tabWidget, int tab)
 {
     EditorNS::Editor* editor = tabWidget->editor(tab);
+    if (refuseLargeFileViewer(editor))
+        return QtPromise::QPromise<int>::resolve(DocEngine::saveFileResult_Canceled);
     if (editor->filePath().isEmpty())
         return saveAs(tabWidget, tab, false);
 
@@ -544,6 +581,9 @@ QUrl DocumentController::saveDialogDefaultFileName(EditorTabWidget* tabWidget, i
 
 QtPromise::QPromise<int> DocumentController::saveAs(EditorTabWidget* tabWidget, int tab, bool copy)
 {
+    if (refuseLargeFileViewer(tabWidget->editor(tab)))
+        return QtPromise::QPromise<int>::resolve(DocEngine::saveFileResult_Canceled);
+
     BackupServicePauser backupServicePauser;
     backupServicePauser.pause();
 

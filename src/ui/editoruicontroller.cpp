@@ -10,6 +10,7 @@
 #include "include/frmencodingchooser.h"
 #include "include/frmindentationmode.h"
 #include "include/frmlinenumberchooser.h"
+#include "include/largefileview.h"
 #include "include/mainwindow.h"
 #include "include/notepadqq.h"
 #include "include/nqqsettings.h"
@@ -22,6 +23,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDialog>
+#include <QInputDialog>
 #include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
@@ -32,6 +34,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <climits>
 #include <map>
 #include <memory>
 
@@ -251,6 +254,9 @@ void EditorUiController::connectEditor(EditorTabWidget* tabWidget, int tab)
         m_window.m_documentController->openDroppedUrls(urls, editor);
     });
     connect(editor, &Editor::themeColorsChanged, this, &EditorUiController::applyThemeColors);
+    connect(editor, &Editor::largeFileEditingRequested, this, [this, editor] {
+        m_window.m_documentController->openLargeFileForEditing(editor);
+    });
     connect(editor, &Editor::shortcutPressed, this, &EditorUiController::triggerActionFor);
     connect(editor, &Editor::pageRestoredAfterCrash, this, [this, editor] {
         applyEditorSettings(editor);
@@ -598,6 +604,10 @@ void EditorUiController::adjustZoom(qreal delta)
 
 void EditorUiController::copySelections()
 {
+    if (LargeFileView* view = currentEditor()->largeFileView()) {
+        QApplication::clipboard()->setText(view->selectedText());
+        return;
+    }
     currentEditor()->selectedTexts().then(
         [](const QStringList& selections) { QApplication::clipboard()->setText(selections.join("\n")); });
 }
@@ -642,7 +652,12 @@ void EditorUiController::deleteSelections()
 { currentEditor()->setSelectionsText(QStringList("")); }
 
 void EditorUiController::selectAll()
-{ sendEditorCommand("C_CMD_SELECT_ALL"); }
+{
+    if (LargeFileView* view = currentEditor()->largeFileView())
+        view->selectAll();
+    else
+        sendEditorCommand("C_CMD_SELECT_ALL");
+}
 
 void EditorUiController::setRightToLeft()
 { sendEditorCommand("C_CMD_SET_RTL"); }
@@ -891,6 +906,22 @@ void EditorUiController::sendEditorCommand(const QString& command)
 
 void EditorUiController::goToLine()
 {
+    if (LargeFileView* view = currentEditor()->largeFileView()) {
+        bool accepted = false;
+        const qint64 lines = view->document().lineCount();
+        const int line = QInputDialog::getInt(&m_window,
+            m_window.tr("Go to line"),
+            m_window.tr("Line (1 - %1):").arg(lines),
+            static_cast<int>(view->cursorPosition().line) + 1,
+            1,
+            static_cast<int>(std::min<qint64>(lines, INT_MAX)),
+            1,
+            &accepted);
+        if (accepted)
+            view->moveCursor({line - 1, 0}, LargeFileView::SelectionMode::Move);
+        view->setFocus();
+        return;
+    }
     QPointer<Editor> editor = currentEditor();
     QPointer<EditorUiController> guardedController = this;
     auto currentLine = std::make_shared<int>(0);

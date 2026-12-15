@@ -4,11 +4,14 @@
 #include "include/EditorNS/defer.h"
 #include "include/EditorNS/editorpage.h"
 #include "include/EditorNS/valueblocks.h"
+#include "include/largefileview.h"
 #include "include/notepadqq.h"
 #include "include/nqqsettings.h"
 #include "include/spellchecker.h"
 
 #include <QDir>
+#include <QFileInfo>
+#include <QFontDatabase>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
@@ -172,7 +175,8 @@ void Editor::loadDeferredPage()
 void Editor::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
-    loadDeferredPage();
+    if (!isLargeFileViewer())
+        loadDeferredPage();
 }
 
 void Editor::showPageFailedBanner(EditorPageWatch::Failure failure)
@@ -314,7 +318,12 @@ void Editor::on_proxyMessageReceived(QString msg, QVariant data)
 }
 
 void Editor::setFocus()
-{ m_webView->setFocus(); }
+{
+    if (m_largeFileView != nullptr)
+        m_largeFileView->setFocus();
+    else
+        m_webView->setFocus();
+}
 
 void Editor::clearFocus()
 { m_webView->clearFocus(); }
@@ -1016,7 +1025,80 @@ void Editor::setFont(QString fontFamily, int fontSize, double lineHeight)
     tmap.insert("size", QString::number(fontSize));
     tmap.insert("lineHeight", QString::number(lineHeight, 'f', 2));
     asyncSendMessageWithResultP("C_CMD_SET_FONT", tmap);
+
+    m_textFont = fontFamily.isEmpty() ? QFontDatabase::systemFont(QFontDatabase::FixedFont) : QFont(fontFamily);
+    if (fontSize > 0)
+        m_textFont.setPointSize(fontSize);
+    if (m_largeFileView != nullptr)
+        m_largeFileView->setTextFont(m_textFont);
 }
+
+bool Editor::openLargeFileViewer(const QString& path, QTextCodec* codec, qint64 skipBytes)
+{
+    LargeFileView* view = m_largeFileView != nullptr ? m_largeFileView : new LargeFileView(this);
+    if (m_textFont != QFont())
+        view->setTextFont(m_textFont);
+    if (!view->open(path, codec, skipBytes)) {
+        if (view != m_largeFileView)
+            delete view;
+        return false;
+    }
+
+    if (m_largeFileView == nullptr) {
+        m_largeFileView = view;
+        m_layout->addWidget(view, 1);
+        connect(view, &LargeFileView::cursorPositionChanged, this, [this, view](qint64 line, qsizetype column) {
+            const LargeFileDocument& document = view->document();
+            emit cursorActivity({{"cursor", QVariantList{line, column}},
+                {"selections", QVariantList{0, 0}},
+                {"content", QVariantList{document.lineCount(), QFileInfo(document.path()).size()}}});
+        });
+        showLargeFileBanner(QFileInfo(path).size());
+    }
+    m_webView->hide();
+    view->show();
+    return true;
+}
+
+void Editor::showLargeFileBanner(qint64 fileSize)
+{
+    constexpr qint64 kMebibyte = 1024 * 1024;
+    auto* banner = new BannerBasicMessage(this);
+    banner->setObjectName("largefileviewer");
+    banner->setMessage(
+        tr("This file is %1 MiB large, so it is shown read-only. Opening it for editing loads all of it "
+           "into memory.")
+            .arg(fileSize / kMebibyte));
+    QPushButton* edit = banner->addButton(tr("Open for Editing"));
+    connect(edit, &QPushButton::clicked, this, &Editor::largeFileEditingRequested);
+    insertBanner(banner);
+    m_largeFileBanner = banner;
+}
+
+void Editor::closeLargeFileViewer()
+{
+    if (m_largeFileView == nullptr)
+        return;
+    // The window deletes a removed banner.
+    removeBanner(m_largeFileBanner);
+    m_largeFileBanner = nullptr;
+    m_largeFileView->deleteLater();
+    m_largeFileView = nullptr;
+    m_webView->show();
+    loadDeferredPage();
+}
+
+bool Editor::isLargeFileViewer() const
+{ return m_largeFileView != nullptr; }
+
+LargeFileView* Editor::largeFileView() const
+{ return m_largeFileView; }
+
+void Editor::setLargeFileViewerAllowed(bool allowed)
+{ m_largeFileViewerAllowed = allowed; }
+
+bool Editor::isLargeFileViewerAllowed() const
+{ return m_largeFileViewerAllowed; }
 
 void Editor::setLineNumbersVisible(bool visible)
 { asyncSendMessageWithResultP("C_CMD_SET_LINE_NUMBERS_VISIBLE", visible); }

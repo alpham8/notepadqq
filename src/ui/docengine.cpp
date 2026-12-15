@@ -3,6 +3,7 @@
 #include "include/editorconfig.h"
 #include "include/globals.h"
 #include "include/iconprovider.h"
+#include "include/largefileview.h"
 #include "include/mainwindow.h"
 #include "include/notepadqq.h"
 #include "include/nqqsettings.h"
@@ -159,6 +160,65 @@ DocEngine::DecodedText DocEngine::readToString(QFile* file, QTextCodec* codec, b
     return decoded;
 }
 
+namespace {
+
+/** How a file opens in the large file viewer; useViewer is false if it opens in the editor. */
+struct ViewerChoice {
+    bool useViewer = false;
+    QTextCodec* codec = nullptr;
+    bool bom = false;
+    qint64 skipBytes = 0; ///< Length of the byte order mark.
+};
+
+/** How much of a file is read to pick its encoding for the large file viewer. */
+constexpr qint64 kViewerSampleSize = 1024 * 1024;
+constexpr qint64 kMebibyte = 1024 * 1024;
+constexpr qint64 kUtf8BomSize = 3;
+
+/** The size from which files open in the large file viewer; 0 if they never do. */
+qint64 largeFileViewerSize()
+{ return std::max<qint64>(0, NqqSettings::getInstance().General.getLargeFileViewerSize()) * kMebibyte; }
+
+/**
+ * @brief Whether a file opens in the large file viewer, and with which encoding: a file of at least the viewer size,
+ *        unless the user asked to edit it, in an encoding where \n is one byte (not UTF-16 or UTF-32).
+ * @param fileName The file.
+ * @param editor The editor it opens in.
+ * @param codec Encoding asked for; null to detect it from the first megabyte, as for the editor.
+ * @param bom With an asked-for encoding: whether the file starts with a byte order mark.
+ */
+ViewerChoice largeFileViewerChoice(const QString& fileName, const Editor* editor, QTextCodec* codec, bool bom)
+{
+    const qint64 limit = largeFileViewerSize();
+    QFile file(fileName);
+    if (limit == 0 || !editor->isLargeFileViewerAllowed() || file.size() < limit || !file.open(QIODevice::ReadOnly))
+        return {};
+
+    QByteArray sample = file.read(kViewerSampleSize);
+    const QTextCodec* bomCodec = QTextCodec::codecForUtfText(sample, nullptr);
+    const QTextCodec* utf8 = QTextCodec::codecForName("UTF-8");
+    if (bomCodec != nullptr && bomCodec != utf8)
+        return {};
+
+    ViewerChoice choice{true, codec, bomCodec == utf8 || (codec == utf8 && bom), 0};
+    if (choice.codec == nullptr) {
+        // A sample cut inside a character would not count as valid UTF-8.
+        const qsizetype lastBreak = sample.lastIndexOf('\n');
+        if (lastBreak >= 0)
+            sample.truncate(lastBreak + 1);
+        choice.codec = DocEngine::decodeText(sample).codec;
+    }
+    const int mib = choice.codec->mibEnum();
+    constexpr int kFirstUtf32Mib = 1017;
+    constexpr int kLastUtf32Mib = 1019;
+    if (DocEngine::isUtf16Codec(choice.codec) || (mib >= kFirstUtf32Mib && mib <= kLastUtf32Mib))
+        return {};
+    choice.skipBytes = choice.bom && choice.codec == utf8 ? kUtf8BomSize : 0;
+    return choice;
+}
+
+} // namespace
+
 QtPromise::QPromise<void> DocEngine::read(QFile* file, Editor* editor)
 { return read(file, editor, nullptr, false); }
 
@@ -167,6 +227,26 @@ QtPromise::QPromise<void> DocEngine::read(QFile* file, Editor* editor, QTextCode
     QPointer<Editor> guardedEditor = editor;
     if (!guardedEditor)
         return QtPromise::QPromise<void>::reject(0);
+
+    const ViewerChoice viewer = largeFileViewerChoice(file->fileName(), editor, codec, bom);
+    if (viewer.useViewer) {
+        if (!editor->openLargeFileViewer(file->fileName(), viewer.codec, viewer.skipBytes))
+            return QtPromise::QPromise<void>::reject(0);
+        editor->setCodec(viewer.codec);
+        editor->setBom(viewer.bom);
+        editor->setEndOfLineSequence(editor->largeFileView()->document().lineEnding());
+        // A tab reloaded into the viewer must not keep its old text in the page.
+        return editor->setValue(QString())
+            .then([guardedEditor]() {
+                return guardedEditor ? guardedEditor->asyncSendMessageWithResultP("C_CMD_CLEAR_HISTORY")
+                                     : QtPromise::QPromise<QVariant>::reject(0);
+            })
+            .then([guardedEditor]() {
+                return guardedEditor ? guardedEditor->markClean() : QtPromise::QPromise<void>::reject(0);
+            })
+            .then([]() {});
+    }
+    editor->closeLargeFileViewer();
 
     DecodedText decoded = readToString(file, codec, bom);
 
@@ -401,8 +481,10 @@ QList<std::pair<Editor*, QtPromise::QPromise<Editor*>>> DocEngine::loadDocuments
         const int warnAtSize = NqqSettings::getInstance().General.getWarnIfFileLargerThan() * 1024 * 1024;
         const auto fileSize = fi.size();
 
-        // Only warn if warnAtSize is at least 1. Otherwise the warning is disabled.
-        const bool fileTooLarge = warnAtSize > 0 && fileSize > warnAtSize;
+        // Only warn if warnAtSize is at least 1. Otherwise the warning is disabled. A file the large file viewer
+        // shows needs no warning: it reads only what is on screen.
+        const bool opensInViewer = largeFileViewerSize() > 0 && fileSize >= largeFileViewerSize();
+        const bool fileTooLarge = warnAtSize > 0 && fileSize > warnAtSize && !opensInViewer;
         if (*fileSizeAction != FileSizeActionYesToAll && fileTooLarge) {
             if (*fileSizeAction == FileSizeActionNoToAll)
                 continue;
@@ -617,8 +699,10 @@ QtPromise::QPromise<void> DocEngine::loadDocuments(const DocEngine::DocumentLoad
         const int warnAtSize = NqqSettings::getInstance().General.getWarnIfFileLargerThan() * 1024 * 1024;
         const auto fileSize = fi.size();
 
-        // Only warn if warnAtSize is at least 1. Otherwise the warning is disabled.
-        const bool fileTooLarge = warnAtSize > 0 && fileSize > warnAtSize;
+        // Only warn if warnAtSize is at least 1. Otherwise the warning is disabled. A file the large file viewer
+        // shows needs no warning: it reads only what is on screen.
+        const bool opensInViewer = largeFileViewerSize() > 0 && fileSize >= largeFileViewerSize();
+        const bool fileTooLarge = warnAtSize > 0 && fileSize > warnAtSize && !opensInViewer;
         if (*fileSizeAction != FileSizeActionYesToAll && fileTooLarge) {
             if (*fileSizeAction == FileSizeActionNoToAll)
                 return _continue;
@@ -882,6 +966,18 @@ bool DocEngine::write(QUrl outFileName, const DecodedText& content)
 
 QtPromise::QPromise<void> DocEngine::reinterpretEncoding(Editor* editor, QTextCodec* codec, bool bom)
 {
+    if (editor->isLargeFileViewer()) {
+        // The viewer reads lines up to the byte \n, which UTF-16 does not have.
+        if (isUtf16Codec(codec))
+            return QtPromise::QPromise<void>::reject(0);
+        const qint64 skipBytes = bom && codec == QTextCodec::codecForName("UTF-8") ? kUtf8BomSize : 0;
+        if (!editor->openLargeFileViewer(editor->filePath().toLocalFile(), codec, skipBytes))
+            return QtPromise::QPromise<void>::reject(0);
+        editor->setCodec(codec);
+        editor->setBom(bom);
+        return QtPromise::QPromise<void>::resolve();
+    }
+
     QPointer<Editor> guarded = editor;
     QTextCodec* oldCodec = editor->codec();
     auto view = std::make_shared<ReloadState>();
@@ -1052,6 +1148,9 @@ QtPromise::QPromise<int> DocEngine::saveAsRoot(const QString& pkexec, const Pend
 QtPromise::QPromise<int> DocEngine::saveDocument(EditorTabWidget* tabWidget, int tab, QUrl outFileName, bool copy)
 {
     Editor* editor = tabWidget->editor(tab);
+    // The editor page of the large file viewer holds no text: saving it would empty the file.
+    if (editor->isLargeFileViewer())
+        return QtPromise::QPromise<int>::resolve(saveFileResult_Canceled);
 
     if (!copy)
         unmonitorDocument(editor);

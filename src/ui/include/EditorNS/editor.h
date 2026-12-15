@@ -33,6 +33,8 @@ class EditorCorrectnessAccess;
 
 class EditorTabWidget;
 
+class LargeFileView;
+
 namespace EditorNS {
 
 /**
@@ -372,6 +374,33 @@ public:
     /** Whether a request to the page is still waiting for its answer; macro playback waits until none is. */
     bool hasPendingRequests() const;
 
+    /**
+     * @brief Shows a file read-only in the large file viewer instead of the editor page: only the lines on screen are
+     *        read, so files of hundreds of megabytes open quickly. A bar says why and offers to open the file for
+     *        editing (largeFileEditingRequested()). The editor page stays empty and is not loaded meanwhile.
+     * @param path Local path of the file.
+     * @param codec Encoding of the file; one in which \n is a single byte.
+     * @param skipBytes Bytes of a byte order mark at the start.
+     * @return False if the file cannot be read; the editor stays as it was.
+     */
+    bool openLargeFileViewer(const QString& path, QTextCodec* codec, qint64 skipBytes);
+
+    /** Shows the editor page again instead of the large file viewer; see openLargeFileViewer(). */
+    void closeLargeFileViewer();
+
+    /** Whether the large file viewer shows the file; the editor page then holds no text. */
+    bool isLargeFileViewer() const;
+
+    /** The large file viewer; null unless isLargeFileViewer(). */
+    LargeFileView* largeFileView() const;
+
+    /**
+     * @brief Whether a large file may open in the viewer; the user turns this off for a file with "Open for
+     *        Editing", so that reloading it loads it into the editor.
+     */
+    void setLargeFileViewerAllowed(bool allowed);
+    bool isLargeFileViewerAllowed() const;
+
     /** A misspelled word of the document, as the page reports it for the context menu. */
     struct MisspelledWord {
         QString word; ///< The word; empty if there is none.
@@ -505,6 +534,12 @@ private:
      * @param pos The same point in the coordinates of the web view.
      */
     void showContextMenu(const QPoint& globalPos, const QPoint& pos);
+
+    /**
+     * @brief Shows the bar above the large file viewer that says why the file is read-only.
+     * @param fileSize Size of the file in bytes.
+     */
+    void showLargeFileBanner(qint64 fileSize);
 
     /** Shows the standard context menu, with the spelling actions for the word unless it is empty. */
     void popupContextMenu(const QPoint& globalPos, const MisspelledWord& word);
@@ -716,6 +751,10 @@ private:
     bool m_bom = false;
     bool m_customIndentationMode = false;
     bool m_spellCheckEnabled = false;
+    LargeFileView* m_largeFileView = nullptr;
+    QWidget* m_largeFileBanner = nullptr;
+    bool m_largeFileViewerAllowed = true;
+    QFont m_textFont; ///< Font of the text, from setFont(), for a large file viewer opened later.
     QPointer<Editor> m_linkedEditor;
     bool m_isClone = false;
     /** Set while the partner applies a change to this editor, so that it is not passed back. */
@@ -771,6 +810,9 @@ signals:
      *        file, its text have to be given to it again.
      */
     void pageRestoredAfterCrash();
+
+    /** The user asked to open the file of the large file viewer for editing. */
+    void largeFileEditingRequested();
 
     /**
      * @brief A key was pressed in the editor page; see CustomQWebView::keyPressed().

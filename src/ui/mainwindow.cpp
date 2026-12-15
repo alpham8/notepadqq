@@ -14,6 +14,7 @@
 #include "include/editoruicontroller.h"
 #include "include/frmabout.h"
 #include "include/frmpreferences.h"
+#include "include/largefileview.h"
 #include "include/macrocontroller.h"
 #include "include/notepadqq.h"
 #include "include/nqqfiledialog.h"
@@ -661,6 +662,10 @@ void MainWindow::prepareSearchWindow(const QStringList& selections)
 
 void MainWindow::on_actionSearch_triggered()
 {
+    if (LargeFileView* view = currentEditor()->largeFileView()) {
+        view->showFindBar(view->selectedText());
+        return;
+    }
     if (!m_frmSearchReplace) {
         instantiateFrmSearchReplace();
     }
@@ -813,12 +818,20 @@ void MainWindow::on_actionReload_from_Disk_triggered()
 
 void MainWindow::on_actionFind_Next_triggered()
 {
+    if (LargeFileView* view = currentEditor()->largeFileView()) {
+        view->findAgain(LargeFileView::SearchDirection::Forward);
+        return;
+    }
     if (m_frmSearchReplace)
         m_frmSearchReplace->findFromUI(true);
 }
 
 void MainWindow::on_actionFind_Previous_triggered()
 {
+    if (LargeFileView* view = currentEditor()->largeFileView()) {
+        view->findAgain(LargeFileView::SearchDirection::Backward);
+        return;
+    }
     if (m_frmSearchReplace)
         m_frmSearchReplace->findFromUI(false);
 }
@@ -950,6 +963,12 @@ void MainWindow::runCommand()
 
 void MainWindow::on_actionPrint_triggered()
 {
+    if (currentEditor()->isLargeFileViewer()) {
+        QMessageBox::information(this,
+            QCoreApplication::applicationName(),
+            tr("A file shown read-only because it is large cannot be printed. Use \"Open for Editing\" first."));
+        return;
+    }
     if (PrintPortal::isAvailableOnSessionBus())
         printThroughPortal();
     else

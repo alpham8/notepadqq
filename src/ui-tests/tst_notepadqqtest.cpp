@@ -23,6 +23,7 @@
 #include "include/frmabout.h"
 #include "include/frmpreferences.h"
 #include "include/keygrabber.h"
+#include "include/largefileview.h"
 #include "include/macrocontroller.h"
 #include "include/mainwindow.h"
 #include "include/notepadqq.h"
@@ -187,6 +188,8 @@ private Q_SLOTS:
     void qtTranslationCoversStandardButtons();
     void englishTranslationWritesPlurals();
     void largeTextReachesThePageInBlocks();
+    void largeFileOpensReadOnlyInTheViewer();
+    void largeFileViewNavigatesSelectsAndFinds();
     void helpNoLongerOffersRunningAsRoot();
     void hiddenFilesSettingDrivesDialogFilter();
     void showingHiddenFilesGivesUpTheNativeDialog();
@@ -2123,6 +2126,125 @@ void NotepadqqTest::largeTextReachesThePageInBlocks()
 #ifndef NQQ_USE_MONACO
     QCOMPARE(evaluateInEditor(editor, "String(editor.historySize().undo)"), QString("1"));
 #endif
+}
+
+// Ensures a file of at least the viewer size opens in the read-only large file viewer instead of the editor page:
+// the viewer has the lines, the tab is clean, saving is refused so that the empty page cannot overwrite the file,
+// and once the user asked to edit it, reloading puts the whole text into the editor.
+void NotepadqqTest::largeFileOpensReadOnlyInTheViewer()
+{
+    NqqSettings& settings = NqqSettings::getInstance();
+    const int savedViewerSize = settings.General.getLargeFileViewerSize();
+    const auto restoreSettings = qScopeGuard([&] { settings.General.setLargeFileViewerSize(savedViewerSize); });
+    // 1 MiB: the file below is just above it, so the test stays small.
+    settings.General.setLargeFileViewerSize(1);
+
+    // Windows line breaks and umlauts: the viewer must find the line ending and decode UTF-8.
+    QByteArray content;
+    int lines = 0;
+    while (content.size() <= 1024 * 1024) {
+        content += QStringLiteral("Zeile ü %1\r\n").arg(lines).toUtf8();
+        ++lines;
+    }
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QUrl url = writeTextFile(directory, "dump.sql", content);
+    QVERIFY(!url.isEmpty());
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    auto loading = window->getDocEngine()->getDocumentLoader().setUrl(url).setTabWidget(tabWidget).execute();
+    QTRY_VERIFY_WITH_TIMEOUT(loading.isFulfilled(), kEditorPageTimeoutMs);
+    QTRY_COMPARE_WITH_TIMEOUT(tabWidget->count(), 1, kEditorPageTimeoutMs);
+
+    EditorNS::Editor* editor = tabWidget->currentEditor();
+    QVERIFY(editor->isLargeFileViewer());
+    LargeFileView* view = editor->largeFileView();
+    QVERIFY(view != nullptr);
+    // The file ends with a line break, so its last line is empty, as in the editor.
+    QCOMPARE(view->document().lineCount(), lines + 1);
+    QCOMPARE(view->document().lineText(1), QStringLiteral("Zeile ü 1"));
+    QCOMPARE(editor->endOfLineSequence(), QStringLiteral("\r\n"));
+    QCOMPARE(editor->codec()->name(), QByteArray("UTF-8"));
+    QVERIFY(editor->findChild<QWidget*>("largefileviewer") != nullptr);
+    QVERIFY(isCleanOf(editor));
+
+    // Saving would write the empty editor page over the file; it is refused and the file stays as it was.
+    auto saving = window->getDocEngine()->saveDocument(tabWidget, tabWidget->indexOf(editor));
+    QTRY_VERIFY_WITH_TIMEOUT(!saving.isPending(), kEditorPageTimeoutMs);
+    int saveResult = -1;
+    saving.then([&saveResult](int result) { saveResult = result; }).wait();
+    QTRY_COMPARE(saveResult, static_cast<int>(DocEngine::saveFileResult_Canceled));
+    QFile file(url.toLocalFile());
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), content);
+    file.close();
+
+    // "Open for Editing" turns the viewer off for this tab; the reload then loads the text into the editor.
+    editor->setLargeFileViewerAllowed(false);
+    auto reloading = window->getDocEngine()
+                         ->getDocumentLoader()
+                         .setUrl(url)
+                         .setTabWidget(tabWidget)
+                         .setTextCodec(editor->codec())
+                         .setBOM(editor->bom())
+                         .execute();
+    QTRY_VERIFY_WITH_TIMEOUT(reloading.isFulfilled(), kEditorPageTimeoutMs);
+    QVERIFY(!editor->isLargeFileViewer());
+    QVERIFY(waitForEditorPage(editor));
+    const QString text = valueOf(editor);
+    QVERIFY2(text.startsWith(QStringLiteral("Zeile ü 0")), qPrintable(text.left(40)));
+    QCOMPARE(text.count(QLatin1Char('\n')), lines);
+}
+
+// Ensures the large file viewer's keyboard navigation, selection and search: keys move the cursor and Shift
+// selects, a search selects its match and wraps around the end of the file, and Select All takes the whole text.
+void NotepadqqTest::largeFileViewNavigatesSelectsAndFinds()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QUrl url = writeTextFile(directory, "small.txt", "alpha\n\tbeta gamma\nGamma delta\n");
+    QVERIFY(!url.isEmpty());
+
+    LargeFileView view;
+    QVERIFY(view.open(url.toLocalFile(), QTextCodec::codecForName("UTF-8"), 0));
+    QSignalSpy cursorMoves(&view, &LargeFileView::cursorPositionChanged);
+
+    // Down, then End: the end of the second line, which counts its tab as one character.
+    QTest::keyClick(&view, Qt::Key_Down);
+    QTest::keyClick(&view, Qt::Key_End);
+    QCOMPARE(view.cursorPosition(), LargeFileView::Position({1, 11}));
+    QCOMPARE(cursorMoves.size(), 2);
+    QCOMPARE(cursorMoves.last().at(0).toLongLong(), 1);
+    QCOMPARE(cursorMoves.last().at(1).toLongLong(), 11);
+
+    // Shift+Home selects back to the start of the line.
+    QTest::keyClick(&view, Qt::Key_Home, Qt::ShiftModifier);
+    QCOMPARE(view.selectedText(), QStringLiteral("\tbeta gamma"));
+
+    // Forward, the search starts after the selection: ignoring case, "gamma" next is "Gamma" in the third line.
+    QVERIFY(view.find("gamma", LargeFileView::SearchDirection::Forward, Qt::CaseInsensitive));
+    QCOMPARE(view.selectedText(), QStringLiteral("Gamma"));
+    QCOMPARE(view.cursorPosition(), LargeFileView::Position({2, 5}));
+
+    // Nothing follows it, so the search wraps around to the "gamma" of the second line.
+    QVERIFY(view.find("gamma", LargeFileView::SearchDirection::Forward, Qt::CaseInsensitive));
+    QCOMPARE(view.cursorPosition(), LargeFileView::Position({1, 11}));
+
+    // Backward with case, from there: nothing before it, so it wraps to the "Gamma" at the end.
+    QVERIFY(view.find("Gamma", LargeFileView::SearchDirection::Backward, Qt::CaseSensitive));
+    QCOMPARE(view.selectedText(), QStringLiteral("Gamma"));
+    QVERIFY(!view.find("omega", LargeFileView::SearchDirection::Forward, Qt::CaseInsensitive));
+
+    // Select All includes the empty last line after the final line break.
+    view.selectAll();
+    QCOMPARE(view.selectedText(), QStringLiteral("alpha\n\tbeta gamma\nGamma delta\n"));
+
+    // Ctrl+Home goes back to the start and collapses the selection.
+    QTest::keyClick(&view, Qt::Key_Home, Qt::ControlModifier);
+    QCOMPARE(view.cursorPosition(), LargeFileView::Position({0, 0}));
+    QCOMPARE(view.selectedText(), QString());
 }
 
 // Ensures English is a language like the others, with its own translation file, and that this file writes the
