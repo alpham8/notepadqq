@@ -12,9 +12,20 @@ CodeMirror.defineExtension("getHistoryGeneration", function () {
 // with the formatting marks such as "#" and "**" tagged, so that they can be dimmed.
 CodeMirror.defineMIME("text/x-markdown", { name: "gfm", highlightFormatting: true });
 
+/* A large text arrives in blocks (C_CMD_ADD_VALUE_BLOCK); C_CMD_SET_VALUE brings the last one and sets the whole
+   text in one step, as if it had come in one message. */
+var pendingValueBlocks = [];
+
+UiDriver.registerEventHandler("C_CMD_ADD_VALUE_BLOCK", function(msg, data, prevReturn) {
+    pendingValueBlocks.push(data);
+});
+
 UiDriver.registerEventHandler("C_CMD_SET_VALUE", function(msg, data, prevReturn) {
+    pendingValueBlocks.push(data);
+    var value = pendingValueBlocks.join("");
+    pendingValueBlocks = [];
     clearBookmarks();
-    editor.setValue(data);
+    editor.setValue(value);
 });
 
 UiDriver.registerEventHandler("C_FUN_GET_VALUE", function(msg, data, prevReturn) {

@@ -62,6 +62,7 @@ set(NQQ_APP_SOURCES
     src/ui/EditorNS/editor.cpp
     src/ui/EditorNS/asyncrequesttracker.cpp
     src/ui/EditorNS/deferredpagestate.cpp
+    src/ui/EditorNS/valueblocks.cpp
     src/ui/columnrulers.cpp
     src/ui/documentformatter.cpp
     src/ui/editorconfig.cpp
@@ -135,6 +136,7 @@ set(NQQ_APP_HEADERS
     src/ui/include/EditorNS/editor.h
     src/ui/include/EditorNS/asyncrequesttracker.h
     src/ui/include/EditorNS/deferredpagestate.h
+    src/ui/include/EditorNS/valueblocks.h
     src/ui/include/columnrulers.h
     src/ui/include/documentformatter.h
     src/ui/include/editorconfig.h
@@ -496,6 +498,8 @@ if(NQQ_BUILD_TESTS)
         src/ui/include/EditorNS/asyncrequesttracker.h
         src/ui/EditorNS/deferredpagestate.cpp
         src/ui/include/EditorNS/deferredpagestate.h
+        src/ui/EditorNS/valueblocks.cpp
+        src/ui/include/EditorNS/valueblocks.h
         src/ui/columnrulers.cpp
         src/ui/include/columnrulers.h
         src/ui/documentformatter.cpp

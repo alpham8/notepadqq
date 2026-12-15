@@ -3,6 +3,7 @@
 #include "include/EditorNS/deferredpagestate.h"
 #include "include/EditorNS/editor.h"
 #include "include/EditorNS/editorpagewatch.h"
+#include "include/EditorNS/valueblocks.h"
 #include "include/Extensions/extension.h"
 #include "include/Extensions/extensionproblems.h"
 #include "include/Extensions/runtimeversion.h"
@@ -199,6 +200,9 @@ private Q_SLOTS:
     void searchResultDetectsChangedContent();
     void deferredPageStateStandsInForThePage();
     void deferredPageStateKeepsBookmarks();
+    void deferredPageStateJoinsValueBlocks();
+    void valueBlocksRejoinTheText_data();
+    void valueBlocksRejoinTheText();
     void columnRulersKeepValidColumns_data();
     void columnRulersKeepValidColumns();
     void formatJsonIndentsAndKeepsOrder_data();
@@ -1736,6 +1740,56 @@ void CppCorrectnessTest::deferredPageStateKeepsBookmarks()
     state.record("C_CMD_SET_BOOKMARKS", QVariantList{0});
     state.record("C_CMD_SET_VALUE", QString("new"));
     QCOMPARE(bookmarks(), std::optional<QVariant>(QVariantList()));
+}
+
+// Ensures the stand-in for a page that is not loaded yet puts a large text back together from its blocks, as the page
+// does: the blocks of C_CMD_ADD_VALUE_BLOCK come first, C_CMD_SET_VALUE brings the last one.
+void CppCorrectnessTest::deferredPageStateJoinsValueBlocks()
+{
+    EditorNS::DeferredPageState state;
+    state.record("C_CMD_ADD_VALUE_BLOCK", QString("first line\n"));
+    state.record("C_CMD_ADD_VALUE_BLOCK", QString("second "));
+    state.record("C_CMD_SET_VALUE", QString("line"));
+    QCOMPARE(state.answer("C_FUN_GET_VALUE"), std::optional<QVariant>(QString("first line\nsecond line")));
+
+    // The next text starts afresh.
+    state.record("C_CMD_SET_VALUE", QString("new"));
+    QCOMPARE(state.answer("C_FUN_GET_VALUE"), std::optional<QVariant>(QString("new")));
+}
+
+void CppCorrectnessTest::valueBlocksRejoinTheText_data()
+{
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<int>("maxBlockSize");
+    QTest::addColumn<QStringList>("expected");
+
+    QTest::newRow("empty") << QString() << 10 << QStringList({QString()});
+    QTest::newRow("fits") << "short text" << 10 << QStringList({"short text"});
+    // A block ends after a line break in its last eighth.
+    const QString lineA = QString(75, 'a') + "\n";
+    const QString lineB = QString(75, 'b') + "\n";
+    QTest::newRow("at line breaks") << lineA + lineB + "ccccc" << 80 << QStringList({lineA, lineB, "ccccc"});
+    // A single long line is cut at the limit.
+    QTest::newRow("long line") << QString(25, 'x') << 10 << QStringList({QString(10, 'x'), QString(10, 'x'), "xxxxx"});
+    // Never between the halves of a surrogate pair: the 😀 moves to the next block whole.
+    QTest::newRow("surrogate pair") << QString(9, 'x') + QString::fromUtf8("😀") + "yy" << 10
+                                    << QStringList({QString(9, 'x'), QString::fromUtf8("😀") + "yy"});
+    // Never between \r and \n, which the page would read as two line breaks.
+    QTest::newRow("windows line break") << QString(9, 'x') + "\r\nyyy" << 10
+                                        << QStringList({QString(9, 'x'), "\r\nyyy"});
+}
+
+// Ensures a document's text is split into blocks that give it back when joined, end at line breaks where they can,
+// and never cut a character in two or a Windows line break in half.
+void CppCorrectnessTest::valueBlocksRejoinTheText()
+{
+    QFETCH(QString, text);
+    QFETCH(int, maxBlockSize);
+    QFETCH(QStringList, expected);
+
+    const QStringList blocks = EditorNS::splitIntoBlocks(text, maxBlockSize);
+    QCOMPARE(blocks, expected);
+    QCOMPARE(blocks.join(QString()), text);
 }
 
 void CppCorrectnessTest::columnRulersKeepValidColumns_data()

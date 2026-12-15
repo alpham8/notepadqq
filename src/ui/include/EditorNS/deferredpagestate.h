@@ -64,6 +64,8 @@ private:
 
     QList<Command> m_commands;
     QString m_value;
+    /** Blocks of a large text received so far, until C_CMD_SET_VALUE completes it. */
+    QString m_pendingValue;
     bool m_clean = true;
     int m_generation = 0;
     QVariantList m_cursor{0, 0};
