@@ -35,3 +35,23 @@ These are not treated as upstream runtime requirements. If a downstream package 
 ## Snap
 
 The Snap package keeps its own launcher and Qt runtime configuration under `snap/local/`. That logic is package-specific and intentionally remains outside the upstream CMake install rules.
+
+## Release packages
+
+The release workflow (`.github/workflows/release.yml`) builds a `.deb` for Debian 13 and Ubuntu 26.04 and an `.rpm`
+for Fedora 45, openSUSE Leap 16.1 and openSUSE Tumbleweed, each in a container of that distribution, with
+`build-tools/package-linux-distro.sh`. The script configures with `CMAKE_INSTALL_PREFIX=/usr` and packages with CPack
+(configured at the end of `CMakeLists.txt`); `dpkg-shlibdeps` and rpm's automatic requirements derive the dependencies
+from the libraries found there. Each package is then installed on a clean system of its distribution and started.
+
+To build one locally, run the script in a container of the distribution, for example:
+
+```sh
+podman run --rm -v "$PWD":/src -w /src registry.fedoraproject.org/fedora:45 bash -c '
+    mapfile -t r < .github/ci/rpm-package-build-requires.txt
+    dnf install -y ninja-build "${r[@]}"
+    build-tools/package-linux-distro.sh RPM fedora-45 dist'
+```
+
+A release needs `POINTVERSION` in `src/ui/include/notepadqq.h` to equal the version in `CMakeLists.txt`, without
+"+git", and the tag to be `v` plus that version; the script refuses to package a release otherwise.
