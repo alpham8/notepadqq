@@ -178,6 +178,9 @@
     <script src="classes/ScrollbarTheme.js"></script>
     <script src="classes/ThemeColors.js"></script>
 
+    <!-- The modules are local files: a load timeout finds nothing, it only breaks a page that starts slowly. -->
+    <script>var require = { waitSeconds: 0 };</script>
+
     <!-- Run the entry point -->
     <script data-main="./app" src="libs/require.js/require.js"></script>
 

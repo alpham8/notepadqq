@@ -122,6 +122,7 @@ private Q_SLOTS:
     void directWindowDeletionDestroysEditorUiControllerFirst();
     void closingTabWhileDocumentLoadsIsSafe();
     void editorCommandsReturnWithoutNestedEventLoop();
+    void editorPageWaitsForItsModules();
     void loadingFileShowsTextAndReplacesNewTab();
     void loadingFileInBackgroundShowsText();
     void reloadingFileKeepsCursor();
@@ -1695,6 +1696,22 @@ void NotepadqqTest::editorCommandsReturnWithoutNestedEventLoop()
     QVERIFY(timerFired);
     QCOMPARE(valueOf(editor), QString("new text"));
     QVERIFY(!isCleanOf(editor));
+}
+
+// Ensures require.js on the editor page waits for its modules as long as they take. With its default limit of seven
+// seconds, a page that started slowly lost a module ("Load timeout for modules") and never answered Notepadqq.
+void NotepadqqTest::editorPageWaitsForItsModules()
+{
+#ifdef NQQ_USE_MONACO
+    QSKIP("The Monaco page loads its modules without require.js");
+#else
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+
+    QCOMPARE(evaluateInEditor(editor, "String(requirejs.s.contexts._.config.waitSeconds)"), QString("0"));
+#endif
 }
 
 // Ensures loading a file still works without waiting for the editor page: the text arrives in a new tab, the
