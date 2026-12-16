@@ -43,6 +43,11 @@ if [[ -n "$tag" && "$app_version" != "$version" ]]; then
     echo "POINTVERSION $app_version in src/ui/include/notepadqq.h does not match the version $version" >&2
     exit 1
 fi
+man_version="$(sed -n '1s/^\.TH NOTEPADQQ "1" "[^"]*" "\([^"]*\)".*$/\1/p' support_files/manpage/notepadqq.1)"
+if [[ -n "$tag" && "$man_version" != "$version" ]]; then
+    echo "The manpage support_files/manpage/notepadqq.1 says version $man_version, not $version" >&2
+    exit 1
+fi
 
 cmake --build "$build_dir" --parallel
 (cd "$build_dir" && cpack -G "$generator")
