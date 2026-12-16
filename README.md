@@ -1,48 +1,95 @@
-# <img src="https://user-images.githubusercontent.com/4319621/36906314-e3f99680-1e35-11e8-90fd-f959c9641f36.png" alt="Notepadqq" width="32" height="32" /> Notepadqq [![Build Status](https://github.com/notepadqq/notepadqq/actions/workflows/build-test.yml/badge.svg)](https://github.com/notepadqq/notepadqq/actions/workflows/build-test.yml) [![notepadqq](https://snapcraft.io/notepadqq/badge.svg)](https://snapcraft.io/notepadqq)
+# <img src="https://user-images.githubusercontent.com/4319621/36906314-e3f99680-1e35-11e8-90fd-f959c9641f36.png" alt="Notepadqq" width="32" height="32" /> Notepadqq [![Quality Pipeline](https://github.com/alpham8/notepadqq/actions/workflows/quality.yml/badge.svg)](https://github.com/alpham8/notepadqq/actions/workflows/quality.yml) [![Latest release](https://img.shields.io/github/v/release/alpham8/notepadqq)](https://github.com/alpham8/notepadqq/releases/latest)
 
-> [!WARNING]  
-> This project is not actively maintained anymore. New maintainers are welcome.
+> [!NOTE]
+> **This is an unofficial continuation of Notepadqq.** The original project at
+> [notepadqq/notepadqq](https://github.com/notepadqq/notepadqq) is no longer maintained. This fork carries on its
+> development on Qt 6: it fixes bugs, including crashes reported with recent systems, and adds features while keeping
+> Notepadqq a simple, fast editor. It is not affiliated with the original maintainers, to whom all credit for
+> Notepadqq goes.
 >
-> It has been reported that with the most recent OS/Qt versions, the program can crash unexpectedly. Use this at your own risk.
-> 
->  -- Daniele
+> Report bugs and ideas in this repository's [issues](https://github.com/alpham8/notepadqq/issues).
 
 ### Links
 
 * [What is it?](#what-is-it)
+* [Download it](#download-it)
 * [Build it yourself](#build-it-yourself)
-* [Download it](#distribution-packages)
 
 #### What is it?
 
-Notepadqq is a text editor designed by developers, for developers. 
+Notepadqq is a text editor designed by developers, for developers.
 
 ![screenshot_20180302_163505](https://notepadqq.com/s/images/snapshot1.png)
 
-Please visit our [Wiki](https://github.com/notepadqq/notepadqq/wiki) for more screenshots and details.
+Among other things, it offers:
+
+* Syntax highlighting for more than 100 languages, in several themes
+* Multiple cursors, column selection, line operations, bookmarks and macros
+* Search and replace across files, in the selection, with regular expressions
+* Spell checking, `.editorconfig` support and automatic reloading of files changed on disk
+* Large files: files from 100 MiB open read-only in a viewer that reads only what is on screen, so a 300 MB
+  database dump opens in half a second
+
+The [Wiki](https://github.com/notepadqq/notepadqq/wiki) of the original project has more screenshots and details.
+
+Download it
+-----------
+
+Packages for each release are on the [releases page](https://github.com/alpham8/notepadqq/releases):
+
+| System | Package |
+|---|---|
+| Debian 13, Ubuntu 26.04 | `.deb` |
+| Fedora 45, openSUSE Leap 16.1, openSUSE Tumbleweed | `.rpm` |
+| Any Linux (x86_64, arm64) | `.AppImage` |
+| macOS (Apple silicon) | `.dmg` |
+
+Install a package with your package manager, so that it pulls in the dependencies:
+
+    sudo apt install ./notepadqq-<version>-debian-13-amd64.deb
+    sudo dnf install ./notepadqq-<version>-fedora-45-x86_64.rpm
+    sudo zypper install ./notepadqq-<version>-opensuse-tumbleweed-x86_64.rpm
+
+The packages are not signed, so zypper asks whether to install one anyway.
+
+The `notepadqq` packages in the distributions' own repositories and in the Snap Store are built from the original
+project, not from this fork.
 
 Build it yourself
 -----
 
-| Build dependencies    | Dependencies      |
-|-----------------------|-------------------|
-| Qt 6.4 or higher      | Qt 6.4 or higher  |
-| qt6-webengine5-dev    | qt6-webengine5    |
-| qt6-websockets-dev    | qt6-websockets    |
-| qt6-svg-dev           | qt6-svg           |
-| qt6-tools-dev-tools   | coreutils         |
-| libuchardet-dev       | libuchardet       |
-| libeditorconfig-dev   | libeditorconfig0  |
-| libhunspell-dev       | libhunspell-1.7-0 |
-| pkg-config            |                   |
+#### Get the source
+
+    $ git clone --recursive https://github.com/alpham8/notepadqq.git
+    $ cd notepadqq
+
+#### Dependencies
+
+You need a C++20 compiler, CMake 3.24 or newer, and these libraries with their development files:
+
+* Qt 6.4 or newer: Core, Core5Compat, DBus, Gui, Network, PrintSupport, Svg, WebChannel, WebEngineWidgets,
+  WebSockets, Widgets, and the Linguist tools
+* uchardet
+* editorconfig
+* Hunspell
 
 Spell checking uses the Hunspell dictionaries installed on the system, such as `hunspell-en-us`.
 
+The release builds install them from these lists, which you can use as well (run in the source directory):
 
-#### Get the source
+    # Debian, Ubuntu
+    mapfile -t packages < .github/ci/deb-package-build-packages.txt
+    sudo apt install "${packages[@]}"
 
-    $ git clone --recursive https://github.com/notepadqq/notepadqq.git
-    $ cd notepadqq
+    # Fedora
+    mapfile -t packages < .github/ci/rpm-package-build-requires.txt
+    sudo dnf install ninja-build "${packages[@]}"
+
+    # openSUSE
+    mapfile -t packages < .github/ci/rpm-package-build-requires.txt
+    sudo zypper install ninja "${packages[@]}"
+
+Building for **macOS**? Check [here](https://github.com/notepadqq/notepadqq/wiki/Compiling-Notepadqq-on-macOS).
 
 #### Build
 
@@ -54,16 +101,6 @@ To build with debug symbols, use the `dev` preset instead:
     notepadqq$ cmake --preset dev
     notepadqq$ cmake --build --preset dev
 
-If you encounter errors make sure to have the necessary libraries installed. For Ubuntu you can do that using apt-get:
-
-    sudo apt-get install qt6-tools-dev qt6-tools-dev-tools qt6-webengine-dev qt6-websockets-dev libqt6svg6 libqt6svg6-dev libuchardet-dev libeditorconfig-dev libhunspell-dev pkg-config
-
-For CentOS:
-
-    sudo dnf install -y qt6-qtbase-devel qt6-qttools-devel qt6-qtwebengine-devel qt6-qtwebsockets-devel qt6-qtsvg-devel qt6-qtwebchannel-devel uchardet editorconfig-devel hunspell-devel pkgconfig
-
-Building for **macOS**? Check [here](https://github.com/notepadqq/notepadqq/wiki/Compiling-Notepadqq-on-macOS).
-
 #### Run tests
 
     notepadqq$ ctest --preset release
@@ -73,48 +110,8 @@ Building for **macOS**? Check [here](https://github.com/notepadqq/notepadqq/wiki
 You can run notepadqq from its build output folder. If however you want to install it, first build it
 by following the above steps, then run:
 
-    notepadqq$ sudo cmake --install build/release
+    notepadqq$ sudo cmake --install build/release --prefix /usr/local
 
-#### Qt
+Without `--prefix`, the presets install into `build/install/<preset>` inside the source directory.
 
-If the newest version of Qt isn't available on your distribution, you can use the [online installer](http://www.qt.io/download-open-source) to get the latest libraries and install them into your home directory (`$HOME/Qt`). Notepadqq will automatically use them.
-
-Distribution Packages
----------------------
-
-#### Ubuntu, Debian, and others:
-
-    sudo apt install notepadqq
-
-#### Snap
-
-To install the latest stable version:
-
-    sudo snap install notepadqq
-
-You don't have the `snap` command? Follow the instructions at https://docs.snapcraft.io/core/install and then install Notepadqq as shown above.
-
-You can follow the unstable development releases from the "edge" channel.
-
-#### Arch Linux (community-maintained)
-Notepadqq is available from Arch's [community repositories](https://www.archlinux.org/packages/community/x86_64/notepadqq/). To install using pacman:
-
-    sudo pacman -S notepadqq
-
-Alternatively it can be found in the AUR:
-
- * Development (git version): [notepadqq-git](https://aur.archlinux.org/packages/notepadqq-git/)
-
-#### OpenSUSE (community-maintained)
-Notepadqq is avilable in OpenSUSE's main repository:
-
-     sudo zypper in notepadqq
-
-#### Solus (community-maintained)
-Notepadqq is available in the `shannon` (stable) repository:
-
-     sudo eopkg it notepadqq
-
-#### Others
-Use a package for a compatible distribution, or build from [source](https://github.com/notepadqq/notepadqq.git).
-If you want to submit a package: https://github.com/notepadqq/notepadqq-packaging
+To build a `.deb` or `.rpm` package for your distribution instead, see [PACKAGING.md](PACKAGING.md).
