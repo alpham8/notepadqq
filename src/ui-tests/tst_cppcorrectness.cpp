@@ -190,6 +190,7 @@ private Q_SLOTS:
     void editorTrackerDestructionLeavesNoLiveTimeoutTimers();
     void editorDoesNotEmitTimedOutPromiseWhenReadyLate();
     void editorPromiseWaitsForReadyBeyondReplyTimeout();
+    void editorReplyGivesLaterRequestsMoreTime();
     void editorPromiseGivesUpWhenPageNeverGetsReady();
     void editorQueuesOneWayMessagesUntilReadyTransitionCompletes();
     void editorPageWatchReportsPageThatNeverGetsReady();
@@ -977,6 +978,50 @@ void CppCorrectnessTest::editorPromiseWaitsForReadyBeyondReplyTimeout()
     // answer the request ends after 20 ms, long before the five seconds would be over.
     QTRY_VERIFY_WITH_TIMEOUT(rejected, 1000);
     QCOMPARE(tracker.pendingCount(), 0);
+}
+
+// Ensures a page that works through many requests is not taken for a hanging one: each answer gives the requests sent
+// after it the full time again. A request sent before the answered one gets no more time, because the page answers in
+// order and will not come back to it. A request that waits for the page to load keeps its longer limit (#141).
+void CppCorrectnessTest::editorReplyGivesLaterRequestsMoreTime()
+{
+    EditorNS::AsyncRequestTracker tracker(this, 2s, 60s);
+    QList<unsigned int> rejected;
+    const auto request = [&](unsigned int id) {
+        EditorCorrectnessAccess::registerPromise(tracker, id, QStringLiteral("C_CMD_BLOCK"))
+            .fail([&rejected, id](const std::runtime_error&) {
+                rejected.append(id);
+                return QVariant();
+            });
+    };
+    for (unsigned int id = 1; id <= 5; ++id)
+        request(id);
+
+    EditorReadyEmitter readyEmitter;
+    auto waiting = EditorCorrectnessAccess::sendPromise(
+        tracker,
+        6,
+        QStringLiteral("C_CMD_WAITING"),
+        false,
+        [] {},
+        [&](std::function<void()> send) {
+            return connect(&readyEmitter, &EditorReadyEmitter::ready, this, std::move(send));
+        });
+
+    // Request 1 is never answered; 2, 3 and 4 are, each 0.8 s after the one before. At the last answer 2.4 s have
+    // passed, more than the limit of two seconds.
+    for (unsigned int id = 2; id <= 4; ++id) {
+        QTest::qWait(800);
+        QVERIFY(tracker.resolve(id, QVariant()));
+    }
+    QCoreApplication::processEvents();
+    QCOMPARE(rejected, QList<unsigned int>{1});
+
+    // Nothing answers any more: request 5 ends after its own two seconds, the one that was not sent yet stays.
+    QTRY_COMPARE_WITH_TIMEOUT(rejected, (QList<unsigned int>{1, 5}), 20000);
+    QCOMPARE(tracker.pendingCount(), 1);
+    QVERIFY(waiting.isPending());
+    QVERIFY(tracker.resolve(6, QVariant()));
 }
 
 // Ensures a request still ends if the editor page never becomes ready, e.g. after a JavaScript error, so that

@@ -26,8 +26,9 @@ namespace EditorNS {
 
 namespace {
 
-// How long the editor page has to answer a request once it has been sent.
-constexpr std::chrono::seconds kEditorReplyTimeout{10};
+// How long the editor page may take for a single request before it counts as hanging. It usually answers within
+// milliseconds, but setting a very large text or a busy system can hold it up for many seconds.
+constexpr std::chrono::seconds kEditorReplyTimeout{30};
 // How long a request may wait for the page to load. Loading normally takes well under a second, but can take
 // much longer on a busy system; this only bounds a page that never becomes ready.
 constexpr std::chrono::minutes kEditorReadyTimeout{2};
