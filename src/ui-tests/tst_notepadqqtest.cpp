@@ -190,6 +190,7 @@ private Q_SLOTS:
     void qtTranslationCoversStandardButtons();
     void englishTranslationWritesPlurals();
     void largeTextReachesThePageInBlocks();
+    void onlyVeryLargeFilesAskBeforeOpening();
     void largeFileOpensReadOnlyInTheViewer();
     void largeFileViewNavigatesSelectsAndFinds();
     void helpNoLongerOffersRunningAsRoot();
@@ -2196,6 +2197,49 @@ void NotepadqqTest::largeTextReachesThePageInBlocks()
 #ifndef NQQ_USE_MONACO
     QCOMPARE(evaluateInEditor(editor, "String(editor.historySize().undo)"), QString("1"));
 #endif
+}
+
+// Ensures Notepadqq asks before opening a file only from 80 MiB on. It used to ask from 1 MiB on, although files of
+// many megabytes open within a second.
+void NotepadqqTest::onlyVeryLargeFilesAskBeforeOpening()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QByteArray twoMebibytes = QByteArray("a line of text\n").repeated(2 * 1024 * 1024 / 15 + 1);
+    const QUrl ordinary = writeTextFile(directory, "ordinary.txt", twoMebibytes);
+    const QUrl veryLarge = writeTextFile(directory, "very-large.txt", "start\n");
+    // Grows the file without writing to it; it is not read, because the test answers No.
+    QVERIFY(QFile::resize(veryLarge.toLocalFile(), 80 * 1024 * 1024 + 1));
+
+    QStringList questions;
+    QTimer answerer;
+    connect(&answerer, &QTimer::timeout, this, [&questions] {
+        auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (box == nullptr || !box->isVisible())
+            return;
+        questions.append(box->text());
+        box->button(QMessageBox::No)->click();
+    });
+    answerer.start(10);
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    const auto open = [&](const QUrl& url) {
+        auto loading = window->getDocEngine()->getDocumentLoader().setUrl(url).setTabWidget(tabWidget).execute();
+        return waitUntil([&loading] { return !loading.isPending(); }, kEditorPageTimeoutMs);
+    };
+
+    QVERIFY(open(ordinary));
+    QCOMPARE(questions, QStringList());
+    QTRY_COMPARE_WITH_TIMEOUT(tabWidget->count(), 1, kEditorPageTimeoutMs);
+    QCOMPARE(tabWidget->currentEditor()->filePath(), ordinary);
+
+    QVERIFY(open(veryLarge));
+    QCOMPARE(questions.size(), 1);
+    QVERIFY2(questions.first().contains("very-large.txt"), qPrintable(questions.first()));
+    QCOMPARE(tabWidget->count(), 1);
+    QCOMPARE(tabWidget->currentEditor()->filePath(), ordinary);
 }
 
 // Ensures a file of at least the viewer size opens in the read-only large file viewer instead of the editor page:
