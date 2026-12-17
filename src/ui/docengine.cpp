@@ -5,6 +5,7 @@
 #include "include/iconprovider.h"
 #include "include/largefileview.h"
 #include "include/mainwindow.h"
+#include "include/mixedutf8.h"
 #include "include/notepadqq.h"
 #include "include/nqqsettings.h"
 
@@ -255,6 +256,7 @@ QtPromise::QPromise<void> DocEngine::read(QFile* file, Editor* editor, QTextCode
 
     guardedEditor->setCodec(decoded.codec);
     guardedEditor->setBom(decoded.bom);
+    guardedEditor->showMixedEncodingBanner(decoded.strayEncoding);
 
     if (decoded.text.indexOf("\r\n") != -1)
         guardedEditor->setEndOfLineSequence("\r\n");
@@ -1493,7 +1495,9 @@ DocEngine::DecodedText DocEngine::decodeText(const QByteArray& contents)
         return utf8Decoded;
     }
 
-    return decodeText(contents, detectLegacyCodec(contents), false);
+    // uchardet takes short files that mix UTF-8 with another encoding for a plain older one.
+    QTextCodec* legacyCodec = detectLegacyCodec(contents);
+    return decodeText(contents, isMixedUtf8(contents, *legacyCodec) ? utf8Codec : legacyCodec, false);
 }
 
 DocEngine::DecodedText DocEngine::decodeText(const QByteArray& contents, QTextCodec* codec, bool contentHasBOM)
@@ -1506,6 +1510,12 @@ DocEngine::DecodedText DocEngine::decodeText(const QByteArray& contents, QTextCo
     ret.bom = contentHasBOM;
     ret.codec = codec;
     ret.text = text;
+
+    if (codec->mibEnum() == MIB_UTF_8 && (state.invalidChars > 0 || state.remainingChars > 0)) {
+        const MixedUtf8Text mixed = decodeMixedUtf8(contents);
+        ret.text = mixed.text;
+        ret.strayEncoding = mixed.strayEncoding;
+    }
 
     return ret;
 }

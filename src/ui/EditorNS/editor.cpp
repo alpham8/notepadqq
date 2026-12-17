@@ -1088,6 +1088,26 @@ void Editor::closeLargeFileViewer()
     loadDeferredPage();
 }
 
+void Editor::showMixedEncodingBanner(const QByteArray& strayEncoding)
+{
+    if (m_mixedEncodingBanner)
+        removeBanner(m_mixedEncodingBanner);
+    if (strayEncoding.isEmpty())
+        return;
+
+    auto* banner = new BannerBasicMessage(this);
+    banner->setObjectName("mixedencoding");
+    banner->setMessage(
+        tr("This file mixes UTF-8 with characters in another encoding (%1). Saving it converts all of it "
+           "to UTF-8.")
+            .arg(QString::fromLatin1(strayEncoding)));
+    QPushButton* ok = banner->addButton(tr("OK"));
+    // Queued: the window deletes a removed banner, and with it the button that is still handling the click.
+    connect(ok, &QPushButton::clicked, this, [this] { removeBanner(m_mixedEncodingBanner); }, Qt::QueuedConnection);
+    insertBanner(banner);
+    m_mixedEncodingBanner = banner;
+}
+
 bool Editor::isLargeFileViewer() const
 { return m_largeFileView != nullptr; }
 

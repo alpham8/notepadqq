@@ -64,6 +64,7 @@ set(NQQ_APP_SOURCES
     src/ui/EditorNS/deferredpagestate.cpp
     src/ui/EditorNS/valueblocks.cpp
     src/ui/largefiledocument.cpp
+    src/ui/mixedutf8.cpp
     src/ui/largefileview.cpp
     src/ui/columnrulers.cpp
     src/ui/documentformatter.cpp
@@ -140,6 +141,7 @@ set(NQQ_APP_HEADERS
     src/ui/include/EditorNS/deferredpagestate.h
     src/ui/include/EditorNS/valueblocks.h
     src/ui/include/largefiledocument.h
+    src/ui/include/mixedutf8.h
     src/ui/include/largefileview.h
     src/ui/include/columnrulers.h
     src/ui/include/documentformatter.h
@@ -505,7 +507,9 @@ if(NQQ_BUILD_TESTS)
         src/ui/EditorNS/valueblocks.cpp
         src/ui/include/EditorNS/valueblocks.h
         src/ui/largefiledocument.cpp
+        src/ui/mixedutf8.cpp
         src/ui/include/largefiledocument.h
+        src/ui/include/mixedutf8.h
         src/ui/columnrulers.cpp
         src/ui/include/columnrulers.h
         src/ui/documentformatter.cpp

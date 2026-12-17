@@ -32,6 +32,7 @@ public:
         QTextCodec* codec = nullptr;
         bool bom = false;
         bool error = false;
+        QByteArray strayEncoding; ///< Encoding of the bytes that were no UTF-8 in a mixed file; else empty.
     };
 
     enum FileSizeAction { FileSizeActionAsk, FileSizeActionYesToAll, FileSizeActionNoToAll };
@@ -436,10 +437,13 @@ private:
 
     /**
      * @brief Decodes a byte array into a string, using the specified codec.
+     *
+     * Bytes that are no valid UTF-8 are read with an older encoding when the codec is UTF-8, so that they are not lost
+     * as U+FFFD; see decodeMixedUtf8().
      * @param contents
      * @param codec
      * @param contentHasBOM Simply copied to the result struct.
-     * @return
+     * @return The text; strayEncoding names the older encoding if there were such bytes.
      */
     static DecodedText decodeText(const QByteArray& contents, QTextCodec* codec, bool contentHasBOM);
 
