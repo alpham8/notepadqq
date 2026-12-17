@@ -1,8 +1,8 @@
 name: Release Builds
 
+# Started by hand for a draft release: GitHub starts no workflow when a draft is created. The last job attaches the
+# packages to the draft and publishes it. See the release checklist in the wiki.
 on:
-  release:
-    types: [created]
   workflow_dispatch:
     inputs:
       tag:
@@ -40,23 +40,6 @@ jobs:
         with:
           submodules: true
 
-      - name: Resolve release tag
-        id: meta
-        shell: bash
-        run: |
-          if [[ "${{ github.event_name }}" == "release" ]]; then
-            tag="${{ github.event.release.tag_name }}"
-          else
-            tag="${{ inputs.tag }}"
-          fi
-
-          if [[ -z "$tag" ]]; then
-            echo "Release tag is required" >&2
-            exit 1
-          fi
-
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
       - name: Install macOS dependencies
         shell: bash
         run: |
@@ -87,7 +70,7 @@ jobs:
             build/release \
             dist \
             release-root \
-            "notepadqq-${{ steps.meta.outputs.tag }}-macos-${{ matrix.arch }}"
+            "notepadqq-${{ inputs.tag }}-macos-${{ matrix.arch }}"
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v7
@@ -113,23 +96,6 @@ jobs:
         with:
           submodules: true
 
-      - name: Resolve release tag
-        id: meta
-        shell: bash
-        run: |
-          if [[ "${{ github.event_name }}" == "release" ]]; then
-            tag="${{ github.event.release.tag_name }}"
-          else
-            tag="${{ inputs.tag }}"
-          fi
-
-          if [[ -z "$tag" ]]; then
-            echo "Release tag is required" >&2
-            exit 1
-          fi
-
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
       - name: Install Linux dependencies
         shell: bash
         run: |
@@ -153,7 +119,7 @@ jobs:
             build/release \
             dist \
             AppDir \
-            "notepadqq-${{ steps.meta.outputs.tag }}-linux-${{ matrix.arch }}"
+            "notepadqq-${{ inputs.tag }}-linux-${{ matrix.arch }}"
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v7
@@ -225,28 +191,11 @@ jobs:
             zypper --non-interactive install ninja "${requirements[@]}"
           fi
 
-      - name: Resolve release tag
-        id: meta
-        shell: bash
-        run: |
-          if [[ "${{ github.event_name }}" == "release" ]]; then
-            tag="${{ github.event.release.tag_name }}"
-          else
-            tag="${{ inputs.tag }}"
-          fi
-
-          if [[ -z "$tag" ]]; then
-            echo "Release tag is required" >&2
-            exit 1
-          fi
-
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
       - name: Build package
         shell: bash
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          build-tools/package-linux-distro.sh "${{ matrix.format }}" "${{ matrix.label }}" dist "${{ steps.meta.outputs.tag }}"
+          build-tools/package-linux-distro.sh "${{ matrix.format }}" "${{ matrix.label }}" dist "${{ inputs.tag }}"
 
       - name: Upload package
         uses: actions/upload-artifact@v7
@@ -311,23 +260,6 @@ jobs:
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-24.04
     steps:
-      - name: Resolve release tag
-        id: meta
-        shell: bash
-        run: |
-          if [[ "${{ github.event_name }}" == "release" ]]; then
-            tag="${{ github.event.release.tag_name }}"
-          else
-            tag="${{ inputs.tag }}"
-          fi
-
-          if [[ -z "$tag" ]]; then
-            echo "Release tag is required" >&2
-            exit 1
-          fi
-
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
       - name: Download artifacts
         uses: actions/download-artifact@v8
         with:
@@ -336,18 +268,10 @@ jobs:
       - name: Publish release assets
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
+          tag_name: ${{ inputs.tag }}
           files: |
             dist/**/*.dmg
             dist/**/*.AppImage
             dist/**/*.deb
             dist/**/*.rpm
           fail_on_unmatched_files: true
-
-      - name: Publish release
-        if: github.event_name == 'release'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release edit "${{ steps.meta.outputs.tag }}" --draft=false --latest
