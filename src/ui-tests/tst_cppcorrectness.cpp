@@ -23,6 +23,7 @@
 #include "include/localcommunication.h"
 #include "include/localsockethelpers.h"
 #include "include/macro.h"
+#include "include/mixedutf8.h"
 #include "include/notepadqq.h"
 #include "include/printoutput.h"
 #include "include/printportal.h"
@@ -202,6 +203,10 @@ private Q_SLOTS:
     void deferredPageStateStandsInForThePage();
     void deferredPageStateKeepsBookmarks();
     void deferredPageStateJoinsValueBlocks();
+    void mixedUtf8KeepsEveryCharacter_data();
+    void mixedUtf8KeepsEveryCharacter();
+    void mixedUtf8IsToldFromOlderEncodings_data();
+    void mixedUtf8IsToldFromOlderEncodings();
     void valueBlocksRejoinTheText_data();
     void valueBlocksRejoinTheText();
     void largeFileDocumentIndexesLines();
@@ -1760,6 +1765,139 @@ void CppCorrectnessTest::deferredPageStateJoinsValueBlocks()
     // The next text starts afresh.
     state.record("C_CMD_SET_VALUE", QString("new"));
     QCOMPARE(state.answer("C_FUN_GET_VALUE"), std::optional<QVariant>(QString("new")));
+}
+
+// Each row is the content of a file that is UTF-8 except for some bytes of an older encoding, the text a user expects
+// to see, and the encoding of those bytes. A single stray character is the hardest case: nothing else in the file
+// tells which encoding it is from.
+void CppCorrectnessTest::mixedUtf8KeepsEveryCharacter_data()
+{
+    QTest::addColumn<QByteArray>("contents");
+    QTest::addColumn<QString>("expectedText");
+    QTest::addColumn<QByteArray>("expectedEncoding");
+
+    const QByteArray windows("windows-1252");
+    // Qt has the Mac encoding of Central Europe only with ICU. Mac Roman has the same bytes for the German letters.
+    const QTextCodec* centralEurope = QTextCodec::codecForName("MAC-CENTRALEUROPE");
+    const QByteArray mac = centralEurope != nullptr ? centralEurope->name() : QByteArray("macintosh");
+    const QByteArray utf8 = QByteArray("Pr\xC3\xA4sentation\n");
+    const QString utf8Text = QStringLiteral("Präsentation\n");
+
+    QTest::newRow("only UTF-8") << utf8 << utf8Text << QByteArray();
+    QTest::newRow("empty") << QByteArray() << QString() << QByteArray();
+
+    // The bytes of the reported file: Notepadqq 2.1.1 took it for a Mac file and saved "für" and "Außerdem" so.
+    QTest::newRow("reported file") << utf8 +
+                                          "Leistungstests f\x9Fr die Au\xA7"
+                                          "erdem bez\x9Fglich\n"
+                                   << utf8Text + QStringLiteral("Leistungstests für die Außerdem bezüglich\n") << mac;
+    QTest::newRow("mac a umlaut") << utf8 + "ge\x8Andert" << utf8Text + QStringLiteral("geändert") << mac;
+    QTest::newRow("mac o umlaut") << utf8 + "sch\x9An" << utf8Text + QStringLiteral("schön") << mac;
+    QTest::newRow("mac u umlaut") << utf8 +
+                                         "\x9F"
+                                         "ber"
+                                  << utf8Text + QStringLiteral("über") << mac;
+    QTest::newRow("mac sharp s") << utf8 + "Ma\xA7 nehmen" << utf8Text + QStringLiteral("Maß nehmen") << mac;
+    QTest::newRow("mac capital A umlaut") << utf8 + "\x80pfel" << utf8Text + QStringLiteral("Äpfel") << mac;
+    QTest::newRow("mac capital O umlaut") << utf8 +
+                                                 "\x85"
+                                                 "ffnen"
+                                          << utf8Text + QStringLiteral("Öffnen") << mac;
+    QTest::newRow("mac capital U umlaut") << utf8 +
+                                                 "\x86"
+                                                 "bung"
+                                          << utf8Text + QStringLiteral("Übung") << mac;
+    QTest::newRow("mac roman a grave") << utf8 + "voil\x88" << utf8Text + QStringLiteral("voilà")
+                                       << QByteArray("macintosh");
+
+    QTest::newRow("windows umlauts") << utf8 +
+                                            "f\xFCr Stra\xDF"
+                                            "e, sch\xF6n ge\xE4ndert \xDC"
+                                            "bung"
+                                     << utf8Text + QStringLiteral("für Straße, schön geändert Übung") << windows;
+    QTest::newRow("windows punctuation") << utf8 +
+                                                "\x84Zitat\x93 \x96 don\x92t, 5 \x80, 20\xB0"
+                                                "C, usw\x85"
+                                         << utf8Text + QStringLiteral("„Zitat“ – don’t, 5 €, 20°C, usw…") << windows;
+
+    // Valid sequences of every length stay, also right next to a stray byte.
+    QTest::newRow("long sequences") << QByteArray("\xE2\x82\xAC \xF0\x9F\x98\x80\xFC") << QStringLiteral("€ 😀ü")
+                                    << windows;
+    // Not UTF-8 although they look like it: an overlong form and half of a surrogate pair. No byte may be dropped.
+    QTest::newRow("invalid sequences") << QByteArray("\xC0\xAF \xED\xA0\x80")
+                                       << QTextCodec::codecForName("windows-1252")->toUnicode("\xC0\xAF \xED\xA0\x80")
+                                       << windows;
+    // The file ends in the middle of a character.
+    QTest::newRow("cut off") << QByteArray("Stra\xC3") << QStringLiteral("StraÃ") << windows;
+    // The byte order mark goes; the same character within the text stays.
+    QTest::newRow("byte order mark") << QByteArray(
+                                            "\xEF\xBB\xBF"
+                                            "f\xFCr\xEF\xBB\xBF.")
+                                     << QStringLiteral("für") + QChar(0xFEFF) + QStringLiteral(".") << windows;
+}
+
+// Ensures that a file mixing UTF-8 with an older encoding shows every character and loses none (#139).
+void CppCorrectnessTest::mixedUtf8KeepsEveryCharacter()
+{
+    QFETCH(QByteArray, contents);
+    QFETCH(QString, expectedText);
+    QFETCH(QByteArray, expectedEncoding);
+
+    const MixedUtf8Text decoded = decodeMixedUtf8(contents);
+
+    QCOMPARE(decoded.text, expectedText);
+    QCOMPARE(decoded.strayEncoding, expectedEncoding);
+}
+
+// Files in an older encoding that contain valid UTF-8 sequences by chance must be read as before; mixed files must be
+// recognised whatever encoding was guessed for them. The comments name the sequences that look like UTF-8.
+void CppCorrectnessTest::mixedUtf8IsToldFromOlderEncodings_data()
+{
+    QTest::addColumn<QByteArray>("contents");
+    QTest::addColumn<QByteArray>("guess");
+    QTest::addColumn<bool>("isMixed");
+
+    const QByteArray mixed(
+        "Pr\xC3\xA4sentation\nTests f\x9Fr die Au\xA7"
+        "enstelle\n");
+    const QByteArray mixedWindows(
+        "Pr\xC3\xA4sentation\nM\xFCller pr\xFC"
+        "ft die \xDC"
+        "bersicht f\xFCr K\xF6ln\n");
+    for (const char* guess : {"ISO-8859-1", "ISO-8859-2", "ISO-8859-15", "windows-1250", "windows-1252", "macintosh"}) {
+        QTest::addRow("mixed with mac, guess %s", guess) << mixed << QByteArray(guess) << true;
+        QTest::addRow("mixed with windows, guess %s", guess) << mixedWindows << QByteArray(guess) << true;
+    }
+
+    const auto addOlder = [](const char* name, const char* codecName, const QString& text) {
+        QTest::newRow(name) << QTextCodec::codecForName(codecName)->fromUnicode(text) << QByteArray(codecName) << false;
+    };
+    addOlder("german",
+        "windows-1252",
+        QStringLiteral("Die Größe der Straße ändert sich. Gruß´ an „Maß… groß»\n")); // ß´, ß…, ß»
+    addOlder(
+        "french", "windows-1252", QStringLiteral("« LE MARCHÉ » : CAFÉ® déjà FERMÉ…\n")); // É + no-break space, É®, É…
+    addOlder("russian", "windows-1251", QStringLiteral("Лёд и Тёма: «ВСЁ ТАСС» ёлка, Пётр.\n")); // Лё, Тё, С»
+    addOlder("russian koi8", "KOI8-R", QStringLiteral("её моё всё, ещё ёлка и Пётр\n"));         // её, оё, сё
+    addOlder("polish", "ISO-8859-2", QStringLiteral("Zażółć gęślą jaźń, ŁÓDŹ Śląsk\n"));
+    addOlder("thai", "TIS-620", QStringLiteral("เรากินข้าวที่บ้าน และเดินเล่น\n")); // เรา, เดิ
+    addOlder("chinese", "GB18030", QStringLiteral("这是中文文本，用于测试编码检测。\n"));
+    addOlder("japanese", "Shift_JIS", QStringLiteral("これは日本語のテキストです。ｶﾀｶﾅ\n"));
+    QTest::newRow("no UTF-8 at all") << QByteArray("f\xFCr\n") << QByteArray("ISO-8859-1") << false;
+}
+
+// Ensures that only files mixing UTF-8 with another encoding are read as such (#139).
+void CppCorrectnessTest::mixedUtf8IsToldFromOlderEncodings()
+{
+    QFETCH(QByteArray, contents);
+    QFETCH(QByteArray, guess);
+    QFETCH(bool, isMixed);
+
+    const QTextCodec* codec = QTextCodec::codecForName(guess);
+    if (codec == nullptr)
+        QSKIP("Qt was built without this encoding");
+
+    QCOMPARE(isMixedUtf8(contents, *codec), isMixed);
 }
 
 void CppCorrectnessTest::valueBlocksRejoinTheText_data()

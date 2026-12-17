@@ -125,6 +125,7 @@ private Q_SLOTS:
     void editorPageWaitsForItsModules();
     void loadingFileShowsTextAndReplacesNewTab();
     void loadingFileInBackgroundShowsText();
+    void mixedEncodingIsShownAndSavedAsUtf8();
     void reloadingFileKeepsCursor();
     void openingSearchResultSelectsMatch();
     void closingWindowWhileOpeningSearchResultIsSafe();
@@ -1764,6 +1765,58 @@ void NotepadqqTest::loadingFileInBackgroundShowsText()
     QCOMPARE(editor->filePath(), url);
     QCOMPARE(valueOf(editor), QString("loaded in the background\n"));
     QVERIFY(!editor->isLoading);
+}
+
+// Ensures a file that mixes UTF-8 with single bytes of a Mac encoding, as Notepadqq 2.1.1 wrote it, shows every
+// character and says so, also after reloading it with the remembered encoding, and that saving writes clean UTF-8.
+// Before the fix the Mac bytes became U+FFFD, and saving lost them (#139).
+void NotepadqqTest::mixedEncodingIsShownAndSavedAsUtf8()
+{
+    const QByteArray contents(
+        "Pr\xC3\xA4sentation\nTests f\x9Fr die Au\xA7"
+        "enstelle\n");
+    const QString expected = QStringLiteral("Präsentation\nTests für die Außenstelle\n");
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QUrl url = writeTextFile(directory, "mixed.txt", contents);
+    QVERIFY(!url.isEmpty());
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    auto loading = window->getDocEngine()->getDocumentLoader().setUrl(url).setTabWidget(tabWidget).execute();
+    QTRY_VERIFY_WITH_TIMEOUT(loading.isFulfilled(), kEditorPageTimeoutMs);
+    QTRY_COMPARE_WITH_TIMEOUT(tabWidget->count(), 1, kEditorPageTimeoutMs);
+
+    EditorNS::Editor* editor = tabWidget->currentEditor();
+    QCOMPARE(valueOf(editor), expected);
+    QCOMPARE(editor->codec()->name(), QByteArray("UTF-8"));
+    QVERIFY(isCleanOf(editor));
+    QCOMPARE(editor->findChildren<QWidget*>("mixedencoding").size(), 1);
+
+    // Reloading passes the encoding of the tab, UTF-8, instead of detecting it. The bar must not be there twice.
+    auto reloading = window->getDocEngine()
+                         ->getDocumentLoader()
+                         .setUrl(url)
+                         .setTabWidget(tabWidget)
+                         .setTextCodec(editor->codec())
+                         .setBOM(editor->bom())
+                         .execute();
+    QTRY_VERIFY_WITH_TIMEOUT(reloading.isFulfilled(), kEditorPageTimeoutMs);
+    QCOMPARE(valueOf(editor), expected);
+    QCOMPARE(editor->findChildren<QWidget*>("mixedencoding").size(), 1);
+
+    // OK closes the bar; the click handler must survive that the bar with its button is deleted.
+    auto* ok = editor->findChild<QWidget*>("mixedencoding")->findChild<QPushButton*>();
+    QVERIFY(ok != nullptr);
+    ok->click();
+    QTRY_COMPARE(editor->findChildren<QWidget*>("mixedencoding").size(), 0);
+
+    auto saving = window->getDocEngine()->saveDocument(tabWidget, tabWidget->indexOf(editor));
+    QTRY_VERIFY_WITH_TIMEOUT(saving.isFulfilled(), kEditorPageTimeoutMs);
+    QFile saved(url.toLocalFile());
+    QVERIFY(saved.open(QIODevice::ReadOnly));
+    QCOMPARE(saved.readAll(), expected.toUtf8());
 }
 
 // Ensures reloading a changed file shows the new text and keeps the cursor where it was. The loader now asks the

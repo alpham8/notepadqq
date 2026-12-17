@@ -395,6 +395,13 @@ public:
     LargeFileView* largeFileView() const;
 
     /**
+     * @brief Shows a bar that says that the file mixes UTF-8 with another encoding and becomes UTF-8 when saved. A bar
+     *        from loading the file before is removed.
+     * @param strayEncoding Name of the other encoding; empty if the file is not mixed, which shows no bar.
+     */
+    void showMixedEncodingBanner(const QByteArray& strayEncoding);
+
+    /**
      * @brief Whether a large file may open in the viewer; the user turns this off for a file with "Open for
      *        Editing", so that reloading it loads it into the editor.
      */
@@ -753,6 +760,7 @@ private:
     bool m_spellCheckEnabled = false;
     LargeFileView* m_largeFileView = nullptr;
     QWidget* m_largeFileBanner = nullptr;
+    QPointer<QWidget> m_mixedEncodingBanner;
     bool m_largeFileViewerAllowed = true;
     QFont m_textFont; ///< Font of the text, from setFont(), for a large file viewer opened later.
     QPointer<Editor> m_linkedEditor;
