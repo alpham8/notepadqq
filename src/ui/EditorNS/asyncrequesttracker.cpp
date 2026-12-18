@@ -42,6 +42,7 @@ bool AsyncRequestTracker::resolve(unsigned int id, const QVariant& data)
         return false;
 
     PendingRequest request = take(id);
+    restartRepliesAfter(id);
     if (request.resolve)
         (*request.resolve)(data);
     return true;
@@ -105,10 +106,28 @@ void AsyncRequestTracker::startTimer(unsigned int id, PendingRequest request)
 }
 
 void AsyncRequestTracker::waitForReady(unsigned int id)
-{ restartTimer(id, m_readyTimeout); }
+{
+    const auto it = m_pendingRequests.find(id);
+    if (it != m_pendingRequests.end())
+        it->isWaitingForReady = true;
+    restartTimer(id, m_readyTimeout);
+}
 
 void AsyncRequestTracker::startReplyTimeout(unsigned int id)
-{ restartTimer(id, m_timeout); }
+{
+    const auto it = m_pendingRequests.find(id);
+    if (it != m_pendingRequests.end())
+        it->isWaitingForReady = false;
+    restartTimer(id, m_timeout);
+}
+
+void AsyncRequestTracker::restartRepliesAfter(unsigned int id)
+{
+    for (auto it = m_pendingRequests.cbegin(); it != m_pendingRequests.cend(); ++it) {
+        if (it.key() > id && !it->isWaitingForReady)
+            it->timer->start(timerInterval(m_timeout));
+    }
+}
 
 void AsyncRequestTracker::restartTimer(unsigned int id, std::chrono::milliseconds duration)
 {

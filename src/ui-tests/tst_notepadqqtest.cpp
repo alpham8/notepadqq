@@ -124,6 +124,7 @@ private Q_SLOTS:
     void editorCommandsReturnWithoutNestedEventLoop();
     void editorPageWaitsForItsModules();
     void loadingFileShowsTextAndReplacesNewTab();
+    void loadingFileWaitsForABusyPage();
     void loadingFileInBackgroundShowsText();
     void mixedEncodingIsShownAndSavedAsUtf8();
     void reloadingFileKeepsCursor();
@@ -1737,6 +1738,38 @@ void NotepadqqTest::loadingFileShowsTextAndReplacesNewTab()
     EditorNS::Editor* editor = tabWidget->currentEditor();
     QCOMPARE(editor->filePath(), url);
     QCOMPARE(valueOf(editor), QString("first line\nsecond line\n"));
+    QVERIFY(isCleanOf(editor));
+}
+
+// Ensures a page that is busy for a while does not make a good file unreadable. The page had ten seconds to answer a
+// request; on a busy machine it sometimes needed longer, and Notepadqq said "Error trying to open" (#141).
+void NotepadqqTest::loadingFileWaitsForABusyPage()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QUrl url = writeTextFile(directory, "busy.txt", "first line\n");
+    QVERIFY(!url.isEmpty());
+
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorTabWidget* tabWidget = window->topEditorContainer()->currentTabWidget();
+    auto loading = window->getDocEngine()->getDocumentLoader().setUrl(url).setTabWidget(tabWidget).execute();
+    QTRY_VERIFY_WITH_TIMEOUT(loading.isFulfilled(), kEditorPageTimeoutMs);
+    QTRY_COMPARE_WITH_TIMEOUT(tabWidget->count(), 1, kEditorPageTimeoutMs);
+    EditorNS::Editor* editor = tabWidget->currentEditor();
+
+    // The page does nothing else for twelve seconds; the reload's requests wait behind this script.
+    QVERIFY(!writeTextFile(directory, "busy.txt", "changed line\n").isEmpty());
+    editor->findChild<QWebEngineView*>()->page()->runJavaScript(
+        "var busySince = Date.now(); while (Date.now() - busySince < 12000) {}");
+    auto reloading = window->getDocEngine()
+                         ->getDocumentLoader()
+                         .setUrl(url)
+                         .setTabWidget(tabWidget)
+                         .setReloadAction(DocEngine::ReloadActionDo)
+                         .execute();
+    QTRY_VERIFY_WITH_TIMEOUT(!reloading.isPending(), kEditorPageTimeoutMs);
+    QCOMPARE(valueOf(editor), QString("changed line\n"));
     QVERIFY(isCleanOf(editor));
 }
 

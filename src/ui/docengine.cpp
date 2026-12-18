@@ -318,7 +318,7 @@ int showReloadDialog(const QString docName)
 /**
  * @brief Tells the user that a file could not be read and asks how to go on.
  * @param docName File name shown in the dialog.
- * @param errorString Error of the file device, shown as details; may be empty.
+ * @param errorString Why it failed, shown below the message.
  * @param choices Buttons to offer; Retry is the default.
  * @return The button the user pressed.
  */
@@ -327,7 +327,7 @@ int showOpenErrorDialog(const QString& docName, const QString& errorString, QMes
     QMessageBox msgBox;
     msgBox.setWindowTitle(QCoreApplication::applicationName());
     msgBox.setText(DocEngine::tr("Error trying to open \"%1\"").arg(docName));
-    msgBox.setDetailedText(errorString);
+    msgBox.setInformativeText(errorString);
     msgBox.setStandardButtons(choices);
     msgBox.setDefaultButton(QMessageBox::Retry);
     msgBox.setIcon(QMessageBox::Critical);
@@ -341,8 +341,10 @@ QtPromise::QPromise<DocEngine::ReadOutcome> DocEngine::readWithRetry(const ReadR
 
     QFile file(request.fileName);
     auto reading = read(&file, request.editor, request.codec, request.bom);
-    // read() takes the text from the file right away, so its error, if any, is known now.
-    const QString errorString = file.errorString();
+    // read() takes the text from the file right away, so its error, if any, is known now. Without one, a failure means
+    // that the editor page did not take the text.
+    const QString errorString =
+        file.error() == QFileDevice::NoError ? tr("The editor did not answer in time.") : file.errorString();
     QPointer<DocEngine> self = this;
 
     return reading.then([]() { return ReadOutcome::Loaded; })

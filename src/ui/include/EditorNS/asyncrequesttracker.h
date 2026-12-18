@@ -30,7 +30,9 @@ public:
     /**
      * Creates a tracker with separate limits for the two phases of a request.
      *
-     * @param timeout How long the editor page has to answer a request once it has been sent.
+     * @param timeout How long the editor page may take for one request. It starts when the request is sent, and again
+     *                whenever the page answers an earlier request: it works through them in order, so until then it
+     *                could not get to this one.
      * @param readyTimeout How long a request may wait for the editor page to become ready before it is sent.
      *                     Loading the page can take far longer than answering; this only bounds a page that
      *                     never becomes ready.
@@ -64,6 +66,7 @@ private:
         std::optional<QtPromise::QPromiseResolve<QVariant>> resolve;
         std::optional<QtPromise::QPromiseReject<QVariant>> reject;
         QTimer* timer = nullptr;
+        bool isWaitingForReady = false; ///< Not sent yet, because the page is still loading.
     };
 
     /** Removes and rejects one request after its timer expires. */
@@ -86,6 +89,9 @@ private:
 
     /** Restarts the timer of a request with the reply timeout; Editor calls it right before sending. */
     void startReplyTimeout(unsigned int id);
+
+    /** Gives every request sent after the given one the full reply timeout again. */
+    void restartRepliesAfter(unsigned int id);
 
     /** Restarts the timer of a pending request with the given duration. */
     void restartTimer(unsigned int id, std::chrono::milliseconds duration);
