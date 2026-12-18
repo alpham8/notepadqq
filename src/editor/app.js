@@ -1462,6 +1462,44 @@ function onChange(editor, changeObj) {
     });
 }
 
+/* Length in characters from which a selection counts as long; see keepLongSelectionsOutOfInput(). */
+var LONG_SELECTION = 256 * 1024;
+
+function isLongSelection(cm) {
+    return cm.getSelection().length >= LONG_SELECTION;
+}
+
+/* CodeMirror copies the selected text into its hidden input on every change of the selection, where the browser takes
+   it from when copying. For many megabytes that blocks the page for seconds and takes gigabytes (#144). A long
+   selection is therefore represented by one character, which typing replaces as well, and copying and cutting hand
+   over the text themselves. */
+function keepLongSelectionsOutOfInput(cm) {
+    var input = cm.display.input;
+    var reset = input.reset;
+
+    input.reset = function(typing) {
+        if (this.contextMenuPending || (this.composing && typing) || !isLongSelection(cm)) {
+            reset.call(this, typing);
+            return;
+        }
+        this.prevInput = "";
+        this.textarea.value = "-";
+        if (cm.state.focused)
+            this.textarea.select();
+    };
+
+    function copyLongSelection(cm, event) {
+        if (!isLongSelection(cm))
+            return;
+        event.preventDefault();
+        event.clipboardData.setData("text/plain", cm.getSelection());
+        if (event.type === "cut")
+            cm.replaceSelection("", null, "cut");
+    }
+    cm.on("copy", copyLongSelection);
+    cm.on("cut", copyLongSelection);
+}
+
 /* Key handler that wraps the selected text in a pair of characters and keeps the text selected. Without a selection
    the key types as usual: closing brackets are not added while typing. */
 function surroundSelections(open, close) {
@@ -1541,6 +1579,8 @@ $(document).ready(function () {
         "'''": surroundSelections("'", "'"),
         "'`'": surroundSelections("`", "`")
     });
+
+    keepLongSelectionsOutOfInput(editor);
 
     changeGeneration = editor.changeGeneration(true);
 

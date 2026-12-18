@@ -170,6 +170,7 @@ private Q_SLOTS:
     void commentActionsToggleComments_data();
     void commentActionsToggleComments();
     void cursorInTagMarksItsPartner();
+    void longSelectionStaysOutOfTheInput();
     void typingBracketSurroundsSelection();
     void columnRulerFollowsMenuAndPreferences();
     void selectAllCountsEveryMatch_data();
@@ -2820,6 +2821,50 @@ static void typeCharacterInEditor(EditorNS::Editor* editor, int charCode)
                 " target: editor.getInputField(), preventDefault: function () {}, stopPropagation: function () {}});"
                 " 'done'")
             .arg(charCode));
+}
+
+// Ensures selecting a lot of text does not copy all of it into CodeMirror's hidden input, which blocked the page for
+// seconds and took gigabytes (#144), and that copying, cutting and typing still work on the whole selection. A short
+// selection stays in the input as before; the desktop takes it from there, for example for the middle mouse button.
+void NotepadqqTest::longSelectionStaysOutOfTheInput()
+{
+#ifdef NQQ_USE_MONACO
+    QSKIP("Only CodeMirror has such an input");
+#else
+    const auto window = std::make_unique<MainWindow>(QStringList());
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    EditorNS::Editor* editor = window->currentEditor();
+    QVERIFY(waitForEditorPage(editor));
+    const QString text = QStringLiteral("a line with an umlaut: ä\n").repeated(20000);
+    QVERIFY(waitUntil([set = editor->setValue(text)] { return !set.isPending(); }, kEditorPageTimeoutMs));
+
+    // CodeMirror uses the input only while the editor has the focus, which a hidden window never gets.
+    evaluateInEditor(editor, "editor.state.focused = true; ''");
+    evaluateInEditor(editor, "editor.setSelection({line: 0, ch: 0}, {line: 2, ch: 0}); ''");
+    QCOMPARE(evaluateInEditor(editor, "editor.getInputField().value"), text.left(2 * 25));
+    evaluateInEditor(editor, "editor.execCommand('selectAll'); ''");
+    QCOMPARE(evaluateInEditor(editor, "editor.getInputField().value"), QString("-"));
+
+    // What the browser's own Copy and Cut do, with a clipboard of the test's own.
+    const QString clipboardEvent = QStringLiteral(
+        "(function(type) {"
+        "    var event = new ClipboardEvent(type, {clipboardData: new DataTransfer(), bubbles: true, cancelable: "
+        "true});"
+        "    editor.getInputField().dispatchEvent(event);"
+        "    return event.clipboardData.getData('text/plain');"
+        "})('%1')");
+    QCOMPARE(evaluateInEditor(editor, clipboardEvent.arg("copy")), text);
+    QCOMPARE(valueOf(editor), text);
+    QCOMPARE(evaluateInEditor(editor, clipboardEvent.arg("cut")), text);
+    QCOMPARE(valueOf(editor), QString());
+    evaluateInEditor(editor, "editor.undo(); ''");
+    QCOMPARE(valueOf(editor), text);
+
+    // Typing arrives in the input in place of the character that stands for the selection.
+    evaluateInEditor(editor, "editor.execCommand('selectAll'); ''");
+    evaluateInEditor(editor, "editor.getInputField().value = 'x'; editor.display.input.poll(); ''");
+    QCOMPARE(valueOf(editor), QString("x"));
+#endif
 }
 
 // Ensures typing an opening bracket with text selected wraps the selection in the pair and keeps it selected, and
