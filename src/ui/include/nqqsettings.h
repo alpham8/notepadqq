@@ -102,7 +102,8 @@ public:
     NQQ_SETTING(LastSelectedDir, QString, ".")
     NQQ_SETTING(LastSelectedSessionDir, QString, QString())
     NQQ_SETTING(RecentDocuments, QList<QVariant>, QList<QVariant>())
-    NQQ_SETTING(WarnIfFileLargerThan, int, 1)
+    // Opening a file of more than this many MiB in the editor asks first; 0 never does.
+    NQQ_SETTING(WarnIfFileLargerThan, int, 80)
     // Files of at least this many MiB open read-only in the large file viewer; 0 never does.
     NQQ_SETTING(LargeFileViewerSize, int, 100)
 
