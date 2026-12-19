@@ -1,0 +1,98 @@
+name: macOS repeat
+
+# Runs one UI test many times on macOS, to catch a crash that only happens now and then (#150). Started by hand only.
+# A crash leaves a report from macOS, which the last steps print and upload.
+on:
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "UI test function to repeat"
+        required: true
+        default: clonedDocumentStaysInSync
+        type: string
+      count:
+        description: "How often to run it"
+        required: true
+        default: 20
+        type: number
+      crash_selftest:
+        description: "First crash a small program on purpose, to check that crash reports are printed"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  repeat:
+    name: macos-15 / ${{ inputs.test }} x${{ inputs.count }}
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Install macOS dependencies
+        shell: bash
+        run: |
+          brew update
+          brew install cmake ninja qt@6 uchardet editorconfig hunspell
+
+      - name: Configure macOS Qt environment
+        shell: bash
+        run: |
+          echo "CMAKE_PREFIX_PATH=$(brew --prefix qt@6)" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$(brew --prefix uchardet)/lib/pkgconfig:$(brew --prefix editorconfig)/lib/pkgconfig:$(brew --prefix hunspell)/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+
+      - name: Crash a program on purpose
+        if: inputs.crash_selftest
+        shell: bash
+        run: |
+          python3 -c "import ctypes; ctypes.string_at(0)" || true
+          # ReportCrash writes the report a moment after the process ended.
+          sleep 20
+          build-tools/print-macos-crash-reports.py Python python3
+
+      - name: Configure
+        run: cmake --preset release
+
+      - name: Build
+        run: cmake --build --preset release --target ui-tests --parallel
+
+      - name: Repeat the test
+        shell: bash
+        env:
+          TEST_FUNCTION: ${{ inputs.test }}
+          RUNS: ${{ inputs.count }}
+          QT_QPA_PLATFORM: offscreen
+          QTWEBENGINE_DISABLE_SANDBOX: "1"
+        run: |
+          binary=$(find build/release -path '*ui-tests.app/Contents/MacOS/ui-tests' -type f | head -n 1)
+          binary=${binary:-build/release/ui-tests}
+          for run in $(seq 1 "$RUNS"); do
+            echo "::group::Run $run of $RUNS"
+            if ! "$binary" "$TEST_FUNCTION"; then
+              echo "::endgroup::"
+              echo "::error::Run $run of $RUNS failed"
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
+
+      - name: Show macOS crash reports
+        if: failure()
+        shell: bash
+        run: |
+          sleep 20
+          build-tools/print-macos-crash-reports.py --copy-to crash-reports
+
+      - name: Upload macOS crash reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: crash-reports-repeat
+          path: crash-reports
+          if-no-files-found: ignore
