@@ -53,5 +53,9 @@ podman run --rm -v "$PWD":/src -w /src registry.fedoraproject.org/fedora:45 bash
     build-tools/package-linux-distro.sh RPM fedora-45 dist'
 ```
 
+GitHub often cancels macOS jobs for lack of a runner. `tools/github-ci.py` reruns them until they ran: `merge` merges
+pull requests once all their checks passed and can dry-run the release workflow afterwards, `release` follows a release
+run until the release is published. `tools/github-ci.py --help` describes both.
+
 A release needs `POINTVERSION` in `src/ui/include/notepadqq.h` to equal the version in `CMakeLists.txt`, without
 "+git", and the tag to be `v` plus that version; the script refuses to package a release otherwise.
