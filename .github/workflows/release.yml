@@ -63,6 +63,19 @@ jobs:
       - name: Test
         run: ctest --preset release --output-on-failure
 
+      # Qt Test prints no stack trace on Apple silicon; macOS writes a crash report instead (#150).
+      - name: Show macOS crash reports
+        if: failure() && runner.os == 'macOS'
+        run: sleep 20 && build-tools/print-macos-crash-reports.py --copy-to crash-reports
+
+      - name: Upload macOS crash reports
+        if: failure() && runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: crash-reports-macos-${{ matrix.arch }}
+          path: crash-reports
+          if-no-files-found: ignore
+
       - name: Package macOS artifacts
         shell: bash
         run: |

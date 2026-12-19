@@ -108,6 +108,19 @@ jobs:
       - name: Test
         run: ctest --preset ${{ matrix.preset }} --output-on-failure
 
+      # Qt Test prints no stack trace on Apple silicon; macOS writes a crash report instead (#150).
+      - name: Show macOS crash reports
+        if: failure() && runner.os == 'macOS'
+        run: sleep 20 && build-tools/print-macos-crash-reports.py --copy-to crash-reports
+
+      - name: Upload macOS crash reports
+        if: failure() && runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: crash-reports-${{ matrix.os }}-${{ matrix.preset }}
+          path: crash-reports
+          if-no-files-found: ignore
+
   # GCC reports some warnings only with optimisation, and new GCC versions report new ones: a release build with the
   # newest GCC catches them before users of rolling distributions do (#107). It builds only; the jobs above test.
   fedora-release:
