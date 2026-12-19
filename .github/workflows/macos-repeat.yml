@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
     inputs:
       test:
-        description: "UI test function to repeat"
-        required: true
+        description: "UI test functions to run in this order, separated by spaces; empty runs all of them"
+        required: false
         default: clonedDocumentStaysInSync
         type: string
       count:
@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   repeat:
-    name: macos-15 / ${{ inputs.test }} x${{ inputs.count }}
+    name: macos-15 / ${{ inputs.test || 'all UI tests' }} x${{ inputs.count }}
     runs-on: macos-15
     timeout-minutes: 180
     steps:
@@ -72,9 +72,11 @@ jobs:
         run: |
           binary=$(find build/release -path '*ui-tests.app/Contents/MacOS/ui-tests' -type f | head -n 1)
           binary=${binary:-build/release/ui-tests}
+          # Several functions run in one process, so that one can leave behind what another trips over.
+          read -r -a functions <<< "$TEST_FUNCTION"
           for run in $(seq 1 "$RUNS"); do
             echo "::group::Run $run of $RUNS"
-            if ! "$binary" "$TEST_FUNCTION"; then
+            if ! "$binary" "${functions[@]}"; then
               echo "::endgroup::"
               echo "::error::Run $run of $RUNS failed"
               exit 1
